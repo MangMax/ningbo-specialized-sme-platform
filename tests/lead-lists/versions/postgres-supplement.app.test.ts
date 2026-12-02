@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { enterpriseSource } from '../../../db/postgresql/enterprise-source-tables'
@@ -239,14 +240,19 @@ describe('PostgreSQL lead versions', () => {
     expect((await fetch(app.url(job.result.downloadUrl))).status).toBe(401)
     const download = await app.download(job.result.downloadUrl)
     expect(download.response.status).toBe(200)
-    expect(download.response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
-    expect(download.bytes.toString()).toBe([
-      '\uFEFF"系列","原件实收日期","来源原件","原件标签","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
-      '"走访名单","2026-11-18","fixture.csv","","1","补录首行","","","","",""',
-      `"走访名单","2026-11-18","fixture.csv","","2","原始企业","待核对","","","${linked}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
-      '"走访名单","2026-11-18","fixture.csv","","3","另一行","","","\'=1+1","",""',
-      '',
-    ].join('\r\n'))
+    expect(download.response.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(download.bytes as unknown as Parameters<ExcelJS.Xlsx['load']>[0])
+    const sheet = workbook.getWorksheet('线索名单')!
+    const rows = Array.from({ length: sheet.rowCount }, (_, i) =>
+      Array.from({ length: 11 }, (_, j) => String(sheet.getRow(i + 1).getCell(j + 1).value ?? '')),
+    )
+    expect(rows).toEqual([
+      ['系列', '原件实收日期', '来源原件', '原件标签', '原表序号', '企业名称', '统一社会信用代码', '区县', '备注', '基础库企业编号', '有效称号'],
+      ['走访名单', '2026-11-18', 'fixture.csv', '', '1', '补录首行', '', '', '', '', ''],
+      ['走访名单', '2026-11-18', 'fixture.csv', '', '2', '原始企业', '待核对', '', '', String(linked), '专精特新“小巨人”、专精特新中小企业、创新型中小企业'],
+      ['走访名单', '2026-11-18', 'fixture.csv', '', '3', '另一行', '', '', "'=1+1", '', ''],
+    ])
   })
 
   it('registers verified source bytes once and rejects a conflicting registration in PostgreSQL-only mode', async () => {

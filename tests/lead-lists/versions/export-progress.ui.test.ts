@@ -42,7 +42,7 @@ it('shows the CSV download when an export notification refreshes progress', asyn
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
     state = 'done'
     source.dispatchEvent(new Event('changed'))
-    await vi.waitFor(() => expect(wrapper.text()).toContain('下载 CSV'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('下载 Excel'))
     await router.replace({ path: '/lead-lists', query: { version: '1' } })
     await flushPromises()
     expect(wrapper.text()).not.toContain('下载 CSV')

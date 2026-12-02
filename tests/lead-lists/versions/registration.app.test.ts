@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { nativeAppAdapter } from '../../support/native-app'
 import { postgresLeadFixture } from './fixtures/postgres-leads'
@@ -260,9 +261,16 @@ it('appends verified originals atomically and preserves review, pagination and p
   const exported = await post('/api/lead-lists/exports', { versionId: first.id, clientRequestId: crypto.randomUUID() }, 202)
   const job = await app.terminal(exported.jobId)
   expect(job.result.rowCount).toBe(28)
-  const csv = await (await app.request(job.result.downloadUrl)).text()
-  expect(csv).toContain('"2026-11-20","鄞州.csv","鄞州","1","鄞州企业"')
-  expect(csv).toContain('"2026-11-23","镇海.csv","镇海","26","企业25"')
+  const response = await app.request(job.result.downloadUrl)
+  expect(response.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()) as unknown as Parameters<ExcelJS.Xlsx['load']>[0])
+  const sheet = workbook.getWorksheet('线索名单')!
+  const exportedRows = Array.from({ length: sheet.rowCount }, (_, i) =>
+    Array.from({ length: 6 }, (_, j) => String(sheet.getRow(i + 1).getCell(j + 1).value ?? '')),
+  )
+  expect(exportedRows).toContainEqual(['同期分批核对', '2026-11-20', '鄞州.csv', '鄞州', '1', '鄞州企业'])
+  expect(exportedRows).toContainEqual(['同期分批核对', '2026-11-23', '镇海.csv', '镇海', '26', '企业25'])
 })
 
 it('serializes overlapping create and append retries using the period and original file identities', async () => {
