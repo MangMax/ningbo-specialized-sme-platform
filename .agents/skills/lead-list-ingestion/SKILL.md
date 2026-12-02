@@ -45,10 +45,10 @@ description: '用于本应用的名单分流、线索名单版本登记、名单
    - 平台在同一事务内写入企业资料与来源关联（`enterprise_source` / `enterprise_source_link`），按实际补充行的原件分组登记出处，并回填 `lead_list_row.enterprise_id`。回执逐行给出 `rowId`、`enterpriseId`、`versionSourceId` 与 `enterpriseSourceId`。批内重复新建或竞争修订时按错误指明的原件和行号重新核对。
 3. **直接新增与移出语义**：不经线索版本直接新增企业时调用 `POST /api/core/enterprises`（自动登记 `direct` 来源）；从基础库移出或恢复通过 `PATCH /api/core/enterprises/{id}/membership` 执行，历史出处记录保留可查。
 
-## 四、异步 CSV 导出
+## 四、异步 Excel 导出（.xlsx）
 
 1. 调用 `POST /api/lead-lists/exports`，传入 `{ versionId, clientRequestId }`（UUID，重试同一操作沿用同一 `clientRequestId` 去重）。
-2. 通过任务中心（`GET /api/task-center/{jobId}`）确认任务进入 `done` 终态后，调用 `GET /api/lead-lists/exports/{jobId}/download` 下载整版 CSV。各行附对应原件的文件名、标签及实收日期。
+2. 通过任务中心（`GET /api/task-center/{jobId}`）确认任务进入 `done` 终态后，调用 `GET /api/lead-lists/exports/{jobId}/download` 下载整版 Excel 工作簿（`.xlsx`）。各行附对应原件的文件名、标签及实收日期，统一社会信用代码等标识列按纯文本格式输出。
 
 ## 约束
 

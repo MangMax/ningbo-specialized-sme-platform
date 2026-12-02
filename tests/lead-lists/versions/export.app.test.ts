@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
@@ -82,11 +83,20 @@ it('exports preserved lead rows with effective roster titles for linked enterpri
   expect(unauthenticated.status).toBe(401)
   const downloaded = await app.request(job.result.downloadUrl)
   expect(downloaded.status).toBe(200)
-  expect(downloaded.headers.get('content-type')).toBe('text/csv; charset=utf-8')
-  const csv = await downloaded.text()
-  expect(csv.trimEnd().split('\r\n')).toEqual([
-    '"系列","原件实收日期","来源原件","原件标签","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
-    `"调研批次","2026-11-18","${filename}","","3","原表名称","","","需保留","${qualifiedId}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
-    `"调研批次","2026-11-18","${filename}","","8","未关联企业","","","'=1+1","",""`,
+  expect(downloaded.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  expect(downloaded.headers.get('content-disposition')).toContain(`filename="lead-list-${version.id}.xlsx"`)
+  const workbook = new ExcelJS.Workbook()
+  await workbook.xlsx.load(Buffer.from(await downloaded.arrayBuffer()) as unknown as Parameters<ExcelJS.Xlsx['load']>[0])
+  const sheet = workbook.getWorksheet('线索名单')!
+  expect(sheet).toBeDefined()
+  expect(sheet.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 })
+  expect(sheet.getRow(2).getCell(7).numFmt).toBe('@')
+  const rows = Array.from({ length: sheet.rowCount }, (_, i) =>
+    Array.from({ length: 11 }, (_, j) => String(sheet.getRow(i + 1).getCell(j + 1).value ?? '')),
+  )
+  expect(rows).toEqual([
+    ['系列', '原件实收日期', '来源原件', '原件标签', '原表序号', '企业名称', '统一社会信用代码', '区县', '备注', '基础库企业编号', '有效称号'],
+    ['调研批次', '2026-11-18', filename, '', '3', '原表名称', '', '', '需保留', String(qualifiedId), '专精特新“小巨人”、专精特新中小企业、创新型中小企业'],
+    ['调研批次', '2026-11-18', filename, '', '8', '未关联企业', '', '', "'=1+1", '', ''],
   ])
 }, 120_000)
