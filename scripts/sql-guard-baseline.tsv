@@ -31,14 +31,14 @@ layers/sme-roster/server/utils/task-center-route.ts	T_SE9ykJYL-Uo1edm9UbBDVe0mXi
 layers/sme-roster/server/utils/title-cycle-disposition-postgres.ts	TO6xZrN6KhNwpjxMxcc5m7CETyiGh8c8_SgPNy5Sg6Iw
 # Justified exceptions: the optional third column records the reviewed reason.
 db/postgresql/bootstrap.sql	Fya1HBcTkcBWpiO3FfCAILXh0J4dTKp26LIiandgDvnA	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	FAwoVekr4SaAVXlt2ncTb1-Ez7LEpfR5N2fEOmR7wFUQ	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/business-catalog-comments.sql	F0h_j6YICvBzHGoMajl8mpJy1dPHLTE3X_32vcFxjAgU	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
 db/postgresql/enterprise-directory-indexes.sql	F0IBxoSr7tKcmEldw_rbJpySPz2wya6W-MPdPFGVVkZw	Install the shared enterprise search extension and directory indexes.
 db/postgresql/enterprise-directory-schema.sql	FYia7L4CGPFAHAqD3FREitGbBNtmzlhKPnT-vWcBTqWw	Define the shared enterprise directory, credential and file tables.
 db/postgresql/enterprise-identity-integrity.sql	FvIGnij7Pteo43H2SCkaxOHVs5COCjEBFF8hf56SMJbs	Install shared enterprise identity indexes and mutation triggers after historical import.
 db/postgresql/enterprise-identity-schema.sql	Fv6xxbFLLDvNGsXK5SxmK8wwAZ7qHf36JjFaDHAxO_aU	Define the shared enterprise identity and audit tables.
-db/postgresql/file-and-lead-list-schema.sql	FXMXuE56G_viit3G7BxyPQQWGJ0tFktCiyf8GwJGSI7U	Define the shared file audit, lead list and OCR tables and their indexes.
+db/postgresql/file-and-lead-list-schema.sql	FfXOu1vhToXSZT8QXs6czouoi8-tlfNbjLKvaYTWkKoE	Define the shared file audit, lead list and OCR tables and their indexes.
 db/postgresql/file-audit-triggers.sql	FwH8QVt2mxUSfYEwbcyt0FR7gDtvIMgdDyqhsxEwFqSA	Enforce append-only file audit history after historical import.
 db/postgresql/job-integrity.sql	FnrxDae3sNmfpid4GWL4T3iKXby5VHYj5N19ajXyc6iw	Install shared job defaults, indexes and notifications after historical import.
 db/postgresql/job-schema.sql	FapCqZLJ6cRBJDhLb3IgFfbJk2J1BH1qKVtpkZyd1_SM	Define the shared job table before assigning its runtime claim default.
@@ -112,10 +112,10 @@ layers/core/server/utils/task-center-events.ts	Lagd6BSSVubIkv-zSxzdXpjlRp6bEHLP4
 layers/core/server/utils/task-center-events.ts	I30TKLnONzsBKhsE4UEz9vr5yBwA3vtBQn_uPardjyCc	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	C95VW2bZjCNwzbOXz1g0pNVJROWwf16ytRwhoS2HhNv4	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
-layers/lead-lists/server/utils/postgres-versions.ts	TALXICfUkk7TM_9D_S_IAYC74pHmURC3nGMpCE6GKg90	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
-layers/lead-lists/server/utils/postgres-versions.ts	TcY-9LkSmGJlX3doJI-Uar9iGrxg5YWgYi8Yd8jTLhiQ	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
-layers/lead-lists/server/utils/postgres-versions.ts	TVzaldY8sRwYN1_ibUPNVVdDOz5F_lbki8rjOTN2tRDs	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
-layers/lead-lists/server/utils/postgres-versions.ts	TXe4KZekuncdYLWdxbqkOKtXW03VC28oIEXqI9bIeUOk	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
+layers/lead-lists/server/utils/postgres-version-reads.ts	TcY-9LkSmGJlX3doJI-Uar9iGrxg5YWgYi8Yd8jTLhiQ	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
+layers/lead-lists/server/utils/postgres-version-reads.ts	Tm1V0jrH7pbhIH6hwKZamRYkaVYQzYGNLu6AyWoAq1nU	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
+layers/lead-lists/server/utils/postgres-version-reads.ts	TvKCfQeUw0XjpShIPcjQ9cxmAx5mFTSno-WKdRIu4Q2k	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
+layers/lead-lists/server/utils/postgres-version-reads.ts	TVzaldY8sRwYN1_ibUPNVVdDOz5F_lbki8rjOTN2tRDs	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/sme-roster/lib/difference-coordinates-postgres.ts	Tmb9PnvVR6NlNhebTEEkeOEpuX6qPJty50HeFdn-2eeM	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
 layers/sme-roster/lib/platform-snapshots-postgres.ts	TmmTz62TgUfK-Ay2wxjYkM72VPw0Jzo27CAE_tBONuu8	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/sme-roster/lib/platform/current-observation-postgres.ts	T3mmqjE1Kuqej278hbB4uf6swEIvTyOJadAYvxwxKNWI	Drizzle 无 IS NOT DISTINCT FROM 构造器；空条件只匹配同口径采集。
@@ -475,3 +475,4 @@ upgrade/pg/2026-11-data-compaction/steps/support/read-legacy-platform-refresh.ts
 upgrade/pg/2026-11-data-compaction/steps/support/split-platform-batch-results.sql	FQm-tlE_GCWEsp8P0eJM6rZrs0bAtHbbRbK_0d3zWURM	Backfill ordered platform batch segment rows without losing original JSON escape sequences. Drizzle query builders do not express the PL/pgSQL loop and lateral JSON ordinality.
 upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparison.sql	Fwo6iTer8lZ4L310l-Z0GiJi_nxZIxzwXTKRgkBKlhT0	Offline PostgreSQL compaction DDL and audited one-time source materialization.
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
+upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.

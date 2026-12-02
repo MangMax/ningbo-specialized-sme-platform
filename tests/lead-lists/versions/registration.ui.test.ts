@@ -62,7 +62,7 @@ it('keeps file search and shared pagination on one surface and selects a date wi
 it('offers each existing series once and reveals the name field only for a new series', async () => {
   const version = {
     id: 1, series: '年度走访', channel: 'research', listType: 'lead', acquiredOn: '2026-11-19',
-    fileId: 1, fileName: '名单.xlsx', filePath: '名单.xlsx', fileAvailable: true,
+    sourceCount: 1, rowCount: 1, linkedRowCount: 0, sources: [{ id: 1, fileId: 1, fileName: '名单.xlsx', filePath: '名单.xlsx', fileAvailable: true, sourceLabel: null, acquiredOn: '2026-11-19', rowCount: 1, linkedRowCount: 0 }],
   }
   vi.stubGlobal('$fetch', vi.fn().mockResolvedValue({ rows: [], total: 0 }))
   const view = mount(LeadListRegistration, {

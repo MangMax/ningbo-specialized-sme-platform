@@ -10,7 +10,7 @@ import Page from '../../../layers/lead-lists/app/pages/lead-lists/index.vue'
 import type { LeadCatalog, LeadRow, LeadVersionSummary } from '../../../layers/lead-lists/lib/contracts'
 
 const version = (id: number, series: string, channel: string, listType: string, acquiredOn: string): LeadVersionSummary => ({
-  id, series, channel, listType, acquiredOn, fileId: id, fileName: `${series}.xlsx`, filePath: `${series}.xlsx`, fileAvailable: true,
+  id, series, channel, listType, acquiredOn, sourceCount: 1, rowCount: 1, linkedRowCount: 0, sources: [{ id, sourceLabel: null, acquiredOn, rowCount: 1, linkedRowCount: 0, fileId: id, fileName: `${series}.xlsx`, filePath: `${series}.xlsx`, fileAvailable: true }],
 })
 
 const catalog: LeadCatalog = {
@@ -28,12 +28,19 @@ afterAll(() => { if (nativeAnimate) Object.defineProperty(Element.prototype, 'an
 afterEach(() => vi.unstubAllGlobals())
 
 async function render(path = '/lead-lists', data = catalog, rows: LeadRow[] = [
-  { id: 1, rowNumber: 2, name: '待走访企业', uscc: null, district: null, note: null, enterpriseId: null },
+  { id: 1, sourceId: 1, rowNumber: 2, name: '待走访企业', uscc: null, district: null, note: null, enterpriseId: null },
 ]) {
-  const fetch = vi.fn(async (url: string, _options?: unknown): Promise<unknown> => {
+  const fetch = vi.fn(async (url: string, options?: { query?: { page: number; pageSize: number; linked?: string; sourceId?: number } }): Promise<unknown> => {
     if (url === '/api/lead-lists/versions') return data
     const item = data.versions.find(item => url === `/api/lead-lists/versions/${item.id}`)
-    if (item) return { ...item, rows }
+    if (url.endsWith('/identities')) return []
+    if (item && options?.query) {
+      const { page, pageSize, linked, sourceId } = options.query
+      const matches = rows.filter(row => (!sourceId || row.sourceId === sourceId) &&
+        (linked === 'linked' ? row.enterpriseId !== null : linked === 'unlinked' ? row.enterpriseId === null : true))
+      return { ...item, rows: matches.slice((page - 1) * pageSize, page * pageSize), total: matches.length, page, pageSize,
+        rowCount: rows.length, linkedRowCount: rows.filter(row => row.enterpriseId !== null).length }
+    }
     throw new Error('名单不存在')
   })
   vi.stubGlobal('$fetch', fetch)
@@ -103,7 +110,7 @@ it('opens one version and returns to the same filtered page with focus on that v
     await view.get('[data-lead-version="3"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query).toMatchObject({ version: '3', listType: 'service', page: '2', pageSize: '1' })
-    expect(fetch).toHaveBeenCalledWith('/api/lead-lists/versions/3')
+    expect(fetch).toHaveBeenCalledWith('/api/lead-lists/versions/3', { query: { page: 1, pageSize: 25, sourceId: undefined, linked: 'all' } })
     expect(view.get('[aria-label="名单企业"]').text()).toContain('待走访企业')
     expect(view.text()).toContain('来源 调研走访')
     await view.findAll('a').find(link => link.text().includes('返回名单目录'))!.trigger('click')
@@ -147,7 +154,7 @@ it('searches every catalog source across dozens of categories without changing t
 
 
 const batchRows = Array.from({ length: 203 }, (_, i): LeadRow => ({
-  id: i + 1, rowNumber: i + 2, name: `企业 ${i + 1}`, uscc: null, district: null, note: null,
+  id: i + 1, sourceId: 1, rowNumber: i + 2, name: `企业 ${i + 1}`, uscc: null, district: null, note: null,
   enterpriseId: i === 1 ? 50 : null,
 }))
 
@@ -164,6 +171,7 @@ it('selects unlinked rows across pages, caps the version batch and clears on ver
     expect(header().attributes('aria-checked')).toBe('true')
     expect(action('批量补充到基础库（24）')).toBeDefined()
     await view.get('button[aria-label="下一页"]').trigger('click')
+    await flushPromises()
     expect(header().attributes('aria-checked')).toBe('false')
     await header().trigger('click')
     expect(action('批量补充到基础库（49）')).toBeDefined()
@@ -171,6 +179,7 @@ it('selects unlinked rows across pages, caps the version batch and clears on ver
     expect(action('批量补充到基础库（24）')).toBeDefined()
     expect(view.text()).toContain('每批最多 200 行')
     await action('选择前 200 行').trigger('click')
+    await flushPromises()
     await action('批量补充到基础库（200）').trigger('click')
     const drawer = () => view.findComponent(EnterpriseBatchSupplementDrawer)
     const keys = drawer().props('rows').map(row => row.key)
@@ -226,5 +235,29 @@ it('submits both decision types, preserves the review on conflict and shares the
     expect(view.findComponent(EnterpriseBatchSupplementDrawer).exists()).toBe(false)
     expect(view.text()).toContain('已选 0 行')
     expect(view.get('[role="checkbox"][aria-label="选择第 2 行：企业 1"]').attributes('disabled')).toBeDefined()
+  } finally { view.unmount() }
+})
+
+it('retains the successful rows and page after a filter failure and retries the selected source', async () => {
+  const sources = [{ ...catalog.versions[0]!.sources[0]!, sourceLabel: '鄞州' },
+    { ...catalog.versions[0]!.sources[0]!, id: 2, sourceLabel: '镇海' }]
+  const data = { ...catalog, versions: [{ ...catalog.versions[0]!, sources, sourceCount: 2 }] }
+  const { view, fetch } = await render('/lead-lists?version=1', data, [
+    { ...batchRows[0]!, sourceId: 1, name: '鄞州企业' }, { ...batchRows[1]!, sourceId: 2, name: '镇海企业' },
+  ])
+  try {
+    const table = () => view.get('[aria-label="名单企业"]')
+    fetch.mockRejectedValueOnce(new Error('network'))
+    await view.findAll('button').find(b => b.text().includes('镇海 ·'))!.trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('名单详情加载失败')
+    expect(table().text()).toContain('鄞州企业')
+    expect(view.get('[aria-label="补充企业基础库：鄞州企业"]').attributes('disabled')).toBeDefined()
+    await view.findAll('button').find(b => /重试|重新加载/.test(b.text()))!.trigger('click')
+    await flushPromises()
+    expect(view.text()).not.toContain('名单详情加载失败')
+    expect(table().text()).not.toContain('鄞州企业')
+    expect(table().text()).toContain('镇海企业')
+    expect(fetch).toHaveBeenLastCalledWith('/api/lead-lists/versions/1', { query: { page: 1, pageSize: 25, sourceId: 2, linked: 'all' } })
   } finally { view.unmount() }
 })

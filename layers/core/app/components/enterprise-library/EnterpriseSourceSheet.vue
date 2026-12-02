@@ -197,6 +197,7 @@ const industry = computed(() => industries.value?.find(item => item.code === dis
                   <p v-if="source.title" class="text-foreground text-table leading-5 font-medium wrap-anywhere">
                     {{ source.title }}
                   </p>
+                  <p v-if="source.filePath" class="text-muted-foreground text-xs wrap-anywhere">{{ source.filePath.split('/').at(-1) }}</p>
                   <p v-if="source.meta" class="text-muted-foreground mt-0.5 text-xs">
                     {{ source.meta }}
                   </p>

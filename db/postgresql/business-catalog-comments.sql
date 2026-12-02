@@ -177,21 +177,29 @@ COMMENT ON COLUMN business.file_physical_intent.recover_hash IS '恢复请求哈
 COMMENT ON COLUMN business.file_physical_intent.recover_receipt IS '恢复执行回执。';
 COMMENT ON COLUMN business.file_physical_intent.created_at IS '意图创建时间。';
 
-COMMENT ON TABLE business.lead_list_version IS '线索名单版本：一次导入的名单原件与来源条件。';
+COMMENT ON TABLE business.lead_list_version IS '线索名单版本：按系列、来源、类型和获取日期识别的一期名单。';
 COMMENT ON COLUMN business.lead_list_version.id IS '版本 ID。';
 COMMENT ON COLUMN business.lead_list_version.series IS '所属系列。';
 COMMENT ON COLUMN business.lead_list_version.channel_code IS '来源渠道代码。';
 COMMENT ON COLUMN business.lead_list_version.list_type_code IS '名单类型代码。';
 COMMENT ON COLUMN business.lead_list_version.acquired_on IS '名单获取日期。';
-COMMENT ON COLUMN business.lead_list_version.file_id IS '名单原文件 ID。';
-COMMENT ON COLUMN business.lead_list_version.file_sha256 IS '原文件内容 SHA-256。';
-COMMENT ON COLUMN business.lead_list_version.request_hash IS '导入请求哈希。';
+COMMENT ON TABLE business.lead_list_version_source IS '同一期名单分批收到的原件。';
+COMMENT ON COLUMN business.lead_list_version_source.id IS '原件登记 ID。';
+COMMENT ON COLUMN business.lead_list_version_source.version_id IS '所属版本 ID。';
+COMMENT ON COLUMN business.lead_list_version_source.source_label IS '区县或提交单位标识。';
+COMMENT ON COLUMN business.lead_list_version_source.acquired_on IS '该原件实收日期。';
+COMMENT ON COLUMN business.lead_list_version_source.request_hash IS '原件与原始行的规范化请求哈希。';
+COMMENT ON COLUMN business.lead_list_version_source.created_at IS '原件登记时间。';
+COMMENT ON COLUMN business.lead_list_version_source.file_id IS '名单原文件 ID。';
+COMMENT ON COLUMN business.lead_list_version_source.file_sha256 IS '原文件内容 SHA-256。';
+COMMENT ON COLUMN business.lead_list_version.request_hash IS '首批建版请求哈希。';
 COMMENT ON COLUMN business.lead_list_version.created_at IS '创建时间。';
 
 COMMENT ON TABLE business.lead_list_row IS '线索名单行：原文件中的企业行与核对关联。';
 COMMENT ON COLUMN business.lead_list_row.id IS '行 ID。';
 COMMENT ON COLUMN business.lead_list_row.version_id IS '所属线索名单版本 ID。';
-COMMENT ON COLUMN business.lead_list_row.row_number IS '原文件中的行号，与版本 ID 共同唯一。';
+COMMENT ON COLUMN business.lead_list_row.source_id IS '行所属原件登记 ID。';
+COMMENT ON COLUMN business.lead_list_row.row_number IS '原文件中的行号，与原件登记 ID 共同唯一。';
 COMMENT ON COLUMN business.lead_list_row.name IS '名单中的企业名称原文。';
 COMMENT ON COLUMN business.lead_list_row.uscc IS '名单中的统一社会信用代码原文。';
 COMMENT ON COLUMN business.lead_list_row.district IS '名单中的区县原文。';

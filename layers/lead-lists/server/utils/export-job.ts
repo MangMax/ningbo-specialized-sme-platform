@@ -6,7 +6,7 @@ import { readPostgresEffectiveQualificationsBatch } from '../../../sme-roster/pu
 import type { JobSpec, PostgresJobSpec } from '../../../core/server/public'
 import type { LeadVersionDetail } from '../../lib/contracts'
 import { LEAD_LIST_EXPORT, leadListExportInput } from '../../lib/export-contract'
-import { readPostgresLeadVersionInSnapshot } from './postgres-versions'
+import { readPostgresLeadVersionInSnapshot } from './postgres-version-reads'
 
 function cell(value: string | number | null) {
   const text = String(value ?? '')
@@ -15,7 +15,7 @@ function cell(value: string | number | null) {
 }
 
 const titleNames = new Map<string, string>(TITLE_SEED.map(title => [title.code, title.nameZh]))
-const headings = ['系列', '获取日期', '来源原件', '原表序号', '企业名称', '统一社会信用代码', '区县', '备注', '基础库企业编号', '有效称号']
+const headings = ['系列', '原件实收日期', '来源原件', '原件标签', '原表序号', '企业名称', '统一社会信用代码', '区县', '备注', '基础库企业编号', '有效称号']
 
 function qualificationNames(effective: readonly { titleCode: string }[]) {
   return effective.map(item => titleNames.get(item.titleCode) ?? item.titleCode).join('、')
@@ -26,10 +26,14 @@ function linkedEnterprises(version: LeadVersionDetail) {
 }
 
 function exportContent(version: LeadVersionDetail, qualifications: Map<number, string>) {
-  const rows = version.rows.map(row => [
-    version.series, version.acquiredOn, version.fileName, row.rowNumber, row.name, row.uscc, row.district, row.note,
-    row.enterpriseId, row.enterpriseId === null ? '' : (qualifications.get(row.enterpriseId) ?? ''),
-  ])
+  const sources = new Map(version.sources.map(source => [source.id, source]))
+  const rows = version.rows.map(row => {
+    const source = sources.get(row.sourceId)!
+    return [
+      version.series, source.acquiredOn, source.fileName, source.sourceLabel, row.rowNumber, row.name, row.uscc, row.district, row.note,
+      row.enterpriseId, row.enterpriseId === null ? '' : (qualifications.get(row.enterpriseId) ?? ''),
+    ]
+  })
   return '\uFEFF' + [headings, ...rows].map(record => record.map(cell).join(',')).join('\r\n') + '\r\n'
 }
 

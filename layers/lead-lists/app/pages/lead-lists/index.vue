@@ -5,6 +5,10 @@ import { ArrowLeft, Check, FileText, Minus } from '@lucide/vue'
 import EnterpriseBatchSupplementDrawer from '#core/app/components/enterprise-library/EnterpriseBatchSupplementDrawer.vue'
 import { describeFetchError } from '#core/lib/file-content-status'
 import type { BatchSupplementDecision, BatchSupplementRowInput } from '#core/lib/core/enterprise-batch-supplement'
+import { captureQueryRequest, useRetainedQuerySnapshot } from '#core/app/composables/useRetainedQuerySnapshot'
+import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
+import SingleSelectFilter from '#core/app/components/SingleSelectFilter.vue'
+import { matchingLeadRows } from '../../../lib/row-identity'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
@@ -24,7 +28,10 @@ const router = useRouter()
 const registration = ref(false)
 const queryCache = useQueryCache()
 const batchLimit = 200
-const selectedIds = ref(new Set<number>())
+const selection = ref(new Map<number, LeadRow>())
+const appending = ref(false)
+const selecting = ref(false)
+const selectionError = ref('')
 const reviewing = ref<{ rows: BatchSupplementRowInput[]; versionId: number } | null>(null)
 const submitting = ref(false)
 const submitError = ref('')
@@ -39,56 +46,96 @@ const activeVersion = computed(() => {
 const catalogDestination = computed(() => ({ query: { ...route.query, version: undefined, exportJob: undefined } }))
 const detailHeader = useTemplateRef('detail-header')
 watch(activeVersion, () => {
-  selectedIds.value.clear()
+  selection.value.clear()
+  appending.value = false
+  selectionError.value = ''
+  clearFilters()
+  page.value = 1
   reviewing.value = null
 })
 watch(activeVersion, id => {
   if (id) detailHeader.value?.focus({ preventScroll: true })
 }, { flush: 'post' })
-const detail = useQuery({
-  key: () => ['lead-lists', 'detail', activeVersion.value ?? 0],
-  query: ({ entry }) => $fetch<LeadVersionDetail>(`/api/lead-lists/versions/${entry.key[2]}`),
-  enabled: () => Boolean(activeVersion.value),
-  placeholderData: previous => previous,
-})
-const displayed = computed(() => detail.data.value)
 const page = ref(1)
 const pageSize = ref(25)
-const tableScroll = useTemplateRef('lead-rows')
-const total = computed(() => displayed.value?.rows.length ?? 0)
-const visibleRows = computed(() => displayed.value?.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value) ?? [])
-watch(() => displayed.value?.id, () => { page.value = 1 })
-watch([page, pageSize, () => displayed.value?.id], () => tableScroll.value?.scrollTo({ top: 0 }), { flush: 'post' })
-function resize(size: number) {
-  pageSize.value = size
-  page.value = 1
+const sourceFilter = ref('all')
+const linkedFilter = ref('all')
+const linkedOptions = [{ value: 'linked', label: '已关联' }, { value: 'unlinked', label: '未关联' }]
+function clearFilters() {
+  sourceFilter.value = linkedFilter.value = 'all'
 }
-
-const showingActive = computed(() => displayed.value?.id === activeVersion.value)
-const canSupplement = computed(() => showingActive.value && !detail.error.value && !submitting.value)
-const unlinkedRows = computed(() => showingActive.value ? displayed.value?.rows.filter(row => row.enterpriseId === null) ?? [] : [])
-const selectedRows = computed(() => unlinkedRows.value.filter(row => selectedIds.value.has(row.id)))
+watch([sourceFilter, linkedFilter, pageSize], () => { page.value = 1 }, { flush: 'sync' })
+const detailParams = computed(() => ({
+  page: page.value, pageSize: pageSize.value, linked: linkedFilter.value,
+  sourceId: sourceFilter.value === 'all' ? undefined : Number(sourceFilter.value),
+}))
+type DetailParams = typeof detailParams.value
+const activeRequest = computed(() => captureQueryRequest(`lead-version-${activeVersion.value}`, detailParams.value))
+type DetailResult = LeadVersionDetail & { request: typeof activeRequest.value }
+const detail = useQuery<DetailResult>({
+  key: () => ['lead-lists', 'detail', activeVersion.value ?? 0, detailParams.value],
+  query: async ({ entry }) => {
+    const id = Number(entry.key[2])
+    const request = captureQueryRequest(`lead-version-${id}`, entry.key[3] as DetailParams)
+    const result: LeadVersionDetail = await $fetch<LeadVersionDetail>(`/api/lead-lists/versions/${id}`, { query: request.params })
+    return { ...result, request }
+  },
+  enabled: () => Boolean(activeVersion.value),
+})
+const { displayed: snapshot, hasCurrentSnapshot, paginationDisabled, failureDescription } = useRetainedQuerySnapshot<DetailParams, DetailResult>(
+  detail.data, detail.isLoading, detail.error, activeRequest)
+const displayed = computed<DetailResult | undefined>(() => snapshot.value)
+const identities = useQuery({
+  key: () => ['lead-lists', 'identities', activeVersion.value ?? 0],
+  query: ({ entry }) => $fetch<[string, number][]>(`/api/lead-lists/versions/${entry.key[2]}/identities`),
+  enabled: () => Boolean(activeVersion.value),
+})
+const identityCounts = computed(() => new Map(identities.data.value))
+const sourceNames = computed(() => new Map(displayed.value?.sources.map(s => [s.id, s.sourceLabel ?? s.fileName])))
+const sourceOptions = computed(() => [...sourceNames.value].map(([id, label]) => ({ value: String(id), label })))
+const activeFilters = computed(() => [
+  ...(sourceFilter.value === 'all' ? [] : [{ key: 'source', label: '原件：' + sourceNames.value.get(Number(sourceFilter.value)) }]),
+  ...(linkedFilter.value === 'all' ? [] : [{ key: 'linked', label: '关联状态：' + linkedOptions.find(o => o.value === linkedFilter.value)?.label }]),
+])
+const tableScroll = useTemplateRef('lead-rows')
+const visibleRows = computed(() => displayed.value?.rows ?? [])
+watch(displayed, result => {
+  tableScroll.value?.scrollTo({ top: 0 })
+  if (!result || !hasCurrentSnapshot.value) return
+  page.value = result.page
+  for (const row of result.rows) if (row.enterpriseId !== null) selection.value.delete(row.id)
+})
+const showingActive = computed(() => hasCurrentSnapshot.value && displayed.value?.id === activeVersion.value)
+const canSupplement = computed(() => showingActive.value && !detail.isLoading.value && !detail.error.value && !submitting.value && !selecting.value)
+const unlinkedCount = computed(() => (displayed.value?.rowCount ?? 0) - (displayed.value?.linkedRowCount ?? 0))
+const selectedRows = computed(() => [...selection.value.values()])
 const unlinkedOnPage = computed(() => visibleRows.value.filter(row => row.enterpriseId === null))
 const pageSelection = computed(() => {
-  const count = unlinkedOnPage.value.filter(row => selectedIds.value.has(row.id)).length
+  const count = unlinkedOnPage.value.filter(row => selection.value.has(row.id)).length
   if (!count) return false
   return count === unlinkedOnPage.value.length ? true : 'indeterminate'
 })
-
-watch(unlinkedRows, rows => {
-  const eligibleIds = new Set(rows.map(row => row.id))
-  selectedIds.value = new Set([...selectedIds.value].filter(id => eligibleIds.has(id)))
-})
-
 function selectRows(rows: LeadRow[], checked: boolean) {
-  for (const { id } of rows) {
-    if (!checked) selectedIds.value.delete(id)
-    else if (selectedIds.value.size < batchLimit) selectedIds.value.add(id)
+  for (const row of rows) {
+    if (!checked) selection.value.delete(row.id)
+    else if (selection.value.size < batchLimit) selection.value.set(row.id, row)
   }
 }
-
-function selectVersion() {
-  selectedIds.value = new Set(unlinkedRows.value.slice(0, batchLimit).map(row => row.id))
+async function selectVersion() {
+  const id = activeVersion.value
+  selecting.value = true
+  selectionError.value = ''
+  try {
+    const result = await $fetch<LeadVersionDetail>(`/api/lead-lists/versions/${id}`, { query: { linked: 'unlinked', page: 1, pageSize: batchLimit } })
+    if (activeVersion.value === id) selection.value = new Map(result.rows.map(row => [row.id, row]))
+  } catch (cause) {
+    if (activeVersion.value === id) selectionError.value = describeFetchError(cause, '读取未关联行失败，请重试。')
+  } finally { selecting.value = false }
+}
+function appended() {
+  void queryCache.invalidateQueries({ key: ['lead-lists', 'detail', activeVersion.value!] })
+  void identities.refetch()
+  void catalog.refetch()
 }
 
 function openSupplement(rows: LeadRow[]) {
@@ -96,8 +143,8 @@ function openSupplement(rows: LeadRow[]) {
   submitError.value = ''
   reviewing.value = {
     versionId: activeVersion.value,
-    rows: rows.map(({ id, rowNumber, name, uscc, district, note }) => ({
-      key: String(id), label: `第 ${rowNumber} 行 · ${name}`, name, uscc, district, note,
+    rows: rows.map(({ id, sourceId, rowNumber, name, uscc, district, note }) => ({
+      key: String(id), label: `${(displayed.value?.sourceCount ?? 0) > 1 ? sourceNames.value.get(sourceId) + ' · ' : ''}第 ${rowNumber} 行 · ${name}`, name, uscc, district, note,
     })),
   }
 }
@@ -125,14 +172,7 @@ async function supplement(decisions: BatchSupplementDecision[]) {
   submitting.value = true
   submitError.value = ''
   try {
-    const revisionBumps = new Map<number, number>()
-    const payload = decisions.map(({ key, ...decision }) => {
-      if (decision.action !== 'attach') return { ...decision, rowId: Number(key) }
-      const bump = revisionBumps.get(decision.enterpriseId) ?? 0
-      const hasFields = Object.keys(decision.fields ?? {}).length > 0
-      if (hasFields) revisionBumps.set(decision.enterpriseId, bump + 1)
-      return { ...decision, expectedRevision: decision.expectedRevision + bump, rowId: Number(key) }
-    })
+    const payload = decisions.map(({ key, ...decision }) => ({ ...decision, rowId: Number(key) }))
     const result = await $fetch<{ rows: { rowId: number; enterpriseId: number }[] }>(
       `/api/lead-lists/versions/${review.versionId}/supplement`, {
         method: 'POST', headers: { 'X-Lead-List-Browser': '1' },
@@ -145,21 +185,10 @@ async function supplement(decisions: BatchSupplementDecision[]) {
       void queryCache.invalidateQueries({ key: ['enterprise-library', 'details', id] })
     }
 
-    const linked = new Map(result.rows.map(row => [row.rowId, row.enterpriseId]))
-    const detailKey = ['lead-lists', 'detail', review.versionId]
-    const cached = queryCache.getQueryData<LeadVersionDetail>(detailKey)
-    if (cached) {
-      queryCache.setQueryData<LeadVersionDetail>(detailKey, {
-        ...cached, rows: cached.rows.map(row => ({ ...row, enterpriseId: linked.get(row.id) ?? row.enterpriseId })),
-      })
-    }
     if (reviewing.value === review) reviewing.value = null
-    if (activeVersion.value === review.versionId) {
-      for (const rowId of linked.keys()) selectedIds.value.delete(rowId)
-      void detail.refetch()
-    } else {
-      void queryCache.invalidateQueries({ key: detailKey })
-    }
+    if (activeVersion.value === review.versionId) for (const row of result.rows) selection.value.delete(row.rowId)
+    void queryCache.invalidateQueries({ key: ['lead-lists', 'detail', review.versionId] })
+    void catalog.refetch()
   } catch (cause) {
     if (reviewing.value === review) {
       const code = (cause as { data?: { data?: { code?: string } } })?.data?.data?.code
@@ -194,28 +223,46 @@ useHead({ title: '线索名单' })
       </template>
 
       <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
-      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="displayed ? '仍显示上次成功读取的名单。' : undefined" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="failureDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
       <template v-if="displayed">
         <div class="flex shrink-0 flex-col gap-2 border-b px-4 py-4">
           <h2 class="wrap-anywhere text-base leading-none font-semibold tracking-tight">{{ displayed.series }} · {{ displayed.acquiredOn }}</h2>
           <div class="flex flex-wrap items-center gap-2">
             <Badge variant="outline">类型 {{ listTypeLabels.get(displayed.listType) ?? displayed.listType }}</Badge>
             <Badge variant="outline">来源 {{ sourceLabels.get(displayed.channel) ?? displayed.channel }}</Badge>
-            <Button v-if="displayed.fileAvailable" variant="link" size="sm" class="h-auto max-w-full whitespace-normal" as-child>
-              <a :href="`/api/lead-lists/versions/${displayed.id}/source`" download><FileText aria-hidden="true" /><span class="wrap-anywhere">{{ displayed.fileName }}</span></a>
-            </Button>
-            <Badge v-else variant="outline">原文件已移出</Badge>
+            <Button size="sm" variant="outline" :disabled="!canSupplement" @click="appending = true">追加原件与行</Button>
           </div>
+          <ul class="max-h-36 overflow-y-auto">
+            <li v-for="source in displayed.sources" :key="source.id" class="flex flex-wrap items-center gap-x-2 text-sm">
+              <Button variant="ghost" size="sm" class="h-auto max-w-full whitespace-normal" @click="sourceFilter = String(source.id)">
+                <span class="wrap-anywhere">{{ source.sourceLabel ? source.sourceLabel + ' · ' : '' }}{{ source.fileName }}</span>
+              </Button>
+              <span class="text-muted-foreground">{{ source.acquiredOn }} · 已关联 {{ source.linkedRowCount }}/{{ source.rowCount }}</span>
+              <Button v-if="source.fileAvailable" variant="link" size="sm" as-child>
+                <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${source.id}/download`" :aria-label="`下载${source.fileName}`" download><FileText />下载</a>
+              </Button>
+              <span v-else>原文件已移出</span>
+            </li>
+          </ul>
+          <LeadListRegistration v-if="appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
+            :version="displayed" :catalog="catalog.data.value" :identity-counts="identityCounts" @registered="appended" />
           <LeadListExport :key="displayed.id" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
         </div>
-        <div v-if="unlinkedRows.length" class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+          <SingleSelectFilter v-model="sourceFilter" :options="sourceOptions" placeholder="全部原件" ariaLabel="按原件筛选" class="h-8" />
+          <SingleSelectFilter v-model="linkedFilter" :options="linkedOptions" placeholder="全部关联状态" ariaLabel="按关联状态筛选" class="h-8" />
+          <ActiveFilterBar :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
+        </div>
+        <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
+        <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
+        <div v-if="unlinkedCount || selectedRows.length" class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
           <span role="status" class="mr-auto text-sm text-muted-foreground">
-            已选 {{ selectedRows.length }} 行<span v-if="unlinkedRows.length > batchLimit"> · 每批最多 {{ batchLimit }} 行</span>
+            已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</span>
           </span>
           <Button variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-            {{ unlinkedRows.length > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+            {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
           </Button>
-          <Button v-if="selectedRows.length" variant="ghost" size="sm" :disabled="submitting" @click="selectedIds.clear()">清除选择</Button>
+          <Button v-if="selectedRows.length" variant="ghost" size="sm" :disabled="submitting" @click="selection.clear()">清除选择</Button>
           <Button v-if="selectedRows.length" size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
             批量补充到基础库（{{ selectedRows.length }}）
           </Button>
@@ -225,23 +272,26 @@ useHead({ title: '线索名单' })
             <TableHeader><TableRow>
               <TableHead scope="col" class="w-10 text-center">
                 <Checkbox aria-label="全选本页未关联行" :model-value="pageSelection"
-                  :disabled="!canSupplement || !unlinkedOnPage.length || (selectedIds.size >= batchLimit && pageSelection === false)"
+                  :disabled="!canSupplement || !unlinkedOnPage.length || (selection.size >= batchLimit && pageSelection === false)"
                   @update:model-value="selectRows(unlinkedOnPage, $event === true)">
                   <Minus v-if="pageSelection === 'indeterminate'" class="size-3.5" />
                   <Check v-else class="size-3.5" />
                 </Checkbox>
               </TableHead>
-              <TableHead class="w-14">序号</TableHead><TableHead>企业名称</TableHead><TableHead class="hidden w-44 sm:table-cell">统一社会信用代码</TableHead><TableHead class="hidden w-24 sm:table-cell">区县</TableHead><TableHead class="hidden sm:table-cell">备注</TableHead><TableHead class="w-20">基础库</TableHead></TableRow></TableHeader>
-            <TableBody><TableRow v-for="item in visibleRows" :key="item.id">
+              <TableHead v-if="displayed.sourceCount > 1" class="hidden sm:table-cell">来源原件</TableHead><TableHead class="w-14">序号</TableHead><TableHead>企业名称</TableHead><TableHead class="hidden w-44 sm:table-cell">统一社会信用代码</TableHead><TableHead class="hidden w-24 sm:table-cell">区县</TableHead><TableHead class="hidden sm:table-cell">备注</TableHead><TableHead class="w-20">基础库</TableHead></TableRow></TableHeader>
+            <TableBody><TableRow v-if="!visibleRows.length"><TableCell colspan="8" class="text-center text-muted-foreground">没有符合条件的名单行</TableCell></TableRow><TableRow v-for="item in visibleRows" :key="item.id">
               <TableCell class="text-center">
-                <Checkbox :aria-label="`选择第 ${item.rowNumber} 行：${item.name}`" :model-value="selectedIds.has(item.id)"
-                  :disabled="!canSupplement || item.enterpriseId !== null || (selectedIds.size >= batchLimit && !selectedIds.has(item.id))"
+                <Checkbox :aria-label="`选择第 ${item.rowNumber} 行：${item.name}`" :model-value="selection.has(item.id)"
+                  :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
                   @update:model-value="selectRows([item], $event === true)" />
               </TableCell>
+              <TableCell v-if="displayed.sourceCount > 1" class="hidden whitespace-normal wrap-anywhere sm:table-cell">{{ sourceNames.get(item.sourceId) }}</TableCell>
               <TableCell>{{ item.rowNumber }}</TableCell>
               <TableCell class="whitespace-normal wrap-anywhere">
                 <div class="font-medium">{{ item.name }}</div>
-                <dl v-if="item.uscc || item.district || item.note" class="text-muted-foreground mt-1 space-y-0.5 text-xs sm:hidden">
+                <small v-if="matchingLeadRows(identityCounts, item) > 1" class="text-muted-foreground">本期重复企业</small>
+                <dl v-if="displayed.sourceCount > 1 || item.uscc || item.district || item.note" class="text-muted-foreground mt-1 space-y-0.5 text-xs sm:hidden">
+                  <div v-if="displayed.sourceCount > 1"><dt class="sr-only">来源原件</dt><dd>{{ sourceNames.get(item.sourceId) }}</dd></div>
                   <div v-if="item.uscc"><dt class="sr-only">统一社会信用代码</dt><dd class="font-mono">{{ item.uscc }}</dd></div>
                   <div v-if="item.district"><dt class="sr-only">区县</dt><dd>{{ item.district }}</dd></div>
                   <div v-if="item.note"><dt class="sr-only">备注</dt><dd>{{ item.note }}</dd></div>
@@ -261,9 +311,9 @@ useHead({ title: '线索名单' })
 
       <template #footer>
         <TablePagination
-          v-if="total > 0" in-card :page="page" :page-size="pageSize" :total="total"
-          :loading="!showingActive || detail.isLoading.value || Boolean(detail.error.value)" unit="家"
-          @update:page="page = $event" @update:page-size="resize"
+          v-if="displayed && displayed.total > 0" in-card :page="displayed.page" :page-size="displayed.pageSize" :total="displayed.total"
+          :loading="paginationDisabled" unit="家"
+          @update:page="page = $event" @update:page-size="pageSize = $event"
         />
       </template>
     </DataTableCard>

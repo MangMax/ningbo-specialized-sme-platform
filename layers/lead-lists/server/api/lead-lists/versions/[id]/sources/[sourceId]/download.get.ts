@@ -1,11 +1,11 @@
 import { createReadStream } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { relative } from 'node:path'
-import { usePostgresDirectoryDb } from '../../../../../../../db/postgresql/client'
+import { usePostgresDirectoryDb } from '../../../../../../../../../db/postgresql/client'
 import { verifyRegisteredFileRead } from '#core/server/public'
 import { resolveInsideRoot } from '#core/server/utils/file-store-contract'
-import { leadListId } from '../../../../../lib/contracts'
-import { readPostgresLeadVersionSource } from '../../../../utils/postgres-versions'
+import { leadListId } from '../../../../../../../lib/contracts'
+import { readPostgresLeadVersionSource } from '../../../../../../utils/postgres-versions'
 
 defineRouteMeta({ openAPI: {
   tags: ['线索名单'], summary: '下载名单版本登记的原文件',
@@ -15,7 +15,9 @@ defineRouteMeta({ openAPI: {
 export default defineEventHandler(async event => {
   const id = leadListId.safeParse(Number(getRouterParam(event, 'id')))
   if (!id.success) throw createError({ statusCode: 400, message: '名单版本编号有误' })
-  const source = await readPostgresLeadVersionSource(usePostgresDirectoryDb(), id.data)
+  const sourceId = leadListId.safeParse(Number(getRouterParam(event, 'sourceId')))
+  if (!sourceId.success) throw createError({ statusCode: 400, message: '原件编号有误' })
+  const source = await readPostgresLeadVersionSource(usePostgresDirectoryDb(), id.data, sourceId.data)
   const root = useRuntimeConfig().filesDir
   const path = resolveInsideRoot(root, source.relPath)
   if (!path) throw createError({ statusCode: 403, message: '原文件位置无效' })

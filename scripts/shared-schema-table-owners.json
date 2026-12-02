@@ -67,6 +67,7 @@
   "lead-lists": [
     "lead_list_export",
     "lead_list_row",
-    "lead_list_version"
+    "lead_list_version",
+    "lead_list_version_source"
   ]
 }

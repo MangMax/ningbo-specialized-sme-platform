@@ -13,7 +13,7 @@ import { Field, FieldLabel } from '#core/app/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '#core/app/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
-import type { LeadCatalog } from '../../lib/contracts'
+import type { LeadCatalog, LeadVersionSummary } from '../../lib/contracts'
 import LeadListFacetBrowser from './LeadListFacetBrowser.vue'
 
 const props = defineProps<{ catalog?: LeadCatalog; loading: boolean; failed: boolean }>()
@@ -36,6 +36,11 @@ type FacetKey = Exclude<FilterKey, 'series'>
 const all = ':all'
 const filterValue = (value: string) => value ? `value:${value}` : all
 
+function sourceDescription(item: LeadVersionSummary) {
+  if (item.sourceCount === 1) return item.sources[0]!.fileName
+  const labels = item.sources.slice(0, 3).map(source => source.sourceLabel ?? source.fileName)
+  return `${item.sourceCount} 份原件 · ${labels.join('、')}${item.sourceCount > 3 ? '…' : ''}`
+}
 function queryText(key: string) {
   const value = route.query[key]
   return typeof value === 'string' ? value : ''
@@ -198,10 +203,10 @@ watch(() => route.query.version, async (version, previous) => {
                 <NuxtLink
                   :to="{ query: { ...route.query, version: String(item.id), exportJob: undefined } }"
                   :data-lead-version="item.id"
-                  :aria-label="`查看名单：${item.series}，${item.acquiredOn}，${item.fileName}`"
+                  :aria-label="`查看名单：${item.series}，${item.acquiredOn}，${sourceDescription(item)}`"
                 >{{ item.series }}</NuxtLink>
               </Button>
-              <p class="text-muted-foreground">{{ item.fileName }}</p>
+              <p class="text-muted-foreground">{{ sourceDescription(item) }} · 已关联 {{ item.linkedRowCount }}/{{ item.rowCount }} 行</p>
               <dl class="mt-1 flex flex-wrap gap-x-4 gap-y-1 @min-[36rem]:hidden">
                 <div class="flex flex-wrap gap-x-1"><dt class="text-muted-foreground">类型</dt><dd>{{ label('listType', item.listType) }}</dd></div>
                 <div class="flex flex-wrap gap-x-1"><dt class="text-muted-foreground">来源</dt><dd>{{ label('channel', item.channel) }}</dd></div>

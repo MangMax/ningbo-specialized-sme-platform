@@ -46,10 +46,20 @@ it('exports preserved lead rows with effective roster titles for linked enterpri
   const discovery = artifact ? readDiscoveryArtifact(artifact) : (await captureDiscovery()).spec
   expect(discovery.paths[`${base}/exports`]?.post).toBeDefined()
   expect(discovery.paths[`${base}/exports/{jobId}/download`]?.get).toBeDefined()
+  const versionPaths = discovery.paths
+  const createSchema = versionPaths[`${base}/versions`].post.requestBody.content['application/json'].schema
+  const appendSchema = versionPaths[`${base}/versions/{id}/sources`].post.requestBody.content['application/json'].schema
+  expect(createSchema.required).toEqual(['series', 'channel', 'listType', 'acquiredOn', 'sources'])
+  expect(createSchema.properties.sources.items.properties.rows.maxItems).toBe(2000)
+  expect(appendSchema.properties.sources.items.required).toContain('acquiredOn')
+  expect(versionPaths[`${base}/versions/{id}/sources/{sourceId}/download`]?.get).toBeDefined()
+  expect(versionPaths[`${base}/versions/{id}/source`]).toBeUndefined()
+  const receiptSchema = versionPaths[`${base}/versions/{id}/supplement`].post.responses[200].content['application/json'].schema
+  expect(receiptSchema.properties.rows.items.required).toEqual(['rowId', 'enterpriseId', 'versionSourceId', 'enterpriseSourceId'])
   const file = await post('/api/files/register', { relPath: filename }, 201)
   const version = await post(`${base}/versions`, {
-    series: '调研批次', channel: 'research', listType: 'lead', acquiredOn: '2026-11-18', fileId: file.id,
-    rows: [{ rowNumber: 3, name: '原表名称', note: '需保留' }, { rowNumber: 8, name: '未关联企业', note: '=1+1' }],
+    series: '调研批次', channel: 'research', listType: 'lead', acquiredOn: '2026-11-18', sources: [{ fileId: file.id,
+    rows: [{ rowNumber: 3, name: '原表名称', note: '需保留' }, { rowNumber: 8, name: '未关联企业', note: '=1+1' }] }],
   }, 201)
   const detail = await (await app.request(`${base}/versions/${version.id}`)).json()
   const directory = await (await app.request('/api/core/enterprises?name=核对取得资格企业')).json()
@@ -75,8 +85,8 @@ it('exports preserved lead rows with effective roster titles for linked enterpri
   expect(downloaded.headers.get('content-type')).toBe('text/csv; charset=utf-8')
   const csv = await downloaded.text()
   expect(csv.trimEnd().split('\r\n')).toEqual([
-    '"系列","获取日期","来源原件","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
-    `"调研批次","2026-11-18","${filename}","3","原表名称","","","需保留","${qualifiedId}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
-    `"调研批次","2026-11-18","${filename}","8","未关联企业","","","'=1+1","",""`,
+    '"系列","原件实收日期","来源原件","原件标签","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
+    `"调研批次","2026-11-18","${filename}","","3","原表名称","","","需保留","${qualifiedId}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
+    `"调研批次","2026-11-18","${filename}","","8","未关联企业","","","'=1+1","",""`,
   ])
 }, 120_000)
