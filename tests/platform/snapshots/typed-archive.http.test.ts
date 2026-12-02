@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createApp, createRouter, toNodeListener, defineEventHandler, readBody, setHeader, setResponseStatus, getQuery, getHeader, getRouterParam, createError } from 'h3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { McpTool } from '@nuxtjs/mcp-toolkit/server'
+import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { eq, sql } from 'drizzle-orm'
@@ -21,7 +21,6 @@ import { stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import type { PlatformLiveQueryResult } from '../../../layers/sme-roster/lib/platform/live-query'
 import type { RosterImportPlatformQuery } from '../../../layers/sme-roster/lib/roster-import-client'
 import { recognizedResultToImport, platformResultToImport } from '../../../layers/sme-roster/lib/platform/recognized-evidence'
-import { readMcpToken, resolveMcpAuth } from '../../../layers/core/server/utils/mcp-auth'
 
 const dir = mkdtempSync(join(tmpdir(), 'issue327-typed-archive-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
@@ -34,8 +33,7 @@ let raw: string
 let pageBodies: Map<number, string> | undefined
 function source(row: unknown, page = 1, total = 1) { return ` \n${JSON.stringify({ zrarData: { grid: { businessGrid: { pageSet: [row], page, pageSize: 1, maxCount: total, maxPage: total } } } })}\n` }
 let server: ReturnType<typeof createServer>, base: string, client: Client
-const transports = new Set<StreamableHTTPServerTransport>()
-const tools: any[] = []
+const tools: McpTool[] = []
 const importDiscovery: RosterImportOpenApiDocument = {
   paths: { '/api/roster/import/preflight': { post: {} }, '/api/roster/import/commit': { post: {} } },
 }
@@ -60,7 +58,6 @@ beforeAll(async () => {
   vi.stubEnv('MIIT_COOKIE', ''); vi.stubEnv('MIIT_COOKIE_FILE', '')
   await updatePostgresCredentialState(usePostgresDirectoryDb(), { 'sme-roster.miitCookie': 'sid=synthetic-raw-wire-secret' })
   for (const [key, value] of Object.entries({ defineEventHandler, readBody, setHeader, setResponseStatus, getQuery, getHeader, getRouterParam, createError, useRuntimeConfig: () => ({ filesDir: dir, apiToken: token }) })) vi.stubGlobal(key, value)
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (value: unknown) => value }))
   for (const path of ['query_platform', 'preflight_roster_batch', 'save_roster_batch', 'list_platform_queries', 'get_platform_batch', 'get_platform_batch_item', 'submit_platform_batch', 'retry_platform_batch']) tools.push((await import(`../../../layers/sme-roster/server/mcp/tools/${path}.ts`)).default)
   const queryRoute = (await import('../../../layers/sme-roster/server/api/platform/query.post')).default
   const readRoute = (await import('../../../layers/sme-roster/server/api/platform/queries.get')).default
@@ -72,20 +69,8 @@ beforeAll(async () => {
   }
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
   router.post('/api/platform/batches', createPlatformBatchRoute('submit'))
-  const listener = toNodeListener(createApp().use(router))
-  server = createServer((req, res) => {
-    if (req.url !== '/mcp') { listener(req, res); return }
-    const mcp = new McpServer({ name: 'issue298-public-tool-fixture', version: '1' })
-    const mcpAuth = resolveMcpAuth({ given: readMcpToken({ authorization: req.headers.authorization }), configured: token })
-    for (const tool of tools.filter(tool => !tool.enabled || tool.enabled({ context: { mcpAuth } }))) mcp.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema, ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}) }, async (args: Record<string, unknown>) => {
-      const value = await tool.handler(args)
-      return value.content ? value : { content: [{ type: 'text', text: JSON.stringify(value) }] }
-    })
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-    transports.add(transport)
-    res.on('close', () => { transports.delete(transport); void mcp.close() })
-    void mcp.connect(transport).then(() => transport.handleRequest(req, res)).catch(() => { res.statusCode = 500; res.end() })
-  })
+  router.all('/mcp', fixtureMcpEndpoint(tools, token))
+  server = createServer(toNodeListener(createApp().use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   vi.stubGlobal('fetch', async (url: any, init: any) => {
@@ -97,7 +82,6 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => {
   await stopJobs(); await client?.close()
-  for (const transport of transports) await transport.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   await closePostgresDirectoryDb()
   postgres?.close()

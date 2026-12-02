@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../utils/define-application-mcp-tool'
 import { DEFAULT_DPI } from '#core/lib/pdf-page'
 import { fileRefShape, postgresPageImagesForAgent } from '../../utils/file-agent-reference'
 import { usePostgresFileDb } from '../../utils/file-store-postgres'
@@ -17,7 +17,7 @@ import { usePostgresFileDb } from '../../utils/file-store-postgres'
  *
  * 页图的**字节**仍由 `/api/files/**` 回吐(每页的 `url` 指过去),不另开文件服务器。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'list_page_images',
   title: 'PDF 页图',
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -28,7 +28,7 @@ export default defineMcpTool({
     '`rendered: 0` 表示**还没渲染过**(不是错误)。本 tool **不会**触发渲染。',
     '`url` 可直接取该页 PNG 字节(走 `/api/files/**`)。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     ...fileRefShape,
     dpi: z
       .number()
@@ -37,7 +37,7 @@ export default defineMcpTool({
       .max(600)
       .optional()
       .describe(`核对清单用的分辨率;默认 ${DEFAULT_DPI}(与渲染时一致才算 upToDate)`),
-  },
+  }),
   handler: async (input) => {
     const pg = usePostgresFileDb()
     const result = await postgresPageImagesForAgent(pg, useRuntimeConfig().filesDir, input)

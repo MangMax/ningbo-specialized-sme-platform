@@ -13,14 +13,14 @@ export const logFilterSchema = {
   batchId: z.union([z.string().max(128), z.number().int()]).optional(),
   resourceId: z.union([z.string().max(128), z.number().int()]).optional(),
 }
-/** Only called by tools with enabled:writeGuard + protected-tool middleware. No fabricated actor/token. */
+/** Only called through the token-protected MCP catalog. No fabricated actor/token. */
 export async function loggingMcpResult(action: LogAction, input: Record<string, unknown>) {
   const result = await dispatchLogAction(applicationLogs(), action, input, true)
   if (result.status !== 200) return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify(result.body) }] }
   return result.body as Record<string, unknown>
 }
 
-// The SDK normalizes raw shapes with z.object(), stripping unknown top-level
+// A Zod object can strip unknown top-level
 // keys. Validate original policy arguments before that normalization so REST
 // and MCP reject the same invalid policy, including GET response fields.
 export function runtimeLogPolicyRpcError(body: unknown): Response | undefined {

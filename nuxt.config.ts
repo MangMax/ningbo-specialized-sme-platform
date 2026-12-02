@@ -49,7 +49,7 @@ export default defineNuxtConfig({
     '@pinia/colada-nuxt',
     '@vueuse/nuxt',
     // MCP tool definitions are discovered in the installed layers. The
-    // application handler and transport contract live in server/mcp/index.ts.
+    // protocol entry applies the token policy to each request.
     '@nuxtjs/mcp-toolkit',
     'evlog/nuxt',
     '@nuxt/icon',
@@ -70,6 +70,8 @@ export default defineNuxtConfig({
     },
     customCollections: [projectIcons],
   },
+
+  mcp: { discovery: true, install: true },
 
   evlog: {
     errorHandler: false, client: false,
@@ -151,6 +153,13 @@ export default defineNuxtConfig({
    */
   hooks: {
     'nitro:init'(nitro) {
+      if (!nitro.options.static) {
+        // Keep discovery and the toolkit catalog on their normal routes. Mount the application's
+        // token and raw-argument policy on the protocol endpoint for every HTTP method.
+        const endpoint = nitro.options.handlers.find(handler => handler.route === '/mcp' && !handler.middleware)
+        if (!endpoint) throw new Error('MCP Toolkit did not register /mcp')
+        endpoint.handler = fileURLToPath(new URL('./server/roster-mcp-http.ts', import.meta.url))
+      }
       if (nitro.options.dev) {
         nitro.options.handlers.push({
           route: nitro.options.openAPI?.route || '/_openapi.json',

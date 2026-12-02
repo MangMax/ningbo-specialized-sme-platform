@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,7 +33,7 @@ beforeAll(async () => {
  process.env.NUXT_MCP_TOKEN = f.token
  await f.start()
  await client.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp')), {requestInit:{headers:{authorization:`Bearer ${f.token}`}}}))
- const tools = await client.listTools()
+ const tools = await listAllMcpTools(params => client.listTools(params))
  for (const name of ['preflight_title_cycle_disposition','commit_title_cycle_disposition','get_current_title_cycle_dispositions','list_title_cycle_disposition_history']) expect(tools.tools.find(tool=>tool.name===name)).toBeDefined()
 },90000)
 afterAll(async () => { await client.close(); if(priorNodeOptions == null) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS=priorNodeOptions; if(priorMcpToken == null) delete process.env.NUXT_MCP_TOKEN; else process.env.NUXT_MCP_TOKEN=priorMcpToken; await f.close() })

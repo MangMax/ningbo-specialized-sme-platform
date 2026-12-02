@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { createApp, createRouter, toWebHandler, defineEventHandler, createError } from 'h3'
@@ -24,8 +25,8 @@ function alterSyntheticCapture(update: string) {
 }
 const statements: { sql: string; params: unknown[] }[] = []
 let request: ReturnType<typeof toWebHandler>
-let listTool: typeof import('../../../layers/sme-roster/server/mcp/tools/list_platform_declarations')['default']
-let detailTool: typeof import('../../../layers/sme-roster/server/mcp/tools/get_platform_declaration')['default']
+let listTool: ReturnType<typeof capturedTool>
+let detailTool: ReturnType<typeof capturedTool>
 const json = (value: unknown) => JSON.parse(JSON.stringify(value))
 async function get(path = '') {
   const response = await request(new Request(`http://localhost/api/platform/${path}`))
@@ -33,8 +34,8 @@ async function get(path = '') {
 }
 async function mcp(input: unknown, detail = false) {
   const tool = detail ? detailTool : listTool
-  const result = await Reflect.apply(tool.handler!, undefined, [input])
-  expect(JSON.parse(result.content[0].text)).toEqual(json(result.structuredContent))
+  const result = await tool.handler(input) as { content: { text: string }[]; structuredContent: unknown }
+  expect(JSON.parse(result.content[0]!.text)).toEqual(json(result.structuredContent))
   return json(result.structuredContent)
 }
 beforeAll(async () => {
@@ -80,7 +81,7 @@ beforeAll(async () => {
       logQuery(sql, params) { statements.push({ sql, params }) },
     }) }
   })
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   vi.stubGlobal('defineEventHandler', defineEventHandler)
   vi.stubGlobal('createError', createError)
   const router = createRouter()
@@ -92,8 +93,8 @@ beforeAll(async () => {
     if (cacheControl) event.res.errHeaders.set('cache-control', cacheControl)
   } })
   request = toWebHandler(app.use(router))
-  listTool = (await import('../../../layers/sme-roster/server/mcp/tools/list_platform_declarations')).default
-  detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_platform_declaration')).default
+  listTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_platform_declarations')).default)
+  detailTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/get_platform_declaration')).default)
 }, 60_000)
 afterAll(async () => {
   await closePostgresDirectoryDb()
@@ -101,7 +102,7 @@ afterAll(async () => {
   if (root) rmSync(root, { recursive: true, force: true })
   vi.unstubAllEnvs()
   vi.doUnmock('../../../db/postgresql/client')
-  vi.doUnmock('@nuxtjs/mcp-toolkit/server')
+  vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
   vi.unstubAllGlobals()
 })
 it('serves declaration records and isolated filters through HTTP and MCP', async () => {

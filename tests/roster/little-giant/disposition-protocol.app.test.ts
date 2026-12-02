@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import pg from 'pg'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -48,7 +49,7 @@ beforeAll(async () => {
  discovery = await readDevelopmentDiscovery()
  await app.start()
  await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp')), { requestInit:{headers:{authorization:'Bearer ' + token}} }))
- tools = await client.listTools()
+ tools = await listAllMcpTools(params => client.listTools(params))
 }, 90000)
 afterAll(async () => {
  try {

@@ -1,5 +1,4 @@
-import { appLog } from '../../../core/lib/logging'
-import { rosterImportMcpContext } from './roster-import-mcp-context'
+import { appLog, type LogContext } from '../../../core/lib/logging'
 import { logImportFailure } from './roster-import-logging'
 import { asyncImportReceiptMcpResult } from './import-receipt-model'
 import { validateNativeImportRequest } from './roster-import-model'
@@ -9,8 +8,7 @@ import { runPostgresMixedImport } from './roster-mixed-import-postgres'
 export function submitRosterImportMcp(action: 'preflight' | 'commit', input: {
   idempotencyKey: string; sourceKind: 'announcement' | 'platform_export' | 'platform_archive' | 'alias_evidence'
   sourceIdentity: string; sourceSha256?: string; payload: Record<string, unknown>
-}) {
-  const context = rosterImportMcpContext.getStore() ?? {}
+}, context: LogContext) {
   return asyncImportReceiptMcpResult(async () => {
     const validated = validateNativeImportRequest({
       idempotencyKey: input.idempotencyKey,

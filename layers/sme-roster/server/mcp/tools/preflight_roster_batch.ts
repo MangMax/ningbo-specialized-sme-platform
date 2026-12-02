@@ -1,9 +1,10 @@
+import { requestLogContext } from '../../../../core/lib/logging'
 import { submitRosterImportMcp } from '../../utils/roster-import-mcp-submission'
 import { z } from 'zod'
 import { rosterImportMcpPayloadSchema } from '../../utils/roster-import-schema'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'preflight_roster_batch',
   title: '预检名录导入批次',
   annotations: {
@@ -22,12 +23,12 @@ export default defineMcpTool({
     '`conflicts` 列出每一项不合法的原因（不静默丢行）。确认无误后再用 `save_roster_batch` 提交。',
     '载荷形状见 `lib/roster-import-client.ts`。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     idempotencyKey: z.string().min(1).describe('幂等键；与随后的 save_roster_batch 用同一个值'),
     sourceKind: z.enum(['announcement', 'platform_export', 'platform_archive', 'alias_evidence']),
     sourceIdentity: z.string().min(1).describe('来源身份：文件相对路径或逻辑标识（不含凭证）'),
     sourceSha256: z.string().optional(),
     payload: rosterImportMcpPayloadSchema,
-  },
-  handler: (input) => submitRosterImportMcp('preflight', input),
+  }),
+  handler: (input, event) => submitRosterImportMcp('preflight', input, requestLogContext(event)),
 })

@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -329,10 +330,13 @@ describe('ticket 102 public decision lifecycle', () => {
     expect(commandSchema.properties.action.enum).toEqual(['replace','withdraw','maintain'])
     expect(commandSchema.properties.reviewedEvidence).toMatchObject({ type: 'object', additionalProperties: false, required: ['latestRevisionId','projectionReady'], properties: { latestRevisionId: { type: 'integer', minimum: 0 }, projectionReady: { type: 'boolean', enum: [true] } } })
     for (const path of ['current','history','{id}']) expect(spec.paths['/api/roster/decision-lifecycle/' + path].get).toBeTruthy()
-    const listResponse = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) })
-    const listRaw = await listResponse.text()
-    const list = JSON.parse(listRaw.startsWith('event:') ? listRaw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : listRaw)
-    const names = list.result.tools.map((t: any) => t.name)
+    const { tools } = await listAllMcpTools(async params => {
+      const listResponse = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params }) })
+      const listRaw = await listResponse.text()
+      const list = JSON.parse(listRaw.startsWith('event:') ? listRaw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : listRaw)
+      return list.result
+    })
+    const names = tools.map((t: any) => t.name)
     expect(names).toEqual(expect.arrayContaining(['get_difference_decision','get_current_difference_decision','list_difference_decision_history']))
     expect(names).not.toContain('save_difference_decision')
     expect(names).not.toContain('preview_legacy_difference_decisions')

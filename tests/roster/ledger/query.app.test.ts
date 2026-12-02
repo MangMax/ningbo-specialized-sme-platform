@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { readPostgresRosterEnterpriseDetail } from '../../../layers/sme-roster/lib/roster/enterprise-detail-postgres'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
@@ -202,7 +203,7 @@ let queryRecordsTool: { handler: (input: Record<string, unknown>) => unknown }
 let rosterEnterprisesHandler: (event: unknown) => Promise<unknown>
 let listEnterprisesTool: {
   handler: (input: Record<string, unknown>) => unknown
-  inputSchema: Record<string, { safeParse(value: unknown): { success: boolean } }>
+  inputSchema: { shape: Record<string, { safeParse(value: unknown): { success: boolean } }> }
 }
 let enterpriseDetailTool: { handler: (input: { enterpriseId: number }) => Promise<unknown> }
 
@@ -236,18 +237,18 @@ beforeAll(async () => {
     Object.assign(new Error(options.statusMessage), options),
   )
 
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 
   recordsHandler = (await import('../../../layers/sme-roster/server/api/records.get')).default as unknown as typeof recordsHandler
   enterpriseDetailHandler = (await import('../../../layers/sme-roster/server/api/enterprises/[id].get')).default as unknown as typeof enterpriseDetailHandler
-  queryRecordsTool = (await import('../../../layers/sme-roster/server/mcp/tools/query_records')).default as unknown as typeof queryRecordsTool
+  queryRecordsTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/query_records')).default) as unknown as typeof queryRecordsTool
   rosterEnterprisesHandler =
     decodeJsonRead((await import('../../../layers/sme-roster/server/api/roster/enterprises.get')).default) as unknown as typeof rosterEnterprisesHandler
   await import('../../../layers/sme-roster/server/api/roster/recognitions.get')
   await import('../../../layers/sme-roster/server/api/roster/export.get')
-  const listTool = (await import('../../../layers/sme-roster/server/mcp/tools/list_enterprises')).default
+  const listTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_enterprises')).default)
   listEnterprisesTool = { ...listTool,handler: decodeJsonRead(listTool.handler as never) } as unknown as typeof listEnterprisesTool
-  const detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_enterprise_detail')).default
+  const detailTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/get_enterprise_detail')).default)
   enterpriseDetailTool = { ...detailTool,handler: decodeJsonRead(detailTool.handler as never) } as unknown as typeof enterpriseDetailTool
 }, 60_000)
 
@@ -459,8 +460,8 @@ describe('REST / MCP 共用记录查询与企业详情读模型', () => {
     expect(() => recordsHandler({})).toThrowError(/firstStatus/)
 
     const inputSchema = (queryRecordsTool as unknown as {
-      inputSchema: Record<string, { safeParse(value: unknown): { success: boolean } }>
-    }).inputSchema
+      inputSchema: { shape: Record<string, { safeParse(value: unknown): { success: boolean } }> }
+    }).inputSchema.shape
     expect(inputSchema.firstStatus!.safeParse(['pending']).success).toBe(true)
     expect(inputSchema.firstStatus!.safeParse(['sure']).success).toBe(false)
     expect(inputSchema.firstYear!.safeParse([2021]).success).toBe(true)
@@ -487,9 +488,9 @@ describe('REST / MCP 共用记录查询与企业详情读模型', () => {
     expect(restHit.rows.map((row) => row.enterpriseId)).toEqual([reassessed])
     expect(mcpHit.rows.map((row) => row.enterpriseId)).toEqual([reassessed])
     expect(mcpHit.counts.total).toBe(restHit.counts.total)
-    expect(listEnterprisesTool.inputSchema.firstYear!.safeParse([2022]).success).toBe(true)
-    expect(listEnterprisesTool.inputSchema.firstStatus!.safeParse(['pending']).success).toBe(true)
-    expect(listEnterprisesTool.inputSchema.firstStatus!.safeParse(['sure']).success).toBe(false)
+    expect(listEnterprisesTool.inputSchema.shape.firstYear!.safeParse([2022]).success).toBe(true)
+    expect(listEnterprisesTool.inputSchema.shape.firstStatus!.safeParse(['pending']).success).toBe(true)
+    expect(listEnterprisesTool.inputSchema.shape.firstStatus!.safeParse(['sure']).success).toBe(false)
   })
 
   it('list_enterprises MCP 与 REST 返回同一完整首次认定读模型', async () => {
@@ -510,9 +511,9 @@ describe('REST / MCP 共用记录查询与企业详情读模型', () => {
     })
 
     expect(mcp).toEqual(rest)
-    expect(listEnterprisesTool.inputSchema.title!.safeParse('specialized_sme').success).toBe(true)
-    expect(listEnterprisesTool.inputSchema.title!.safeParse(['specialized_sme', 'innovative_sme']).success).toBe(true)
-    expect(listEnterprisesTool.inputSchema.title!.safeParse(['unknown_title']).success).toBe(false)
+    expect(listEnterprisesTool.inputSchema.shape.title!.safeParse('specialized_sme').success).toBe(true)
+    expect(listEnterprisesTool.inputSchema.shape.title!.safeParse(['specialized_sme', 'innovative_sme']).success).toBe(true)
+    expect(listEnterprisesTool.inputSchema.shape.title!.safeParse(['unknown_title']).success).toBe(false)
   })
 
   it('共享解析保留 year 与 dueYear 的独立语义，并拒绝多值 dueYear', () => {
@@ -567,8 +568,8 @@ describe('REST / MCP 共用记录查询与企业详情读模型', () => {
 
   it('MCP 输入 schema 暴露 dueYear 与通用查询条件', () => {
     const inputSchema = (queryRecordsTool as unknown as {
-      inputSchema: Record<string, { safeParse(value: unknown): { success: boolean } }>
-    }).inputSchema
+      inputSchema: { shape: Record<string, { safeParse(value: unknown): { success: boolean } }> }
+    }).inputSchema.shape
     expect(inputSchema.dueYear!.safeParse(2028).success).toBe(true)
     expect(inputSchema.dueYear!.safeParse(27).success).toBe(false)
     expect(inputSchema.year!.safeParse([2021, 2024]).success).toBe(true)

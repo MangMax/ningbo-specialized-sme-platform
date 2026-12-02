@@ -1,5 +1,6 @@
+import { z } from 'zod'
 import { describeFileReadAtLocator } from '../../utils/file-read'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../utils/define-application-mcp-tool'
 import { fileRefShape, requirePostgresFileRef } from '../../utils/file-agent-reference'
 import { readPostgresFileIdentity, usePostgresFileDb } from '../../utils/file-store-postgres'
 
@@ -9,7 +10,7 @@ import { readPostgresFileIdentity, usePostgresFileDb } from '../../utils/file-st
  * 比 `list_files` 多的是「**已移出库**的文件也认」:它是个查详情的能力,
  * 「这文件还在不在库里」正是要查的信息之一(`removedAt` 会如实返回)。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'get_file',
   title: '文件详情',
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -19,7 +20,7 @@ export default defineMcpTool({
     '改用户可见名称请用 `PATCH /api/files/{id}` 的 `displayName`;该操作追加审计记录,不改变 `stored_file.id`、磁盘文件名/路径或出处。',
     '`removedAt` 非空表示该文件已被移出库(软删除,磁盘文件通常还在)。',
   ].join('\n'),
-  inputSchema: fileRefShape,
+  inputSchema: z.object(fileRefShape),
   handler: async (input) => {
     const pg = usePostgresFileDb()
     const row = await pg.transaction(tx => requirePostgresFileRef(tx, input, { allowRemoved: true }),

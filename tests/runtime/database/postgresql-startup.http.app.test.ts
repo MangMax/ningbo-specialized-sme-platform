@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -179,7 +180,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       const mcp = new Client({ name: 'pg-startup-fixture', version: '1' })
       await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers } }))
       try {
-        const { tools } = await mcp.listTools()
+        const { tools } = await listAllMcpTools(params => mcp.listTools(params))
         expect(tools.map(tool => tool.name).sort()).toEqual([
           ...coreManifest.mcpTools!, ...rosterManifest.mcpTools!,
         ].sort())

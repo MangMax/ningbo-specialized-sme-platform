@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ beforeAll(async () => {
  await app.start()
  await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp')), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
  // Inspect the running isolated service contract before the first business write.
- tools = await client.listTools()
+ tools = await listAllMcpTools(params => client.listTools(params))
 }, 90000)
 afterAll(async () => { await client.close(); await app.close(); rmSync(dir, { recursive: true, force: true }) })
 it('discovers and confirms source-bound qualification across real HTTP and MCP with public readback', async () => {

@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
@@ -55,6 +56,10 @@ async function rpc(method: string, params?: Record<string, unknown>, authorized 
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))?.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload!) }
 }
+function listTools(authorized = true) {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
+}
+
 const mcpValue = (r: any) => JSON.parse(r.body.result.content[0].text)
 let discovery: any
 beforeAll(async () => {
@@ -125,14 +130,17 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
 
   it('exposes equivalent authenticated correction tools and bounded audit over real MCP', async () => {
     const target = await seedEvidence(8)
-    const listed = await rpc('tools/list', {}, false)
-    expect(listed.body.result.tools.map((t: any) => t.name)).toContain('get_roster_evidence')
-    expect(listed.body.result.tools.map((t: any) => t.name)).not.toContain('commit_roster_evidence_corrections')
+    const listed = await listTools(false)
+    expect(listed.tools.map((t: any) => t.name)).toContain('get_roster_evidence')
+    expect(listed.tools.map((t: any) => t.name)).not.toContain('commit_roster_evidence_corrections')
     const row = mcpValue(await rpc('tools/call', { name: 'get_roster_evidence', arguments: { id: target.id } }, false))
     expect(row).toEqual(await read(target.id))
     const req = request('mcp-commit', row, 2)
     expect((await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }, false)).status).toBe(401)
-    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }))
+    const nestedExtra = { ...req, actor: { ...req.actor, unusedField: true } }
+    const invalid = await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: nestedExtra })
+    expect(invalid.body.error?.code).toBe(-32602)
+    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: { ...req, unusedField: true } }))
     expect(plan).toEqual(await json(await post('evidence/corrections/preflight', req)))
     const receipt = mcpValue(await rpc('tools/call', { name: 'commit_roster_evidence_corrections', arguments: { request: req, planHash: plan.planHash } }))
     expect(mcpValue(await rpc('tools/call', { name: 'get_roster_evidence_correction_batch', arguments: { idempotencyKey: req.idempotencyKey } }))).toEqual(receipt)

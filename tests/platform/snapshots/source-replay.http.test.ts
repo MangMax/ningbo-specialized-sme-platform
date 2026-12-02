@@ -6,11 +6,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createApp, createRouter, toNodeListener, defineEventHandler, readBody, setHeader, setResponseStatus, createError, getQuery } from 'h3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { McpTool } from '@nuxtjs/mcp-toolkit/server'
+import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { readMcpToken, resolveMcpAuth } from '../../../layers/core/server/utils/mcp-auth'
 import { asc, eq, sql } from 'drizzle-orm'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { platformCollection, platformExportBatch } from '../../../db/postgresql/platform-tables'
@@ -25,7 +24,6 @@ import type { RosterImportRequest, RosterImportPlatformQuery, RosterImportExport
 const realTransport = process.env.ISSUE300_REAL_TRANSPORT === '1'
 const protocol = realTransport ? 'MCP' : 'HTTP'
 const dir = mkdtempSync(join(tmpdir(), 'source-replay-'))
-const transports = new Set<StreamableHTTPServerTransport>()
 let mcpClient: Client
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let db: ReturnType<typeof usePostgresDirectoryDb>
@@ -48,25 +46,12 @@ beforeAll(async () => {
   }
   vi.stubGlobal('defineRouteMeta', () => {})
   router.get('/api/platform/queries', (await import('../../../layers/sme-roster/server/api/platform/queries.get')).default)
-  const listener = toNodeListener(createApp().use(router))
-  const tools: any[] = []
+  const tools: McpTool[] = []
   if (realTransport) {
-    vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (value: unknown) => value }))
     for (const name of ['preflight_roster_batch', 'save_roster_batch', 'list_platform_queries']) tools.push((await import(`../../../layers/sme-roster/server/mcp/tools/${name}.ts`)).default)
   }
-  server = createServer((req, res) => {
-    if (req.url !== '/mcp') { listener(req, res); return }
-    const mcp = new McpServer({ name: 'issue300-isolated', version: '1' })
-    const mcpAuth = resolveMcpAuth({ given: readMcpToken({ authorization: req.headers.authorization }), configured: token })
-    for (const tool of tools.filter(tool => !tool.enabled || tool.enabled({ context: { mcpAuth } }))) mcp.registerTool(tool.name, { description: tool.description, inputSchema: tool.inputSchema }, async (args: Record<string, unknown>) => {
-      const value = await tool.handler(args)
-      return value.content ? value : { ...value, content: [{ type: 'text', text: JSON.stringify(value.structuredContent ?? value) }] }
-    })
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-    transports.add(transport)
-    res.on('close', () => { transports.delete(transport); void mcp.close() })
-    void mcp.connect(transport).then(() => transport.handleRequest(req, res)).catch(() => { res.statusCode = 500; res.end() })
-  })
+  router.all('/mcp', fixtureMcpEndpoint(tools, token))
+  server = createServer(toNodeListener(createApp().use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   if (realTransport) {
@@ -77,7 +62,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await stopJobs()
   await mcpClient?.close()
-  for (const transport of transports) await transport.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   await closePostgresDirectoryDb()
   postgres?.close()

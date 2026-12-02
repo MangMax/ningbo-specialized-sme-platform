@@ -1,5 +1,6 @@
+import { z } from 'zod'
 import { describeFileReadAtLocator } from '../../../../core/server/utils/file-read'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { fileRefShape, requirePostgresFileRef } from '../../../../core/server/utils/file-agent-reference'
 import { readPostgresFileIdentity, usePostgresFileDb } from '../../../../core/server/utils/file-store-postgres'
 import type { RosterFileFields } from '../../modules/sme-roster/files'
@@ -15,7 +16,7 @@ import { completePostgresFileParts } from '../../utils/roster-file-postgres'
  * 段为空数组是**正常**的:它表示「这份文件还没写出过段」,不表示「文件里没有名单」——
  * 那 2 份没有引用的 `.doc` 在票 11 解析前就是这个状态。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'list_file_parts',
   title: '文件的段明细',
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -25,7 +26,7 @@ export default defineMcpTool({
     '`year` 是**内容**年份:复核段记的是**被复核的原始认定年份**(2024 年公布的「2021 年度第二批复核」这里就是 2021),不是公布年份。',
     '`parts: []` = 尚未写出段(不是「没有名单」)。',
   ].join('\n'),
-  inputSchema: fileRefShape,
+  inputSchema: z.object(fileRefShape),
   handler: async (input) => {
     const pg = usePostgresFileDb()
     const result = await pg.transaction(async tx => {

@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -174,6 +175,18 @@ it('records the MCP transport template and exposes the same facts through MCP', 
   expect((excluded.body.result.structuredContent ?? JSON.parse(excluded.body.result.content[0].text)).rows).toEqual([])
 })
 
+it('records one successful tool call after a progress stream completes', async () => {
+  const response = await mcp('tools/call', {
+    _meta: { progressToken: 'log-fixture' }, name: 'get_platform_capabilities', arguments: {},
+  })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-type')).toContain('text/event-stream')
+  expect(response.body).toContain('credentialInput')
+  const rows = await waitLog(response.requestId)
+  expect(rows.filter(row => row.operation === 'mcp.tool.get_platform_capabilities').map(row => row.outcome))
+    .toEqual(['success'])
+})
+
 it('captures real MCP SDK initialize clientInfo once and keeps stateless tool calls unattributed', async () => {
   const client = new Client({ name: 'cursor-vscode', version: '0.49.1' }, { capabilities: {} })
   const transport = new StreamableHTTPClientTransport(new URL(url('/mcp')), {
@@ -181,7 +194,7 @@ it('captures real MCP SDK initialize clientInfo once and keeps stateless tool ca
   })
   try {
     await client.connect(transport)
-    const tools = await client.listTools()
+    const tools = await listAllMcpTools(params => client.listTools(params))
     expect(tools.tools.some(tool => tool.name === 'get_platform_capabilities')).toBe(true)
     const result = await client.callTool({ name: 'get_platform_capabilities', arguments: {} })
     expect(result.isError).not.toBe(true)

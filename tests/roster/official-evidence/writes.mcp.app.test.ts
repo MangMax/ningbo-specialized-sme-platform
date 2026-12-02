@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -123,7 +124,7 @@ async function commit(payload: RosterImportPayload) {
   return saved
 }
 it('discovers exact additive schemas through real MCP tools list', async () => {
-  const tools = (await client!.listTools()).tools
+  const tools = (await listAllMcpTools(params => client!.listTools(params))).tools
   const save = tools.find(tool => tool.name === 'save_roster_batch')!
   expect(JSON.stringify(save.inputSchema)).toContain('officialEvidenceAppends')
   expect(JSON.stringify(save.inputSchema)).toContain('publishedRow')

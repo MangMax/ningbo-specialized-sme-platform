@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { assertEnterpriseDetailSnapshotEqual } from '../../roster/assertions/enterprise-detail-snapshot'
@@ -44,6 +45,10 @@ async function rpc(method: string, params: unknown, token: string | null = 'synt
   const text = await response.text()
   return { status: response.status, body: JSON.parse(text.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? text) }
 }
+function listTools(token: string | null = 'synthetic-mcp-106') {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, token)).body.result)
+}
+
 async function call(name: string, args: unknown) {
   const response = await rpc('tools/call', { name, arguments: name === 'get_ocr_result' ? { ...(args as object), includeVersion: true } : args })
   expect(response.status).toBe(200)
@@ -169,8 +174,8 @@ it('authenticated stable-ID REST pages share MCP write validation and exact read
   const unauthorizedMcp = await rpc('tools/call', { name: 'delete_ocr_result', arguments: { fileId: file.id, page: 1 } }, null)
   expect(unauthorizedMcp.status).toBe(401)
   expect((await rpc('tools/call', { name: 'delete_ocr_result', arguments: { fileId: file.id, page: 1 } }, 'synthetic-api-106')).status).toBe(401)
-  expect((await rpc('tools/list', {}, null)).body.result.tools.map((t: any) => t.name)).not.toContain('delete_ocr_result')
-  expect((await rpc('tools/list', {})).body.result.tools.map((t: any) => t.name)).toContain('delete_ocr_result')
+  expect((await listTools(null)).tools.map((t: any) => t.name)).not.toContain('delete_ocr_result')
+  expect((await listTools()).tools.map((t: any) => t.name)).toContain('delete_ocr_result')
 })
 
 it('explicit page scope and invalid fields cannot widen OCR writes or deletions', async () => {
@@ -309,7 +314,7 @@ it('public OpenAPI and MCP schemas discover page lifecycle and expected versions
   expect(route.put.security).toEqual([{ bearerAuth: [] }])
   expect(route.delete.requestBody.content['application/json'].schema.properties.expectedVersion).toMatchObject({ type: 'string', nullable: true })
   expect(route.put.responses['409']).toBeDefined()
-  const tools = (await rpc('tools/list', {})).body.result.tools
+  const tools = (await listTools()).tools
   expect(tools.find((tool: any) => tool.name === 'delete_ocr_result').inputSchema.required).toEqual(expect.arrayContaining(['page', 'expectedVersion']))
   expect(tools.find((tool: any) => tool.name === 'save_ocr_result').inputSchema.properties.expectedVersion).toBeDefined()
 })

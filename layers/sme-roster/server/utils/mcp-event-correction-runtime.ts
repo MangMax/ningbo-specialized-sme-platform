@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import { eventReadSchema } from './official-evidence-read'
 import { isProxy } from 'node:util/types'
-import type { McpToolCallbackResult } from '@nuxtjs/mcp-toolkit/server'
+import type { McpToolValue } from '@nuxtjs/mcp-toolkit/server'
 import { eventCorrectionRequestSchema } from './roster-event-correction-model'
 import type { EventCorrectionAction } from './roster-event-correction-api'
 import { handlePostgresEventCorrectionWrite } from './roster-event-correction-write-postgres'
 
 /** Accept transport-safe SDK results without copying or executing object code. */
-export function isEventCorrectionMcpResult(value: unknown): value is McpToolCallbackResult {
+export function isEventCorrectionMcpResult(value: unknown): value is McpToolValue {
   const ancestors = new Set<object>()
   const safe = (item: unknown, nested = false): boolean => {
     // JSON omits undefined object fields and writes undefined array slots as null.
@@ -32,7 +32,7 @@ export async function dispatchPostgresEventCorrectionMcp(action: 'preflight' | '
   return eventCorrectionMcpResult(action, args, output)
 }
 
-export function eventCorrectionMcpResult(action: EventCorrectionAction, args: Record<string, unknown>, output: { status: number; body: unknown }): McpToolCallbackResult {
+export function eventCorrectionMcpResult(action: EventCorrectionAction, args: Record<string, unknown>, output: { status: number; body: unknown }): McpToolValue {
   if (output.status !== 200) { const error = output.body as { error: { code: string; message: string } }; throw Object.assign(new Error(action==='get' && args.official!==undefined?JSON.stringify(output.body):error.error.message), { code: error.error.code, statusCode: output.status }) }
   if (!isEventCorrectionMcpResult(output.body)) throw Object.assign(new Error('Invalid event correction MCP result'), { code: 'internal_error', statusCode: 500 })
   return output.body

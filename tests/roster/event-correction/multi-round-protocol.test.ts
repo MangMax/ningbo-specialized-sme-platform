@@ -1,16 +1,12 @@
-import { createNodeEvent } from '../../support/h3-node-event'
+import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
 import { singlePostgresFixtureRow, useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { failEventUpdate } from './fixtures/postgres'
-import { createServer, IncomingMessage, ServerResponse } from 'node:http'
-import { Socket } from 'node:net'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createApp, createRouter, defineEventHandler, toNodeListener } from 'h3'
 import { expect, it, vi } from 'vitest'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import type { McpToolCallbackResult } from '@nuxtjs/mcp-toolkit/server'
+import { createMcpHandler, defineMcpTool, type McpToolValue } from '@nuxtjs/mcp-toolkit/server'
 import { enterprise as enterprises } from '../../../db/postgresql/enterprise-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import type { EventCorrectionRequest } from '../../../layers/sme-roster/server/utils/roster-event-correction-model'
@@ -19,38 +15,10 @@ import { dispatchPostgresEventCorrectionMcp, isEventCorrectionMcpResult } from '
 const schema = { enterprise: enterprises, record, recordEvent, recordEvidence }
 const createDatabase = useIsolatedPostgresCases()
 
-// Replace only Nuxt registration discovery. Exported tool schemas/handlers,
-// MCP SDK HTTP transport, the domain command and PostgreSQL are real.
-// This harness does not boot or claim coverage of Nuxt's full MCP middleware.
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
-
-// Mirror @nuxtjs/mcp-toolkit 0.24.2 definitions/results.js, including its
-// pretty JSON for bare DTOs. Existing content must keep its original bytes.
-// #370 R2 keeps transport formatting separate from the complete business-JSON
-// byte comparison below; compact encoding here would hide toolkit behavior.
-function normalizeFixtureToolResult(result: McpToolCallbackResult): CallToolResult {
-  if (typeof result === 'string') return { content: [{ type: 'text', text: result }] }
-  if (typeof result === 'number' || typeof result === 'boolean') return { content: [{ type: 'text', text: String(result) }] }
-  if (typeof result === 'object' && result !== null
-    && !(('content' in result && Array.isArray(result.content)) || 'structuredContent' in result || 'isError' in result)) {
-    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
-  }
-  const callResult = result as CallToolResult
-  if (callResult.isError && !callResult.content?.length) {
-    const text = callResult.structuredContent ? JSON.stringify(callResult.structuredContent) : 'Tool execution failed'
-    return { ...callResult, content: [{ type: 'text', text }] }
-  }
-  if (callResult.structuredContent && !callResult.content?.length) {
-    return { ...callResult, content: [{ type: 'text', text: JSON.stringify(callResult.structuredContent) }] }
-  }
-  return callResult
-}
-
 it.each<{
   name: string
-  value: McpToolCallbackResult
+  value: McpToolValue
   expected: unknown
-  same?: boolean
 }>([
   { name: 'string', value: '原文 "quoted"', expected: { content: [{ type: 'text', text: '原文 "quoted"' }] } },
   { name: 'number', value: 0, expected: { content: [{ type: 'text', text: '0' }] } },
@@ -61,12 +29,12 @@ it.each<{
   },
   { name: 'bare-array-pretty', value: [1, null], expected: { content: [{ type: 'text', text: '[\n  1,\n  null\n]' }] } },
   {
-    name: 'compact-content-and-extra-fields', same: true,
+    name: 'compact-content-and-extra-fields',
     value: { content: [{ type: 'text', text: '{"event":{"revision":2}}' }], structuredContent: { event: { revision: 2 } }, isError: false, _meta: { trace: 'synthetic' }, extra: 'retained' },
     expected: { content: [{ type: 'text', text: '{"event":{"revision":2}}' }], structuredContent: { event: { revision: 2 } }, isError: false, _meta: { trace: 'synthetic' }, extra: 'retained' },
   },
-  { name: 'empty-content-preserved', same: true, value: { content: [], extra: 'retained' }, expected: { content: [], extra: 'retained' } },
-  { name: 'false-error-marker-preserved', same: true, value: { isError: false, extra: 'retained' }, expected: { isError: false, extra: 'retained' } },
+  { name: 'empty-content-preserved', value: { content: [], extra: 'retained' }, expected: { content: [], extra: 'retained' } },
+  { name: 'false-error-marker-preserved', value: { isError: false, extra: 'retained' }, expected: { isError: false, extra: 'retained' } },
   {
     name: 'non-array-content-is-bare-dto', value: { content: 'business field' },
     expected: { content: [{ type: 'text', text: '{\n  "content": "business field"\n}' }] },
@@ -92,14 +60,19 @@ it.each<{
     expected: { isError: true, structuredContent: { error: { code: 'synthetic_conflict' } }, extra: 'retained', content: [{ type: 'text', text: '{"error":{"code":"synthetic_conflict"}}' }] },
   },
   {
-    name: 'error-existing-content', same: true,
+    name: 'error-existing-content',
     value: { isError: true, content: [{ type: 'text', text: 'original error' }], structuredContent: { error: { code: 'synthetic_conflict' } }, extra: 'retained' },
     expected: { isError: true, content: [{ type: 'text', text: 'original error' }], structuredContent: { error: { code: 'synthetic_conflict' } }, extra: 'retained' },
   },
-])('normalizer control preserves toolkit semantics: $name', ({ value, expected, same }) => {
-  const result = normalizeFixtureToolResult(value)
-  expect(result).toEqual(expected)
-  if (same) expect(result).toBe(value)
+])('preserves MCP result formatting on the wire: $name', async ({ value, expected }) => {
+  const handler = createMcpHandler({ tools: [defineMcpTool({ name: 'control', handler: () => value })] })
+  const response = await handler.fetch(new Request('http://localhost/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'control', arguments: {} } }),
+  }))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ jsonrpc: '2.0', id: 1, result: expected })
 })
 
 async function fixture() {
@@ -125,30 +98,14 @@ async function fixture() {
   router.post('/api/roster/events/corrections/commit', eventCorrectionRoute('commit'))
   router.get('/api/roster/events/:id/audit', eventCorrectionRoute('audit'))
   router.get('/api/roster/events/:id', eventCorrectionRoute('get'))
-  app.use(router)
   const [{ default: preflight }, { default: commit }, { default: get }, { default: auditTool }] = await Promise.all([
     import('../../../layers/sme-roster/server/mcp/tools/preflight_event_corrections'),
     import('../../../layers/sme-roster/server/mcp/tools/commit_event_corrections'),
     import('../../../layers/sme-roster/server/mcp/tools/get_official_event'),
     import('../../../layers/sme-roster/server/mcp/tools/get_event_correction_audit'),
   ])
-  const sessions: McpServer[] = []
-  const serveMcp = async (req: IncomingMessage, res: ServerResponse) => {
-    // The SDK requires a fresh stateless transport for every HTTP request.
-    const mcp = new McpServer({ name: 'issue304-isolated', version: '1' }); sessions.push(mcp)
-    mcp.registerTool(preflight.name!, { inputSchema: preflight.inputSchema }, async (args, extra) => normalizeFixtureToolResult(await preflight.handler(args, extra)))
-    mcp.registerTool(commit.name!, { inputSchema: commit.inputSchema }, async (args, extra) => normalizeFixtureToolResult(await commit.handler(args, extra)))
-    mcp.registerTool(get.name!, { inputSchema: get.inputSchema }, async (args, extra) => normalizeFixtureToolResult(await get.handler(args, extra)))
-    mcp.registerTool(auditTool.name!, { inputSchema: auditTool.inputSchema }, async (args, extra) => normalizeFixtureToolResult(await auditTool.handler(args, extra)))
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-    await mcp.connect(transport)
-    await transport.handleRequest(req, res)
-  }
-  const listener = toNodeListener(app)
-  const server = createServer((req, res) => {
-    if (req.url !== '/mcp') return listener(req, res)
-    void serveMcp(req, res).catch(error => { res.statusCode = 500; res.end(String(error)) })
-  })
+  router.all('/mcp', fixtureMcpEndpoint([preflight, commit, get, auditTool], 'issue304-synthetic'))
+  const server = createServer(toNodeListener(app.use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const http = async (path: string, body?: unknown) => {
@@ -159,7 +116,7 @@ async function fixture() {
   const read = (id: number) => http(`/api/roster/events/${id}`)
   const audit = (id: number) => http(`/api/roster/events/${id}/audit`)
   const rpc = async (name: string, args: unknown) => {
-    const response = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+    const response = await fetch(base + '/mcp', { method: 'POST', headers: { authorization: 'Bearer issue304-synthetic', 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
     const raw = await response.text()
     expect(response.status, raw).toBe(200)
     const wire = JSON.parse(raw)
@@ -171,9 +128,8 @@ async function fixture() {
     expect(result.isError).not.toBe(true)
     return JSON.parse(result.content[0].text)
   }
-  return { db, base, preflightTool: preflight, enterprise, record, seed, first, second, request, op, http, post, read, audit, rpc, call, close: async () => {
+  return { db, base, enterprise, record, seed, first, second, request, op, http, post, read, audit, rpc, call, close: async () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
-    await Promise.all(sessions.map(session => session.close()))
   } }
 }
 
@@ -286,11 +242,16 @@ it('rejects an invalid committed MCP receipt as an internal error without swallo
     const before = await f.read(f.first.event.id), auditBefore = await f.audit(f.first.event.id)
     const stale = f.request('stale-before-result-guard', [f.op(f.first.event.id, { reviewOutcome: 'failed' })])
     await expect(dispatchPostgresEventCorrectionMcp('preflight', stale)).rejects.toThrowError(expect.objectContaining({ code: 'stale_revision', statusCode: 409 }))
-    const incoming = new IncomingMessage(new Socket())
-    const event = createNodeEvent(incoming, new ServerResponse(incoming))
-    expect(await (f.preflightTool.enabled as (request: typeof event) => boolean)(event)).toBe(false)
-    event.context.mcpAuth = { writeAuthorized: true }
-    expect(await (f.preflightTool.enabled as (request: typeof event) => boolean)(event)).toBe(true)
+    for (const authorized of [false, true]) {
+      const response = await fetch(f.base + '/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? { authorization: 'Bearer issue304-synthetic' } : {}) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      })
+      expect(response.status).toBe(200)
+      const { result } = await response.json()
+      expect(result.tools.some((tool: { name: string }) => tool.name === 'preflight_event_corrections')).toBe(authorized)
+    }
     // A malformed historical receipt is not a new business decision or a reason to rewrite it.
     await f.db.$client.query('UPDATE import_batch SET summary = NULL WHERE id = $1', [receipt.batchId])
     await expect(dispatchPostgresEventCorrectionMcp('commit', args)).rejects.toThrowError(expect.objectContaining({ code: 'internal_error', statusCode: 500, message: 'Invalid event correction MCP result' }))

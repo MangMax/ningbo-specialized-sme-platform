@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { closeApplicationLogging } from '../../../layers/core/lib/logging'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -9,7 +10,7 @@ import { seedPostgresPlatformQuery } from '../fixtures/postgres-query'
 
 const dir = mkdtempSync(join(tmpdir(), 'recognized-projection-mcp-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 
 afterEach(async () => {
   await closeApplicationLogging()
@@ -35,9 +36,9 @@ it('native recognized MCP publishes literal source values and read-only annotati
       limits: { maxRequests: 1, maxRows: 50, maxDurationMs: 1000, pageSize: 50 },
     },
   })
-  const tool = (await import('../../../layers/sme-roster/server/mcp/tools/list_platform_recognized_directory')).default
+  const tool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_platform_recognized_directory')).default)
   expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false })
-  const result = await tool.handler({ rddqrq: '2028/12/31' } as never, {} as never) as { structuredContent: { rows: unknown[] } }
+  const result = await tool.handler({ rddqrq: '2028/12/31' }) as { structuredContent: { rows: unknown[] } }
   expect(result.structuredContent.rows[0]).toMatchObject({ matchedVersion: { validityDateRaw: '2028/12/31', maintenanceYear: 2024, maintenanceBatch: '原批次' } })
   expect(JSON.stringify(result)).not.toContain('PRIVATE-MCP')
 }, 30_000)

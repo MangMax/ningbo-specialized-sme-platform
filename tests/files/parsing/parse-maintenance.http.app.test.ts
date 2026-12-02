@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { assertEnterpriseDetailSnapshotEqual } from '../../roster/assertions/enterprise-detail-snapshot'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
@@ -75,6 +76,10 @@ async function rpc(method: string, params: unknown, authorized = true) {
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload) }
 }
+function listTools(authorized = true) {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
+}
+
 async function call(name: string, args: object) {
   const response = await rpc('tools/call', { name, arguments: args })
   expect(response.status).toBe(200)
@@ -320,11 +325,11 @@ it('enforces authentication stable IDs and removed-file writes while exposing di
   const legacyRef = await rpc('tools/call', { name: 'save_parse_result', arguments: { relPath: f.relPath, ...write(removed.version, 'path-unsupported', { parts: [] }) } })
   expect(legacyRef.body.result.isError).toBe(true)
   expect(JSON.stringify(legacyRef.body)).toContain('已移出')
-  const tools = (await rpc('tools/list', {})).body.result.tools
+  const tools = (await listTools()).tools
   for (const name of ['get_file_parse_result', 'get_file_parse_history']) expect(tools.find((t: any) => t.name === name)).toMatchObject({ annotations: { readOnlyHint: true } })
   const saveTool = tools.find((t: any) => t.name === 'save_parse_result')
   for (const field of ['expectedVersion','idempotencyKey','actor','reason']) expect(saveTool.inputSchema.properties).toHaveProperty(field)
-  const anonymous = (await rpc('tools/list', {}, false)).body.result.tools
+  const anonymous = (await listTools(false)).tools
   expect(anonymous.some((t: any) => t.name === 'save_parse_result')).toBe(false)
   const specResponse = await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))
   expect(specResponse.status).toBe(200)
@@ -657,11 +662,11 @@ it('exposes frozen contracts and cannot downgrade missing input while retaining 
   expect((await http(f.id, 'POST', { kind: 'file' }, '/preflight', false)).status).toBe(401)
   expect((await rpc('tools/call', { name: 'preflight_file_parse_result', arguments: { fileId: f.id, kind: 'file' } }, false)).status).toBe(401)
   expect((await rpc('tools/call', { name: 'commit_file_parse_result', arguments: { fileId: f.id, ...body, inputRef: plan.inputRef } }, false)).status).toBe(401)
-  const tools = (await rpc('tools/list', {})).body.result.tools
+  const tools = (await listTools()).tools
   const commit = tools.find((t: any) => t.name === 'commit_file_parse_result')
   expect(commit.inputSchema.required).toEqual(expect.arrayContaining(['fileId','inputRef','parts','expectedVersion','idempotencyKey','actor','reason']))
   expect(tools.find((t: any) => t.name === 'preflight_file_parse_result').annotations.readOnlyHint).toBe(true)
-  const anonymous = (await rpc('tools/list', {}, false)).body.result.tools
+  const anonymous = (await listTools(false)).tools
   expect(anonymous.some((t: any) => ['preflight_file_parse_result','commit_file_parse_result'].includes(t.name))).toBe(false)
   const spec = await (await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))).json()
   expect(spec.paths['/api/files/{id}/parse-result/commit'].post.requestBody.content['application/json'].schema.required).toContain('inputRef')
@@ -800,7 +805,7 @@ it('verifies supplied counts edits ranges and keeps omission compatibility witho
   expect(history.rows).toHaveLength(3)
   const spec = await (await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))).json()
   expect(spec.paths['/api/files/{id}/parse-result'].put.requestBody.content['application/json'].schema.properties.parts.items.properties.pageRanges).toBeTruthy()
-  const tools = (await rpc('tools/list', {})).body.result.tools
+  const tools = (await listTools()).tools
   expect(tools.find((t: any) => t.name === 'commit_file_parse_result').inputSchema.properties.parts.items.properties.pageRanges).toBeTruthy()
 })
 
@@ -830,7 +835,7 @@ it("list and expanded registered summaries agree without deriving declarations f
   const list = await response.json()
   expect(list.rows.find((row: {id: number}) => row.id === f.id)).toMatchObject({ referenceCount: 489, registeredSummary: expanded.registeredSummary })
   expect(await facts()).toEqual(before)
-  const tools = (await rpc('tools/list', {})).body.result.tools
+  const tools = (await listTools()).tools
   expect(tools.find((t: {name: string}) => t.name === 'get_file_parse_result').description).toContain('displaySequence')
   const spec = await (await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))).json()
   expect(spec.paths['/api/files/{id}/parse-result'].get.description).toContain('registeredSummary')

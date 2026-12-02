@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../utils/define-application-mcp-tool'
 import { fileRefShape } from '../../utils/file-agent-reference'
 import { requireOcrFileTarget } from '../../utils/ocr-files'
 import { getOcrResultForFile, ocrPageSchema } from '../../utils/ocr-page-lifecycle'
@@ -19,7 +19,7 @@ import { getOcrResultForFile, ocrPageSchema } from '../../utils/ocr-page-lifecyc
  *
  * **不读图、不识别** —— 这是只读 tool。要拿图自己识别,用 `list_page_images`(票 13 的产物)。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'get_ocr_result',
   title: '取 OCR 结果(markdown,带页码)',
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -31,11 +31,11 @@ export default defineMcpTool({
     'includeVersion:true 时 contentIdentity 只核当前文件;results[].historicalBinding 仅报告已有采集依据,unknown 不会由当前核验升级。冲突仍保留历史文本。',
     '这是**只读** tool;写入用 `save_ocr_result`(需鉴权)。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     ...fileRefShape,
     includeVersion: z.boolean().optional().describe('显式请求现代页版本;省略保留旧 results 元数据形状'),
     page: ocrPageSchema.optional().describe('页号;省略则要整份文件的 OCR 结果'),
-  },
+  }),
   handler: async (input) => {
     const target = await requireOcrFileTarget(input, { allowRemoved: true })
     return getOcrResultForFile(target, input.page, input.includeVersion ?? false)

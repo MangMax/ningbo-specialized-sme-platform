@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -249,8 +250,11 @@ it('preserves clear authorization explicit range confirmation and safe parse err
 })
 
 it('publishes matching closed MCP and static OpenAPI profile level and field schemas', async () => {
-  const listed = await call('/mcp', { method: 'POST', headers: { authorization: `Bearer ${mcpToken}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
-  const tool = listed.body.result.tools.find((t: any) => t.name === 'set_runtime_log_policy')
+  const { tools } = await listAllMcpTools(async params => {
+    const listed = await call('/mcp', { method: 'POST', headers: { authorization: `Bearer ${mcpToken}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params }) })
+    return listed.body.result
+  })
+  const tool = tools.find((t: any) => t.name === 'set_runtime_log_policy')
   expect(tool.inputSchema.required).toEqual(['retentionDays', 'maxBytes'])
   const schema = tool.inputSchema.properties.fieldControls; expect(schema).toBeDefined(); expect(schema.additionalProperties).toBe(false)
   expect(Object.keys(schema.properties)).toEqual(LOG_FIELD_PROFILES.map(p => p.key))

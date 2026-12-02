@@ -1,17 +1,4 @@
-/**
- * 受保护 tool 的名单（保留历史导出名 MCP_WRITE_TOOLS）—— **单一来源**。三个作用:
- *  1. 未带合法 token 时,中间件据此拒掉对应的 `tools/call`(HTTP 401);
- *  2. 各写入 tool 的 `enabled` 守卫据此决定要不要出现在 `tools/list` 里;
- *  3. 测试据此断言「名单恰好是这几个」。
- *
- * 新增写入 tool 时必须同时改这里,否则它会变成**绕过鉴权**的写入口 ——
- * 所以测试里有一条断言把名单钉死(`tests/mcp-surface.test.ts` 的「写入 tool 名单就是
- * 票 18 的那三个」)。
- *
- * RL-11 追加 `save_roster_batch`(名录统一写入):它改的是**名录实体**
- * (`enterprise` / `record` / `record_event` / …),比文件元数据更重,必须有 token。
- * 同批注册的 `preflight_roster_batch` 是**只读预检**(契约 §9 如此归类),不在此列。
- */
+/** 需要 MCP token 的工具。用于构造匿名工具清单，并在协议校验前对受限调用返回 HTTP 401。 */
 export const MCP_WRITE_TOOLS = [
   'list_runtime_logs',
   'get_runtime_log',
@@ -72,16 +59,7 @@ function writeToolCallOf(message: unknown): McpWriteTool | null {
   return typeof name === 'string' && isMcpWriteTool(name) ? name : null
 }
 
-/**
- * 从 JSON-RPC 请求体里找出「本次要调用的写入 tool」;不是写入调用(或读不出来)返回 `null`。
- *
- * 单条消息与批量数组都认(MCP 的 Streamable HTTP 现在只发单条,但报文格式允许数组,
- * 漏掉数组就等于漏掉一条绕过鉴权的路)。
- *
- * **读不出来一律当「不是写入」** —— 这一处刻意宽松:它只用来**决定要不要提前 401**,
- * 不是唯一的防线。真正的防线是每个写入 tool 自己的 `enabled` 守卫 + handler 复查,
- * 所以这里宁可漏判(交给下一道),不要误判(把只读请求也 401 掉)。
- */
+/** 找到单条或批量请求中的第一个受限调用。工具清单还会在协议处理时限制可调用项。 */
 export function writeToolCallIn(body: unknown): McpWriteTool | null {
   if (Array.isArray(body)) {
     for (const message of body) {

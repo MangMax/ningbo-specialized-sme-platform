@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { createRosterImportClient, type RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
 import { reviewPostgresFixtureRows } from './fixtures/reviewed-announcement-postgres'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
@@ -73,11 +74,15 @@ async function supplement(body: RosterImportRequest) {
   return client.supplement(staged.intakeId, review)
 }
 async function rpc(name: string, args: Record<string, unknown>, token: string | null = mcpToken, method = 'tools/call') {
-  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 103, method, params: method === 'tools/list' ? {} : { name, arguments: args } }) })
+  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 103, method, params: method === 'tools/list' ? args : { name, arguments: args } }) })
   const raw = await response.text()
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload) }
 }
+function listTools(token: Parameters<typeof rpc>[2]) {
+  return listAllMcpTools(async params => (await rpc('', params, token, 'tools/list')).body.result)
+}
+
 const value = (result: any) => JSON.parse(result.body.result.content[0].text)
 const request = (key: string) => ({ idempotencyKey: key, sourceKind: 'announcement' as const, sourceIdentity: `synthetic/${key}`, payload: { announcement: { sourceDocument: { source: 'jxj' as const, title: '合成回执公告' }, records: [{ enterprise: { name: '合成回执企业' }, titleCode: 'specialized_sme', events: [{ eventType: 'award' as const, year: 2026 }] }] } } })
 
@@ -353,13 +358,13 @@ describe('import receipts through real HTTP and MCP on isolated PostgreSQL', () 
       }
     }
     const names = ['get_roster_import_receipt', 'list_roster_import_items', 'list_roster_import_receipts']
-    const hidden = (await rpc('', {}, null, 'tools/list')).body.result.tools.map((tool: any) => tool.name)
+    const hidden = (await listTools(null)).tools.map((tool: any) => tool.name)
     for (const name of names) {
       expect(hidden).not.toContain(name)
       expect((await rpc(name, { batchId: legacy.id }, null)).status).toBe(401)
       expect((await rpc(name, { batchId: legacy.id }, apiToken)).status).toBe(401)
     }
-    const tools = (await rpc('', {}, mcpToken, 'tools/list')).body.result.tools
+    const tools = (await listTools(mcpToken)).tools
     expect(tools.map((tool: {name: string}) => tool.name)).not.toContain('get_roster_import_request')
     for (const name of names) expect(tools.find((tool: any) => tool.name === name)).toMatchObject({ annotations: { readOnlyHint: true, destructiveHint: false } })
     expect((await fetch(api(`?batchId=${legacy.id}`), { headers: { 'x-api-token': apiToken } })).status).toBe(200)
@@ -414,6 +419,6 @@ describe('import receipts through real HTTP and MCP on isolated PostgreSQL', () 
     await startService(false)
     expect((await get(`?batchId=${legacy.id}`)).status).toBe(401)
     expect((await rpc('get_roster_import_receipt', { batchId: legacy.id })).status).toBe(401)
-    expect((await rpc('', {}, null, 'tools/list')).body.result.tools.map((tool: any) => tool.name)).not.toContain('get_roster_import_receipt')
+    expect((await listTools(null)).tools.map((tool: any) => tool.name)).not.toContain('get_roster_import_receipt')
   }, 90000)
 })

@@ -1,3 +1,4 @@
+import { isMcpWriteTool } from '../../../server/mcp-access-policy'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as h3 from 'h3'
@@ -66,7 +67,7 @@ beforeAll(async () => {
   installApplicationServer()
   for (const key of ['setHeader', 'defineEventHandler', 'getQuery', 'getRouterParam', 'getHeader', 'getRequestURL', 'readBody', 'setResponseStatus', 'createError'] as const) vi.stubGlobal(key, h3[key])
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: token, filesDir: dir }))
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   const routes = h3.createRouter()
     .post('/api/roster/import/preflight', createRosterImportHandler('preflight'))
     .post('/api/roster/import/commit', createRosterImportHandler('commit'))
@@ -260,8 +261,7 @@ it('keeps capture history separate from current enterprise evidence across REST 
   const req = { ...request(evidence, 'mcp-archive'), payload: { platformQueries: [recognizedResultToImport(evidence)] } }
   const save = (await import('../../../layers/sme-roster/server/mcp/tools/save_roster_batch')).default as any
   const preflight = (await import('../../../layers/sme-roster/server/mcp/tools/preflight_roster_batch')).default as any
-  expect(save.enabled({ context: { mcpAuth: { writeAuthorized: false } } })).toBe(false)
-  expect(save.enabled({ context: { mcpAuth: { writeAuthorized: true } } })).toBe(true)
+  expect(isMcpWriteTool(save.name)).toBe(true)
   expect((await preflight.handler(req)).preflight.conflicts).toEqual([])
   const committed = await save.handler(req)
   expect(committed.status).toBe('committed')

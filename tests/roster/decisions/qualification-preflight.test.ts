@@ -1,3 +1,5 @@
+import { capturedTool } from '../../support/mcp-definition'
+import { isMcpWriteTool } from '../../../server/mcp-access-policy'
 import { syntheticRecognizedQuery } from '../fixtures/recognized-source'
 import { listPostgresCurrentQualified } from '../../../layers/sme-roster/lib/roster/current-qualified-query-postgres'
 import { readPostgresCurrentQualification, readPostgresCurrentDetailBatch, readPostgresCurrentStatusBatch } from '../../../layers/sme-roster/lib/roster/current-qualification-postgres'
@@ -181,19 +183,19 @@ it('recomputes referenced qualification facts in single and batched reads withou
  expect(await stamp()).toEqual(before)
 })
 it('uses the same strict MCP handlers and guarded discovery classification', async () => {
- vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
- const preflight = (await import('../../../layers/sme-roster/server/mcp/tools/preflight_qualification_decision')).default
- const commit = (await import('../../../layers/sme-roster/server/mcp/tools/commit_qualification_decision')).default
- expect(preflight.enabled!({ context: { mcpAuth: { writeAuthorized: false } } } as never)).toBe(false)
- expect(commit.enabled!({ context: { mcpAuth: { writeAuthorized: true } } } as never)).toBe(true)
+ vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
+ const preflight = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/preflight_qualification_decision')).default)
+ const commit = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/commit_qualification_decision')).default)
+ expect(isMcpWriteTool(preflight.name)).toBe(true)
+ expect(isMcpWriteTool(commit.name)).toBe(true)
  const latest = (await decisions()).at(-1)!
  const input = { ...command, expectedCurrentId: latest.id, idempotencyKey: 'mcp-confirm' }
- const plan = await preflight.handler(input as never, {} as never) as any
+ const plan = await preflight.handler(input) as any
  expect(plan.qualification).toEqual(command.decision.currentQualification)
- const saved = await commit.handler({ command: input, planHash: plan.planHash } as never, {} as never)
+ const saved = await commit.handler({ command: input, planHash: plan.planHash })
  expect(saved).toMatchObject({ versionId: expect.any(Number) })
  expect((await post('commit', { command: input, planHash: plan.planHash })).body).toEqual(saved)
- const invalid = await commit.handler({ command: input, planHash: plan.planHash, extra: true } as never, {} as never) as any
+ const invalid = await commit.handler({ command: input, planHash: plan.planHash, extra: true }) as any
  expect(invalid.isError).toBe(true)
  expect(JSON.parse(invalid.content[0].text).error.code).toBe('invalid_request')
 })

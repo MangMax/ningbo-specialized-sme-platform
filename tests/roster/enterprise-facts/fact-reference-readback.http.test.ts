@@ -22,7 +22,7 @@ beforeAll(async () => {
   db = usePostgresDirectoryDb()
   for (const [key, value] of Object.entries(h3)) vi.stubGlobal(key, value)
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'reference-test-token' }))
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   listDifferences = (await import('../../../layers/sme-roster/server/mcp/tools/list_differences')).default as any
   const router = createRouter()
     .get('/differences', (await import('../../../layers/sme-roster/server/api/roster/differences.get')).default)
@@ -43,7 +43,7 @@ afterAll(async () => {
   postgres?.close()
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
-  vi.unstubAllGlobals(); vi.doUnmock('@nuxtjs/mcp-toolkit/server')
+  vi.unstubAllGlobals(); vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
 })
 async function http(path: string, body?: unknown) {
   const response = await fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: 'Bearer reference-test-token' }, ...(body ? { body: JSON.stringify(body) } : {}) })

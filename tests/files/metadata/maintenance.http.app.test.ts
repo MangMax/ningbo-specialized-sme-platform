@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -31,12 +32,16 @@ async function rest(path: string, method = 'GET', body?: unknown, token: string 
   const raw = await res.text()
   return { status: res.status, body: (() => { try { return JSON.parse(raw) } catch { return raw } })() as any }
 }
-async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call') {
-  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : {} }) })
+async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call', protocolVersion = '2025-06-18') {
+  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { status: res.status, body, value: body.result?.content?.[0]?.text ? (() => { try { return JSON.parse(body.result.content[0].text) } catch { return body.result.content[0].text } })() : body.result }
 }
+function listTools(token: Parameters<typeof rpc>[2]) {
+  return listAllMcpTools(async params => (await rpc('', params, token, 'tools/list')).body.result)
+}
+
 const fileIds = new Map<string, number>()
 async function modernControls(id: number) {
   const state = await rest(`${id}/maintenance`)
@@ -239,8 +244,20 @@ describe("file maintenance public transports", () => {
       expect((await rest(`${f.id}`, 'PATCH', { year: 2025, ...part })).status).toBe(400)
       expect((await rest(`${f.id}`, 'DELETE', part)).status).toBe(400)
       expect((await rest(`${f.id}/restore`, 'POST', part)).status).toBe(400)
-      expect((await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part })).body.result.isError).toBe(true)
-      expect((await rpc('set_file_category', { fileId: f.id, year: 2025, ...part })).body.result.isError).toBe(true)
+      for (const version of ['2025-06-18', '2025-11-25']) {
+        const update = await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        expect(update.status).toBe(200)
+        if (version === '2025-06-18') {
+          expect(update.body).toMatchObject({ jsonrpc: '2.0', error: { code: -32602, message: expect.stringContaining('Invalid input:') } })
+          expect(update.body).not.toHaveProperty('result')
+        } else {
+          expect(update.body.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('Invalid input:') }] })
+          expect(update.body).not.toHaveProperty('error')
+        }
+        const category = await rpc('set_file_category', { fileId: f.id, year: 2025, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        expect(category.status).toBe(200)
+        expect(category.body.result).toMatchObject({ isError: true })
+      }
     }
     expect((await rest(`${f.id}/maintenance`)).body).toMatchObject({ revision: 0, total: 0 })
   })
@@ -383,8 +400,8 @@ describe("file maintenance public transports", () => {
       expect((await rpc(name, { fileId: f.id, patch: { year: 2026 } }, false)).status).toBe(401)
       expect((await rpc(name, { fileId: f.id }, 'synthetic-api-token')).status).toBe(401)
     }
-    const publicTools = (await rpc('', {}, false, 'tools/list')).value.tools.map((tool: any) => tool.name)
-    const privateTools = (await rpc('', {}, 'synthetic-mcp-token', 'tools/list')).value.tools.map((tool: any) => tool.name)
+    const publicTools = (await listTools(false)).tools.map((tool: any) => tool.name)
+    const privateTools = (await listTools('synthetic-mcp-token')).tools.map((tool: any) => tool.name)
     for (const name of ['update_file', 'remove_file', 'restore_file']) { expect(publicTools).not.toContain(name); expect(privateTools).toContain(name) }
     const before = await rest(`${f.id}/maintenance`)
     expect(before.body).toMatchObject({ revision: 0, total: 0, file: { year: 2024, removedAt: null } })

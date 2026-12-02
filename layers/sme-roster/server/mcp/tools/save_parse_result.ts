@@ -1,13 +1,11 @@
-import type { LogContext } from '../../../../core/lib/logging'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { requestLogContext } from '../../../../core/lib/logging'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { usePostgresFileDb } from '../../../../core/server/utils/file-store-postgres'
 import { savePostgresParseMcp } from '../../utils/parse-maintenance-postgres'
 import { parseSave105 } from '../../utils/parse-maintenance-contract'
-import { writeGuard } from '../../../../core/server/utils/mcp-guard'
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'save_parse_result', title: '写回解析段/状态(兼容旧载荷及版本保护)',
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  enabled: writeGuard,
   description: [
     '按稳定fileId或精确relPath(恰给其一)写解析段与/或parseState。需要NUXT_MCP_TOKEN。',
     '兼容入口:历史unknown结果可沿用无inputRef写入;一旦结果bound,任何段替换必须带完整inputRef,否则409要求重读预检,不能降回unknown。仅状态更正保留原依据,真回放先返回原回执。当前解析应先preflight_file_parse_result,再commit_file_parse_result强制冻结输入。',
@@ -20,11 +18,11 @@ export default defineMcpTool({
     '版本冲突、异载荷复用幂等键拒绝;同键同规范载荷返回原回执,不覆盖后续编辑。返回{receiptId,replayed,state},state与REST GET完全相同。',
     '只写stored_file_part、parse_state和解析审计;不写文件元数据/OCR/企业/记录/事件/出处。parsed不表示名录校验通过。更正用新版本新键;[]撤回代理声明,不物理删除来源历史。',
   ].join('\n'),
-  inputSchema: parseSave105.shape,
-  handler: (input, extra) => {
+  inputSchema: parseSave105,
+  handler: (input, event) => {
     const pg = usePostgresFileDb()
     const root = useRuntimeConfig().filesDir
-    const context = (extra as { logContext?: LogContext } | undefined)?.logContext
+    const context = requestLogContext(event)
     return savePostgresParseMcp(pg, input, root, context)
   },
 })

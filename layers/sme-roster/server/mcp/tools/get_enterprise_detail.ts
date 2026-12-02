@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { usePostgresRosterDb } from '../../utils/postgres-roster-db'
 import { readPostgresRosterEnterpriseDetail } from '../../../lib/roster/enterprise-detail-postgres'
 
 /** 与 `GET /api/roster/enterprises/:id` 共用企业详情读模型。 */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'get_enterprise_detail',
   title: '查询企业详情',
   annotations: {
@@ -21,9 +21,9 @@ export default defineMcpTool({
     '新增 titleAssessments 与差异行 queryCoverage/currentDecision/explanationValidity/assessment；覆盖、决定、解释有效性独立；旧 status 保留原义。',
     '已认定查询保留全部原始行；行 enterpriseId 为 null 表示未匹配主体，查询键覆盖不确认归属。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     enterpriseId: z.number().int().positive().describe('企业 id'),
-  },
+  }),
   handler: async ({ enterpriseId }) => {
     const detail = await readPostgresRosterEnterpriseDetail(usePostgresRosterDb(), enterpriseId)
     if (!detail) throw createError({ statusCode: 404, statusMessage: 'not found' })

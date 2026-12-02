@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lstatSync, renameSync, rmSync, existsSync, symlinkSync } from 'node:fs'
@@ -28,11 +29,15 @@ async function rest(path: string, method = 'GET', body?: unknown, token: string 
   return { status: res.status, body: (() => { try { return JSON.parse(raw) } catch { return raw } })() as any }
 }
 async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call') {
-  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : {} }) })
+  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { status: res.status, body, value: body.result?.content?.[0]?.text ? (() => { try { return JSON.parse(body.result.content[0].text) } catch { return body.result.content[0].text } })() : body.result }
 }
+function listTools(token: Parameters<typeof rpc>[2]) {
+  return listAllMcpTools(async params => (await rpc('', params, token, 'tools/list')).body.result)
+}
+
 const fileIds = new Map<string, number>()
 async function modernControls(id: number) {
   const state = await rest(`${id}/maintenance`)
@@ -246,8 +251,8 @@ describe("recoverable physical command", () => {
     const f = await file()
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', await modernControls(f.id), false)).status).toBe(401)
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', {})).status).toBe(400)
-    const publicTools = (await rpc('', {}, false, 'tools/list')).value.tools.map((t: any) => t.name)
-    const privateTools = (await rpc('', {}, 'synthetic-mcp-token', 'tools/list')).value.tools.map((t: any) => t.name)
+    const publicTools = (await listTools(false)).tools.map((t: any) => t.name)
+    const privateTools = (await listTools('synthetic-mcp-token')).tools.map((t: any) => t.name)
     for (const name of ['quarantine_file', 'recover_file']) {
       expect(publicTools).not.toContain(name)
       expect(privateTools).toContain(name)

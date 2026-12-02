@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, createError, defineEventHandler, getQuery, readBody, setHeader, toNodeListener } from 'h3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+import { capturedTool } from '../../support/mcp-definition'
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 const dir = mkdtempSync(join(tmpdir(), 'read-fairness-'))
 let pg: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined, server: Server | undefined, base: string
 beforeAll(async () => {
@@ -108,13 +109,16 @@ it('preserves each scheduled route validation and the import authentication boun
   expect(denied.status).toBe(401)
 })
 
-it('propagates the existing MCP cancellation reason instead of a domain response', async () => {
-  const tool = (await import('../../../layers/sme-roster/server/mcp/tools/list_differences')).default as unknown as {
-    handler(input: object, extra: { signal: AbortSignal }): Promise<unknown>
-  }
-  const controller = new AbortController()
-  const reason = new Error('synthetic SDK cancellation')
+it.each(['http', 'protocol'] as const)('cancels difference and current-qualification reads on %s cancellation', async source => {
+  const differences = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_differences')).default)
+  const qualified = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_current_qualified_enterprises')).default)
+  const http = new AbortController()
+  const protocol = new AbortController()
+  const event = new h3.H3Event(new Request('http://localhost/mcp', { signal: http.signal }), { mcp: { signal: protocol.signal } })
+  const reason = new Error('synthetic cancellation')
+  const controller = source === 'http' ? http : protocol
+  const reading = differences.handler({}, event)
   controller.abort(reason)
-  const pending = tool.handler({}, { signal: controller.signal })
-  await expect(pending).rejects.toBe(reason)
+  await expect(reading).rejects.toBe(reason)
+  await expect(qualified.handler({ titleCode: 'specialized_sme' }, event)).rejects.toMatchObject({ name: 'AbortError', statusCode: 499 })
 })

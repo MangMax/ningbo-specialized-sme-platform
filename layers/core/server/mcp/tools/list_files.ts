@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../utils/define-application-mcp-tool'
 import { listPostgresFiles, usePostgresFileDb } from '../../utils/file-store-postgres'
 import { serverFileCategories } from '../../utils/file-category-runtime'
 
@@ -12,7 +12,7 @@ import { serverFileCategories } from '../../utils/file-category-runtime'
  *
  * 本工具只读，不在查询时扫盘或回填。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'list_files',
   title: '文件库列表',
   annotations: { readOnlyHint: true, openWorldHint: false },
@@ -25,7 +25,7 @@ export default defineMcpTool({
     '`year` `batch` 是**公布**年份/批次(单值,目录给的);已登记的文件**内容**年份/批次看 `registeredSummary.declarations[].part`。',
     '想拿某个文件本身用 `get_file`,只看段用 `list_file_parts`。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     source: z.enum(['jxj', 'miit']).optional().describe('来源:jxj 经信局 / miit 工信部'),
     categoryState: z
       .enum(['set', 'inferred', 'unset'])
@@ -36,7 +36,7 @@ export default defineMcpTool({
     page: z.number().int().min(1).optional().describe('页码,从 1 起(默认 1)'),
     pageSize: z.number().int().min(1).max(200).optional().describe('每页条数(默认 50,上限 200)'),
     includeRemoved: z.boolean().optional().describe('是否含已移出库的文件(removed_at 非空),默认不含'),
-  },
+  }),
   handler: async (input) => {
     const params = {
       source: input.source ? [input.source] : undefined,

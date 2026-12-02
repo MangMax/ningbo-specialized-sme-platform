@@ -1,9 +1,9 @@
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { dispositionSchemas, runtimeDispositionOperation, dispositionFailure } from '../../utils/title-cycle-disposition-protocol'
-export default defineMcpTool({
+export default defineApplicationMcpTool({
  name: 'list_title_cycle_disposition_history', description: 'history Little Giant disposition revisions. Assert/replace pending; confirm explicit; immutable history. No current qualification list effect in this protocol slice.',
 
  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
- inputSchema: dispositionSchemas.history.shape,
+ inputSchema: dispositionSchemas.history,
  handler: async input => { try { return await runtimeDispositionOperation('history',input) } catch(error) { return {isError:true,content:[{type:'text' as const,text:JSON.stringify(dispositionFailure(error).body)}]} } },
 })

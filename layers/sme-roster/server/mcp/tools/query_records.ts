@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { EVENT_ORDER, SOURCE_ORDER, TITLE_ORDER } from '#sme-roster/lib/labels'
 import { FIRST_RECOGNITION_STATUS_VALUES } from '#sme-roster/lib/roster/first-recognition'
 import { parseRecordQuery } from '../../utils/roster-read-query'
@@ -7,7 +7,7 @@ import { usePostgresRosterDb } from '../../utils/postgres-roster-db'
 import { listPostgresLedgerRecords } from '../../../lib/query-postgres'
 
 /** 通用记录查询；与 `GET /api/records` 共用参数解析和读模型。 */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'query_records',
   title: '查询名录记录',
   annotations: {
@@ -21,7 +21,7 @@ export default defineMcpTool({
     '`year` 是事件所涉年份；`firstYear` 是该企业×称号最早正式认定年份；`firstStatus` 使用共享首次认定判定；`dueYear` 是生命周期到期年份。',
     '`q` 搜企业现名、已确认曾用名或统一社会信用代码。只读，不需要 token。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     title: z.array(z.enum(TITLE_ORDER as [string, ...string[]])).optional(),
     source: z.array(z.enum(SOURCE_ORDER as [string, ...string[]])).optional(),
     district: z.string().optional(),
@@ -37,7 +37,7 @@ export default defineMcpTool({
     flags: z.string().optional().describe('企业质量标记，逗号分隔'),
     page: z.number().int().min(1).optional(),
     pageSize: z.number().int().min(1).max(200).optional(),
-  },
+  }),
   handler: async (input) => {
     const filter = parseRecordQuery(input as Record<string, unknown>)
     return listPostgresLedgerRecords(usePostgresRosterDb(), filter)

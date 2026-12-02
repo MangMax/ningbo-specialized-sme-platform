@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { mkdtempSync,rmSync } from 'node:fs'
@@ -8,12 +9,12 @@ import { enterprise as enterpriseTable } from '../../../db/postgresql/enterprise
 import { listPlatformArchive, readPlatformArchiveDetail } from '../../../layers/sme-roster/server/utils/platform-archive-read'
 import { seedPostgresPlatformQuery } from '../fixtures/postgres-query'
 
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 
 const dir = mkdtempSync(join(tmpdir(), 'recognized-directory-mcp-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
-let listTool: typeof import('../../../layers/sme-roster/server/mcp/tools/list_platform_recognized_directory').default
-let detailTool: typeof import('../../../layers/sme-roster/server/mcp/tools/get_platform_recognized_record').default
+let listTool: ReturnType<typeof capturedTool>
+let detailTool: ReturnType<typeof capturedTool>
 let recordId = 0
 let relationId = 0
 
@@ -39,8 +40,8 @@ beforeAll(async () => {
   })
   recordId = written.observations[0]!.recordId!
   relationId = written.relationIds[0]!
-  listTool = (await import('../../../layers/sme-roster/server/mcp/tools/list_platform_recognized_directory')).default
-  detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_platform_recognized_record')).default
+  listTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_platform_recognized_directory')).default)
+  detailTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/get_platform_recognized_record')).default)
 }, 30_000)
 afterAll(async () => {
   await closePostgresDirectoryDb()
@@ -52,7 +53,7 @@ it('exposes the same recognized directory contract over MCP as the shared domain
   expect(listTool.name).toBe('list_platform_recognized_directory')
   expect(detailTool.name).toBe('get_platform_recognized_record')
   const input = { view: 'records' as const, rdjb: '2' as const, rddqrq: '2027-12-31', whpcyear: 2024, whpc: '2024-2', szq: '33020000', page: 1, pageSize: 25 }
-  const listed = await listTool.handler(input as never, {} as never) as { structuredContent: unknown; content: { text: string }[] }
+  const listed = await listTool.handler(input) as { structuredContent: unknown; content: { text: string }[] }
   const expected = await listPlatformArchive('recognized-directory', input)
   expect(listed.structuredContent).toEqual(expected)
   expect(JSON.parse(listed.content[0]!.text)).toEqual(expected)
@@ -62,13 +63,13 @@ it('exposes the same recognized directory contract over MCP as the shared domain
     titleScopes: ['2'],
   })
 
-  const detail = await detailTool.handler({ recordId }, {} as never) as { structuredContent: unknown; content: { text: string }[] }
+  const detail = await detailTool.handler({ recordId }) as { structuredContent: unknown; content: { text: string }[] }
   const expectedDetail = await readPlatformArchiveDetail('recognized-directory', recordId)
   expect(detail.structuredContent).toEqual(expectedDetail)
   expect(JSON.parse(detail.content[0]!.text)).toEqual(expectedDetail)
   expect(expectedDetail.observations[0]).toMatchObject({ relationId, titleConflict: false })
   expect(JSON.stringify(expectedDetail)).not.toContain('unknownSensitiveField')
 
-  const isolated = await listTool.handler({ view: 'isolated', pageSize: 25 } as never, {} as never) as { structuredContent: { rows: unknown[] } }
+  const isolated = await listTool.handler({ view: 'isolated', pageSize: 25 }) as { structuredContent: { rows: unknown[] } }
   expect(isolated.structuredContent).toEqual(await listPlatformArchive('recognized-directory', { view: 'isolated' }))
 })
