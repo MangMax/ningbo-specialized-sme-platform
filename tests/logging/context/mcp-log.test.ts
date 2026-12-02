@@ -1,15 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js'
-import { MCP_PROTOCOL_VERSIONS } from '../../../layers/core/lib/logging/contract'
 import { mcpLogMetadata } from '../../../layers/core/server/utils/mcp-log-context'
 
 const known = new Set(['get_platform_capabilities', 'list_files'])
 
 describe("MCP module-entry metadata", () => {
-  it('tracks the installed SDK protocol-version set instead of a drifting regex', () => {
-    expect(MCP_PROTOCOL_VERSIONS).toEqual(SUPPORTED_PROTOCOL_VERSIONS)
-  })
-
   it('maps only exact client aliases and keeps bounded self-reported facts', () => {
     const press = mcpLogMetadata({
       jsonrpc: '2.0', id: 1, method: 'initialize',
@@ -36,11 +30,11 @@ describe("MCP module-entry metadata", () => {
     expect(JSON.stringify(unknown)).not.toContain('PRIVATE_PROTOCOL')
   })
 
-  it('keeps protocol declaration even when the client name is absent', () => {
+  it.each(['2024-11-05', '2026-07-28'])('keeps protocol declaration %s even when the client name is absent', (protocolVersion) => {
     const result = mcpLogMetadata({
-      jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' },
+      jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion },
     }, known)
-    expect(result.mcp?.protocolVersionRequested).toBe('2024-11-05')
+    expect(result.mcp?.protocolVersionRequested).toBe(protocolVersion)
     expect(result.mcp?.client).toBeUndefined()
   })
 

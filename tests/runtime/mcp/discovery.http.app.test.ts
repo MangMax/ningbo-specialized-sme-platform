@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { MCP_PROTOCOL_VERSIONS } from '../../../layers/core/lib/logging/contract'
 import { MCP_WRITE_TOOLS } from '../../../server/mcp-access-policy'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { nativeAppAdapter } from '../../support/native-app'
@@ -86,11 +87,14 @@ it('follows the public catalog and server card to a working MCP endpoint without
   for (const name of MCP_WRITE_TOOLS) expect(serialized).not.toContain(name)
 
   const endpoint = metadata.remotes[0].url
-  expect(await modernRpc(endpoint, 'server/discover')).toMatchObject({
+  const discovery = await modernRpc(endpoint, 'server/discover')
+  expect(discovery).toMatchObject({
     supportedVersions: expect.arrayContaining([version]),
     capabilities: { tools: {} },
     _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'spztx-roster-board' } },
   })
+  const historicalVersions = ['2024-11-05', '2024-10-07']
+  expect(new Set(MCP_PROTOCOL_VERSIONS)).toEqual(new Set([...discovery.supportedVersions, ...historicalVersions]))
   const result = await modernRpc(endpoint, 'tools/call', { name: 'get_platform_capabilities' })
   expect(result.isError).not.toBe(true)
   expect(JSON.parse(result.content[0].text)).toMatchObject({ credentialInput: false, limits: { maxPageSize: 50 } })
