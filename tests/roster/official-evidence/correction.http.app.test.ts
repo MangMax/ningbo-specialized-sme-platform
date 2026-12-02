@@ -137,7 +137,10 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     expect(row).toEqual(await read(target.id))
     const req = request('mcp-commit', row, 2)
     expect((await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }, false)).status).toBe(401)
-    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }))
+    const nestedExtra = { ...req, actor: { ...req.actor, unusedField: true } }
+    const invalid = await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: nestedExtra })
+    expect(invalid.body.error?.code).toBe(-32602)
+    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: { ...req, unusedField: true } }))
     expect(plan).toEqual(await json(await post('evidence/corrections/preflight', req)))
     const receipt = mcpValue(await rpc('tools/call', { name: 'commit_roster_evidence_corrections', arguments: { request: req, planHash: plan.planHash } }))
     expect(mcpValue(await rpc('tools/call', { name: 'get_roster_evidence_correction_batch', arguments: { idempotencyKey: req.idempotencyKey } }))).toEqual(receipt)
