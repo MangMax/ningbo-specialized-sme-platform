@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useQuery, useQueryCache } from '@pinia/colada'
-import { ArrowLeft, Check, FileText, Minus } from '@lucide/vue'
+import { ArrowLeft, Check, Download, FileStack, FileText, Minus, Plus } from '@lucide/vue'
 import EnterpriseBatchSupplementDrawer from '#core/app/components/enterprise-library/EnterpriseBatchSupplementDrawer.vue'
 import { describeFetchError } from '#core/lib/file-content-status'
 import type { BatchSupplementDecision, BatchSupplementRowInput } from '#core/lib/core/enterprise-batch-supplement'
@@ -17,6 +17,8 @@ import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import { Button } from '#core/app/components/ui/button'
 import { Checkbox } from '#core/app/components/ui/checkbox'
 import { Badge } from '#core/app/components/ui/badge'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '#core/app/components/ui/empty'
+import { Popover, PopoverContent, PopoverTrigger } from '#core/app/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import type { LeadCatalog, LeadRow, LeadVersionDetail } from '../../../lib/contracts'
 import LeadListRegistration from '../../components/LeadListRegistration.vue'
@@ -92,11 +94,20 @@ const identities = useQuery({
 })
 const identityCounts = computed(() => new Map(identities.data.value))
 const sourceNames = computed(() => new Map(displayed.value?.sources.map(s => [s.id, s.sourceLabel ?? s.fileName])))
-const sourceOptions = computed(() => [...sourceNames.value].map(([id, label]) => ({ value: String(id), label })))
+const sourceSelectOptions = computed(() => (displayed.value?.sources ?? []).map(s => ({
+  value: String(s.id),
+  label: `${s.sourceLabel || s.fileName}（${s.linkedRowCount}/${s.rowCount}）`,
+})))
+const activeSource = computed(() => {
+  if (sourceFilter.value === 'all') return undefined
+  return displayed.value?.sources.find(s => s.id === Number(sourceFilter.value))
+})
+const singleSource = computed(() => displayed.value?.sources.length === 1 ? displayed.value.sources[0] : undefined)
 const activeFilters = computed(() => [
   ...(sourceFilter.value === 'all' ? [] : [{ key: 'source', label: '原件：' + sourceNames.value.get(Number(sourceFilter.value)) }]),
   ...(linkedFilter.value === 'all' ? [] : [{ key: 'linked', label: '关联状态：' + linkedOptions.find(o => o.value === linkedFilter.value)?.label }]),
 ])
+const hasActiveFilters = computed(() => activeFilters.value.length > 0)
 const tableScroll = useTemplateRef('lead-rows')
 const visibleRows = computed(() => displayed.value?.rows ?? [])
 watch(displayed, result => {
@@ -209,68 +220,207 @@ useHead({ title: '线索名单' })
       :catalog="catalog.data.value" :loading="catalog.isLoading.value" :failed="Boolean(catalog.error.value)"
       @register="registration = true" @retry="catalog.refetch()"
     />
-    <DataTableCard v-if="activeVersion">
+    <DataTableCard v-if="activeVersion" toolbar-class="gap-2">
       <template #status>
         <TableLoadingStatus kind="ledger" :loading="detail.isLoading.value" label="正在读取名单…" />
       </template>
 
       <template #toolbar>
-        <div ref="detail-header" tabindex="-1" class="outline-none">
-          <Button as-child variant="ghost" size="sm">
-            <NuxtLink :to="catalogDestination" replace><ArrowLeft aria-hidden="true" />返回名单目录</NuxtLink>
-          </Button>
+        <div ref="detail-header" tabindex="-1" class="flex min-w-0 flex-col gap-2 outline-none sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-x-4">
+          <div class="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-start sm:gap-2.5">
+            <div class="flex w-full items-center justify-between gap-2 sm:w-auto">
+              <Button as-child variant="ghost" size="sm" class="-ml-2 h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground sm:h-8">
+                <NuxtLink :to="catalogDestination" replace><ArrowLeft aria-hidden="true" />返回名单目录</NuxtLink>
+              </Button>
+              <div v-if="displayed" class="flex shrink-0 items-center gap-1.5 sm:hidden">
+                <Popover v-if="displayed.sourceCount > 1">
+                  <PopoverTrigger as-child>
+                    <Button variant="outline" size="sm" class="h-7 px-2 text-xs">
+                      <FileStack aria-hidden="true" />原件（{{ displayed.sourceCount }}）
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" class="w-80 p-0">
+                    <div class="border-b px-3.5 py-2">
+                      <p class="text-sm font-medium">本期原件（{{ displayed.sourceCount }} 份）</p>
+                    </div>
+                    <ul class="max-h-80 divide-y overflow-y-auto overscroll-contain">
+                      <li v-for="source in displayed.sources" :key="source.id" class="flex items-start justify-between gap-2 px-3.5 py-2 text-xs">
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                          <p class="wrap-anywhere text-sm font-medium text-foreground">
+                            {{ source.sourceLabel || source.fileName }}
+                          </p>
+                          <p v-if="source.sourceLabel" class="wrap-anywhere text-muted-foreground">{{ source.fileName }}</p>
+                          <p class="text-muted-foreground tabular-nums">
+                            实收 {{ source.acquiredOn }} · 已关联 {{ source.linkedRowCount }}/{{ source.rowCount }}
+                          </p>
+                        </div>
+                        <Button v-if="source.fileAvailable" variant="ghost" size="sm" class="h-7 shrink-0 px-2 text-primary" as-child>
+                          <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${source.id}/download`" :aria-label="`下载${source.fileName}`" download>
+                            <Download class="size-3.5" aria-hidden="true" />下载
+                          </a>
+                        </Button>
+                        <Badge v-else variant="quiet" class="shrink-0">已移出</Badge>
+                      </li>
+                    </ul>
+                  </PopoverContent>
+                </Popover>
+                <LeadListExport :key="`m-${displayed.id}`" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
+              </div>
+            </div>
+            <div v-if="displayed" class="min-w-0 flex-1 space-y-0.5 sm:border-l sm:pl-3">
+              <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <h2 class="wrap-anywhere text-base leading-snug font-semibold tracking-tight">{{ displayed.series }}</h2>
+                <span class="text-xs text-muted-foreground tabular-nums">{{ displayed.acquiredOn }}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                <span>类型 {{ listTypeLabels.get(displayed.listType) ?? displayed.listType }}</span>
+                <span aria-hidden="true">·</span>
+                <span>来源 {{ sourceLabels.get(displayed.channel) ?? displayed.channel }}</span>
+                <span aria-hidden="true">·</span>
+                <span class="tabular-nums">已关联 <strong class="font-medium text-foreground">{{ displayed.linkedRowCount }}</strong>/{{ displayed.rowCount }} 行</span>
+                <template v-if="singleSource">
+                  <span aria-hidden="true">·</span>
+                  <a
+                    v-if="singleSource.fileAvailable"
+                    :href="`/api/lead-lists/versions/${displayed.id}/sources/${singleSource.id}/download`"
+                    :aria-label="`下载${singleSource.fileName}`"
+                    download
+                    class="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+                  ><FileText class="size-3.5 shrink-0" aria-hidden="true" /><span class="wrap-anywhere">{{ singleSource.fileName }}</span></a>
+                  <span v-else>原文件已移出</span>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="displayed" class="hidden shrink-0 flex-wrap items-center gap-2 sm:flex">
+            <Popover v-if="displayed.sourceCount > 1">
+              <PopoverTrigger as-child>
+                <Button variant="outline" size="sm">
+                  <FileStack aria-hidden="true" />原件明细（{{ displayed.sourceCount }}）
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" class="w-96 p-0">
+                <div class="border-b px-3.5 py-2">
+                  <p class="text-sm font-medium">本期原件（{{ displayed.sourceCount }} 份）</p>
+                </div>
+                <ul class="max-h-80 divide-y overflow-y-auto overscroll-contain">
+                  <li v-for="source in displayed.sources" :key="source.id" class="flex items-start justify-between gap-2 px-3.5 py-2 text-xs">
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                      <p class="wrap-anywhere text-sm font-medium text-foreground">
+                        {{ source.sourceLabel || source.fileName }}
+                      </p>
+                      <p v-if="source.sourceLabel" class="wrap-anywhere text-muted-foreground">{{ source.fileName }}</p>
+                      <p class="text-muted-foreground tabular-nums">
+                        实收 {{ source.acquiredOn }} · 已关联 {{ source.linkedRowCount }}/{{ source.rowCount }}
+                      </p>
+                    </div>
+                    <Button v-if="source.fileAvailable" variant="ghost" size="sm" class="h-7 shrink-0 px-2 text-primary" as-child>
+                      <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${source.id}/download`" :aria-label="`下载${source.fileName}`" download>
+                        <Download class="size-3.5" aria-hidden="true" />下载
+                      </a>
+                    </Button>
+                    <Badge v-else variant="quiet" class="shrink-0">已移出</Badge>
+                  </li>
+                </ul>
+              </PopoverContent>
+            </Popover>
+            <LeadListExport :key="displayed.id" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
+            <Button size="sm" :disabled="!canSupplement" @click="appending = true">
+              <Plus aria-hidden="true" />追加原件与行
+            </Button>
+          </div>
         </div>
+
+        <div v-if="displayed && displayed.sourceCount > 1" class="hidden min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex" role="group" aria-label="按原件快速筛选">
+          <span class="shrink-0 text-xs text-muted-foreground">按原件（已关联/总行）：</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            class="h-7 shrink-0 rounded-sm px-2.5 text-xs tabular-nums"
+            :class="sourceFilter === 'all' ? 'border-primary/40 bg-accent text-primary font-medium' : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'"
+            :aria-pressed="sourceFilter === 'all'"
+            @click="sourceFilter = 'all'"
+          >全部 · {{ displayed.linkedRowCount }}/{{ displayed.rowCount }}</Button>
+          <Button
+            v-for="source in displayed.sources"
+            :key="source.id"
+            type="button"
+            size="sm"
+            variant="outline"
+            class="h-7 shrink-0 rounded-sm px-2.5 text-xs tabular-nums"
+            :class="sourceFilter === String(source.id) ? 'border-primary/40 bg-accent text-primary font-medium' : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'"
+            :aria-pressed="sourceFilter === String(source.id)"
+            :title="`${source.fileName}（实收 ${source.acquiredOn}）`"
+            @click="sourceFilter = String(source.id)"
+          >{{ source.sourceLabel || source.fileName }} · {{ source.linkedRowCount }}/{{ source.rowCount }}</Button>
+        </div>
+
+        <div
+          v-if="displayed"
+          class="flex min-w-0 flex-wrap items-center gap-2 rounded-md transition-colors duration-100 ease-snap motion-reduce:transition-none"
+          :class="selectedRows.length ? 'bg-accent/70 border border-primary/20 px-2.5 py-1.5' : ''"
+        >
+          <template v-if="selectedRows.length">
+            <span role="status" class="text-xs font-medium text-foreground tabular-nums">
+              已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit" class="font-normal text-muted-foreground"> · 每批最多 {{ batchLimit }} 行</span>
+            </span>
+            <span v-if="activeFilters.length" class="text-xs text-muted-foreground">
+              当前筛选：{{ activeFilters.map(item => item.label).join(' · ') }}
+            </span>
+            <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
+            <div class="ml-auto flex flex-wrap items-center gap-2">
+              <Button v-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+              </Button>
+              <Button size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
+                批量补充到基础库（{{ selectedRows.length }}）
+              </Button>
+            </div>
+          </template>
+          <template v-else>
+            <SingleSelectFilter
+              v-if="displayed.sourceCount > 1"
+              v-model="sourceFilter"
+              :options="sourceSelectOptions"
+              :placeholder="`全部原件（${displayed.sourceCount}）`"
+              ariaLabel="按原件筛选"
+              class="h-8 sm:hidden"
+            />
+            <SingleSelectFilter v-model="linkedFilter" :options="linkedOptions" placeholder="全部关联状态" ariaLabel="按关联状态筛选" class="h-8" />
+            <Button v-if="activeSource && activeSource.fileAvailable" variant="ghost" size="sm" class="h-8 px-2 text-xs text-primary" as-child>
+              <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${activeSource.id}/download`" :aria-label="`下载${activeSource.fileName}`" download>
+                <Download class="size-3.5" aria-hidden="true" />下载当前原件
+              </a>
+            </Button>
+            <ActiveFilterBar :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
+            <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
+            <div class="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
+              <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+              </Button>
+              <Button size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
+                <Plus aria-hidden="true" />追加原件与行
+              </Button>
+            </div>
+          </template>
+        </div>
+
+        <LeadListRegistration v-if="displayed && appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
+          :version="displayed" :catalog="catalog.data.value" :identity-counts="identityCounts" @registered="appended" />
       </template>
 
       <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
       <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="failureDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
+      <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
+
       <template v-if="displayed">
-        <div class="flex shrink-0 flex-col gap-2 border-b px-4 py-4">
-          <h2 class="wrap-anywhere text-base leading-none font-semibold tracking-tight">{{ displayed.series }} · {{ displayed.acquiredOn }}</h2>
-          <div class="flex flex-wrap items-center gap-2">
-            <Badge variant="outline">类型 {{ listTypeLabels.get(displayed.listType) ?? displayed.listType }}</Badge>
-            <Badge variant="outline">来源 {{ sourceLabels.get(displayed.channel) ?? displayed.channel }}</Badge>
-            <Button size="sm" variant="outline" :disabled="!canSupplement" @click="appending = true">追加原件与行</Button>
-          </div>
-          <ul class="max-h-36 overflow-y-auto">
-            <li v-for="source in displayed.sources" :key="source.id" class="flex flex-wrap items-center gap-x-2 text-sm">
-              <Button variant="ghost" size="sm" class="h-auto max-w-full whitespace-normal" @click="sourceFilter = String(source.id)">
-                <span class="wrap-anywhere">{{ source.sourceLabel ? source.sourceLabel + ' · ' : '' }}{{ source.fileName }}</span>
-              </Button>
-              <span class="text-muted-foreground">{{ source.acquiredOn }} · 已关联 {{ source.linkedRowCount }}/{{ source.rowCount }}</span>
-              <Button v-if="source.fileAvailable" variant="link" size="sm" as-child>
-                <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${source.id}/download`" :aria-label="`下载${source.fileName}`" download><FileText />下载</a>
-              </Button>
-              <span v-else>原文件已移出</span>
-            </li>
-          </ul>
-          <LeadListRegistration v-if="appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
-            :version="displayed" :catalog="catalog.data.value" :identity-counts="identityCounts" @registered="appended" />
-          <LeadListExport :key="displayed.id" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
-        </div>
-        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-          <SingleSelectFilter v-model="sourceFilter" :options="sourceOptions" placeholder="全部原件" ariaLabel="按原件筛选" class="h-8" />
-          <SingleSelectFilter v-model="linkedFilter" :options="linkedOptions" placeholder="全部关联状态" ariaLabel="按关联状态筛选" class="h-8" />
-          <ActiveFilterBar :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
-        </div>
-        <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
-        <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
-        <div v-if="unlinkedCount || selectedRows.length" class="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-          <span role="status" class="mr-auto text-sm text-muted-foreground">
-            已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</span>
-          </span>
-          <Button variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-            {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-          </Button>
-          <Button v-if="selectedRows.length" variant="ghost" size="sm" :disabled="submitting" @click="selection.clear()">清除选择</Button>
-          <Button v-if="selectedRows.length" size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
-            批量补充到基础库（{{ selectedRows.length }}）
-          </Button>
-        </div>
-        <div ref="lead-rows" class="data-table-scroll" role="region" aria-label="名单企业" tabindex="0">
-          <Table class="data-table table-fixed sm:min-w-[700px]">
+        <div v-if="visibleRows.length" ref="lead-rows" class="data-table-scroll" role="region" aria-label="名单企业" tabindex="0">
+          <Table class="data-table table-fixed sm:min-w-[760px]">
             <TableHeader><TableRow>
-              <TableHead scope="col" class="w-10 text-center">
+              <TableHead scope="col" class="w-9 px-2 text-center sm:w-10 sm:px-3">
                 <Checkbox aria-label="全选本页未关联行" :model-value="pageSelection"
                   :disabled="!canSupplement || !unlinkedOnPage.length || (selection.size >= batchLimit && pageSelection === false)"
                   @update:model-value="selectRows(unlinkedOnPage, $event === true)">
@@ -278,41 +428,67 @@ useHead({ title: '线索名单' })
                   <Check v-else class="size-3.5" />
                 </Checkbox>
               </TableHead>
-              <TableHead v-if="displayed.sourceCount > 1" class="hidden sm:table-cell">来源原件</TableHead><TableHead class="w-14">序号</TableHead><TableHead>企业名称</TableHead><TableHead class="hidden w-44 sm:table-cell">统一社会信用代码</TableHead><TableHead class="hidden w-24 sm:table-cell">区县</TableHead><TableHead class="hidden sm:table-cell">备注</TableHead><TableHead class="w-20">基础库</TableHead></TableRow></TableHeader>
-            <TableBody><TableRow v-if="!visibleRows.length"><TableCell colspan="8" class="text-center text-muted-foreground">没有符合条件的名单行</TableCell></TableRow><TableRow v-for="item in visibleRows" :key="item.id">
-              <TableCell class="text-center">
-                <Checkbox :aria-label="`选择第 ${item.rowNumber} 行：${item.name}`" :model-value="selection.has(item.id)"
-                  :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
-                  @update:model-value="selectRows([item], $event === true)" />
-              </TableCell>
-              <TableCell v-if="displayed.sourceCount > 1" class="hidden whitespace-normal wrap-anywhere sm:table-cell">{{ sourceNames.get(item.sourceId) }}</TableCell>
-              <TableCell>{{ item.rowNumber }}</TableCell>
-              <TableCell class="whitespace-normal wrap-anywhere">
-                <div class="font-medium">{{ item.name }}</div>
-                <small v-if="matchingLeadRows(identityCounts, item) > 1" class="text-muted-foreground">本期重复企业</small>
-                <dl v-if="displayed.sourceCount > 1 || item.uscc || item.district || item.note" class="text-muted-foreground mt-1 space-y-0.5 text-xs sm:hidden">
-                  <div v-if="displayed.sourceCount > 1"><dt class="sr-only">来源原件</dt><dd>{{ sourceNames.get(item.sourceId) }}</dd></div>
-                  <div v-if="item.uscc"><dt class="sr-only">统一社会信用代码</dt><dd class="font-mono">{{ item.uscc }}</dd></div>
-                  <div v-if="item.district"><dt class="sr-only">区县</dt><dd>{{ item.district }}</dd></div>
-                  <div v-if="item.note"><dt class="sr-only">备注</dt><dd>{{ item.note }}</dd></div>
-                </dl>
-              </TableCell>
-              <TableCell class="hidden whitespace-normal wrap-anywhere sm:table-cell">{{ item.uscc ?? '—' }}</TableCell>
-              <TableCell class="hidden whitespace-normal sm:table-cell">{{ item.district ?? '—' }}</TableCell>
-              <TableCell class="hidden whitespace-normal wrap-anywhere sm:table-cell">{{ item.note ?? '—' }}</TableCell>
-              <TableCell>
-                <Badge v-if="item.enterpriseId" variant="secondary">已关联</Badge>
-                <Button v-else variant="ghost" size="sm" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充</Button>
-              </TableCell>
-            </TableRow></TableBody>
+              <TableHead class="hidden w-14 sm:table-cell">序号</TableHead>
+              <TableHead>企业名称</TableHead>
+              <TableHead v-if="displayed.sourceCount > 1" class="hidden w-36 sm:table-cell">来源原件</TableHead>
+              <TableHead class="hidden w-44 sm:table-cell">统一社会信用代码</TableHead>
+              <TableHead class="hidden w-24 sm:table-cell">区县</TableHead>
+              <TableHead class="hidden w-36 md:table-cell">备注</TableHead>
+              <TableHead class="w-24 text-right sm:w-28">企业基础库</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="item in visibleRows" :key="item.id">
+                <TableCell class="px-2 text-center sm:px-3">
+                  <Checkbox :aria-label="`选择第 ${item.rowNumber} 行：${item.name}`" :model-value="selection.has(item.id)"
+                    :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
+                    @update:model-value="selectRows([item], $event === true)" />
+                </TableCell>
+                <TableCell class="hidden tabular-nums text-muted-foreground sm:table-cell">{{ item.rowNumber }}</TableCell>
+                <TableCell class="whitespace-normal wrap-anywhere">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium text-foreground">{{ item.name }}</span>
+                    <Badge v-if="matchingLeadRows(identityCounts, item) > 1" variant="warning" class="text-foreground" title="该企业在本期多份原件或行中重复出现">本期重复</Badge>
+                  </div>
+                  <div class="mt-0.5 space-y-0.5 text-xs text-muted-foreground sm:hidden">
+                    <p class="wrap-anywhere">
+                      <span class="tabular-nums">#{{ item.rowNumber }}</span>
+                      <template v-if="displayed.sourceCount > 1"> · {{ sourceNames.get(item.sourceId) }}</template>
+                      <template v-if="item.district && (displayed.sourceCount <= 1 || item.district !== sourceNames.get(item.sourceId))"> · {{ item.district }}</template>
+                    </p>
+                    <p v-if="item.uscc" class="font-mono wrap-anywhere">{{ item.uscc }}</p>
+                    <p v-if="item.note" class="wrap-anywhere">{{ item.note }}</p>
+                  </div>
+                </TableCell>
+                <TableCell v-if="displayed.sourceCount > 1" class="hidden whitespace-normal wrap-anywhere text-muted-foreground sm:table-cell">
+                  {{ sourceNames.get(item.sourceId) }}
+                </TableCell>
+                <TableCell class="hidden font-mono whitespace-normal wrap-anywhere text-muted-foreground sm:table-cell">{{ item.uscc ?? '—' }}</TableCell>
+                <TableCell class="hidden whitespace-normal sm:table-cell">{{ item.district ?? '—' }}</TableCell>
+                <TableCell class="hidden whitespace-normal wrap-anywhere text-muted-foreground md:table-cell">{{ item.note ?? '—' }}</TableCell>
+                <TableCell class="px-2 text-right sm:px-3">
+                  <Badge v-if="item.enterpriseId" variant="success"><Check aria-hidden="true" />已关联</Badge>
+                  <Button v-else variant="outline" size="sm" class="h-7 px-2 text-xs sm:px-2.5" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充入库</Button>
+                </TableCell>
+              </TableRow>
+            </TableBody>
           </Table>
         </div>
+        <Empty v-else>
+          <EmptyHeader>
+            <EmptyMedia variant="icon"><FileText aria-hidden="true" /></EmptyMedia>
+            <EmptyTitle>{{ hasActiveFilters ? '没有符合筛选条件的企业行' : '暂无名单企业' }}</EmptyTitle>
+            <EmptyDescription v-if="hasActiveFilters">调整原件或关联状态筛选，即可查看本期全部名单。</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent v-if="hasActiveFilters">
+            <Button variant="outline" size="sm" @click="clearFilters">清除筛选</Button>
+          </EmptyContent>
+        </Empty>
       </template>
 
       <template #footer>
         <TablePagination
           v-if="displayed && displayed.total > 0" in-card :page="displayed.page" :page-size="displayed.pageSize" :total="displayed.total"
-          :loading="paginationDisabled" unit="家"
+          :loading="paginationDisabled" unit="行"
           @update:page="page = $event" @update:page-size="pageSize = $event"
         />
       </template>

@@ -8,6 +8,7 @@ import TableFailureState from '#core/app/components/TableFailureState.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TablePagination from '#core/app/components/TablePagination.vue'
 import { Button } from '#core/app/components/ui/button'
+import { Badge } from '#core/app/components/ui/badge'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '#core/app/components/ui/empty'
 import { Field, FieldLabel } from '#core/app/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
@@ -36,10 +37,15 @@ type FacetKey = Exclude<FilterKey, 'series'>
 const all = ':all'
 const filterValue = (value: string) => value ? `value:${value}` : all
 
-function sourceDescription(item: LeadVersionSummary) {
+function sourceSummaryLabels(item: LeadVersionSummary) {
   if (item.sourceCount === 1) return item.sources[0]!.fileName
-  const labels = item.sources.slice(0, 3).map(source => source.sourceLabel ?? source.fileName)
-  return `${item.sourceCount} 份原件 · ${labels.join('、')}${item.sourceCount > 3 ? '…' : ''}`
+  return item.sources.map(source => source.sourceLabel ?? source.fileName).join('、')
+}
+function sourceDescription(item: LeadVersionSummary) {
+  return item.sourceCount === 1 ? item.sources[0]!.fileName : `${item.sourceCount} 份原件 · ${sourceSummaryLabels(item)}`
+}
+function linkRatio(item: LeadVersionSummary) {
+  return item.rowCount > 0 ? Math.min(100, Math.round((item.linkedRowCount / item.rowCount) * 100)) : 0
 }
 function queryText(key: string) {
   const value = route.query[key]
@@ -191,31 +197,47 @@ watch(() => route.query.version, async (version, previous) => {
         <TableHeader>
           <TableRow>
             <TableHead scope="col">名单</TableHead>
-            <TableHead scope="col" class="hidden w-36 @min-[36rem]:table-cell @min-[55rem]:w-[19%]">名单类型</TableHead>
-            <TableHead scope="col" class="hidden w-36 @min-[36rem]:table-cell @min-[55rem]:w-[19%]">名单来源</TableHead>
-            <TableHead scope="col" class="hidden w-30 @min-[36rem]:table-cell">获取日期</TableHead>
+            <TableHead scope="col" class="hidden w-32 @min-[36rem]:table-cell @min-[55rem]:w-[16%]">名单类型</TableHead>
+            <TableHead scope="col" class="hidden w-32 @min-[36rem]:table-cell @min-[55rem]:w-[16%]">名单来源</TableHead>
+            <TableHead scope="col" class="hidden w-32 @min-[44rem]:table-cell">关联进度</TableHead>
+            <TableHead scope="col" class="hidden w-28 @min-[36rem]:table-cell">获取日期</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           <TableRow v-for="item in rows" :key="item.id">
             <TableCell class="whitespace-normal wrap-anywhere">
-              <Button variant="link" as-child class="h-auto max-w-full justify-start p-0 text-left whitespace-normal">
-                <NuxtLink
-                  :to="{ query: { ...route.query, version: String(item.id), exportJob: undefined } }"
-                  :data-lead-version="item.id"
-                  :aria-label="`查看名单：${item.series}，${item.acquiredOn}，${sourceDescription(item)}`"
-                >{{ item.series }}</NuxtLink>
-              </Button>
-              <p class="text-muted-foreground">{{ sourceDescription(item) }} · 已关联 {{ item.linkedRowCount }}/{{ item.rowCount }} 行</p>
-              <dl class="mt-1 flex flex-wrap gap-x-4 gap-y-1 @min-[36rem]:hidden">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <Button variant="link" as-child class="h-auto max-w-full justify-start p-0 text-left whitespace-normal font-medium">
+                  <NuxtLink
+                    :to="{ query: { ...route.query, version: String(item.id), exportJob: undefined } }"
+                    :data-lead-version="item.id"
+                    :aria-label="`查看名单：${item.series}，${item.acquiredOn}，${sourceDescription(item)}`"
+                  >{{ item.series }}</NuxtLink>
+                </Button>
+                <Badge v-if="item.sourceCount > 1" variant="quiet">{{ item.sourceCount }} 份原件</Badge>
+              </div>
+              <p class="text-muted-foreground mt-0.5 line-clamp-1 text-xs" :title="sourceSummaryLabels(item)">{{ sourceSummaryLabels(item) }}<span class="tabular-nums @min-[44rem]:hidden"> · 已关联 {{ item.linkedRowCount }}/{{ item.rowCount }}</span></p>
+              <dl class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs @min-[36rem]:hidden">
                 <div class="flex flex-wrap gap-x-1"><dt class="text-muted-foreground">类型</dt><dd>{{ label('listType', item.listType) }}</dd></div>
                 <div class="flex flex-wrap gap-x-1"><dt class="text-muted-foreground">来源</dt><dd>{{ label('channel', item.channel) }}</dd></div>
-                <div class="flex basis-full flex-wrap gap-x-1"><dt class="text-muted-foreground">获取日期</dt><dd><time :datetime="item.acquiredOn">{{ item.acquiredOn }}</time></dd></div>
+                <div class="flex flex-wrap gap-x-1"><dt class="text-muted-foreground">日期</dt><dd class="tabular-nums"><time :datetime="item.acquiredOn">{{ item.acquiredOn }}</time></dd></div>
               </dl>
             </TableCell>
             <TableCell class="hidden whitespace-normal wrap-anywhere @min-[36rem]:table-cell">{{ label('listType', item.listType) }}</TableCell>
             <TableCell class="hidden whitespace-normal wrap-anywhere @min-[36rem]:table-cell">{{ label('channel', item.channel) }}</TableCell>
-            <TableCell class="hidden tabular-nums @min-[36rem]:table-cell"><time :datetime="item.acquiredOn">{{ item.acquiredOn }}</time></TableCell>
+            <TableCell class="hidden tabular-nums @min-[44rem]:table-cell">
+              <div class="flex items-center gap-2">
+                <div class="bg-muted h-1.5 w-14 overflow-hidden rounded-full" aria-hidden="true">
+                  <div
+                    class="h-full rounded-full transition-[width] duration-200 ease-snap motion-reduce:transition-none"
+                    :class="item.rowCount > 0 && item.linkedRowCount === item.rowCount ? 'bg-success' : 'bg-primary'"
+                    :style="{ width: `${linkRatio(item)}%` }"
+                  />
+                </div>
+                <span class="text-xs text-muted-foreground">{{ item.linkedRowCount }}/{{ item.rowCount }}</span>
+              </div>
+            </TableCell>
+            <TableCell class="hidden tabular-nums text-muted-foreground @min-[36rem]:table-cell"><time :datetime="item.acquiredOn">{{ item.acquiredOn }}</time></TableCell>
           </TableRow>
         </TableBody>
       </Table>
