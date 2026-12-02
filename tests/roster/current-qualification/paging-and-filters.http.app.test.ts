@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { assertQualificationRowsSnapshotEqual } from '../assertions/current-qualified-rows'
 
@@ -27,11 +28,14 @@ it('publishes the read-only HTTP and MCP contracts', async () => {
   const route = spec.paths['/api/roster/current-enterprises'].get
   expect(route.parameters.find((item: any) => item.name === 'titleCode')).toMatchObject({ required: true })
   expect(route.responses['503']).toBeDefined()
-  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/list', params: {} }) })
-  expect(response.status).toBe(200)
-  const raw = await response.text()
-  const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
-  expect(payload.result.tools.find((tool: any) => tool.name === 'list_current_qualified_enterprises')).toMatchObject({ annotations: { readOnlyHint: true } })
+  const { tools } = await listAllMcpTools(async params => {
+    const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/list', params }) })
+    expect(response.status).toBe(200)
+    const raw = await response.text()
+    const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
+    return payload.result
+  })
+  expect(tools.find((tool: any) => tool.name === 'list_current_qualified_enterprises')).toMatchObject({ annotations: { readOnlyHint: true } })
 })
 
 

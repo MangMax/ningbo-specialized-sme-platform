@@ -22,13 +22,11 @@ import { renderPdfPages } from '../../../layers/core/server/utils/pdf-pages'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { startMiniOcrApi } from './fixtures/provider-api'
 import type { ModelApiFixture } from './fixtures/provider-api'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { eq, inArray } from 'drizzle-orm'
-import type { ZodRawShape } from 'zod'
 
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
 
 const dir = mkdtempSync(join(tmpdir(), 'issue309-public-'))
 const filesDir = join(dir, 'files')
@@ -49,7 +47,7 @@ let server: ReturnType<typeof createServer>, base: string
 let api: Awaited<ReturnType<typeof startMiniOcrApi>> | undefined
 let gate: (() => void) | undefined
 let sequence = 0
-let client: Client, mcp: McpServer
+let client: Client
 const children: ChildProcess[] = []
 afterEach(async () => {
   gate?.()
@@ -76,26 +74,22 @@ beforeAll(async () => {
   const save = (await import('../../../layers/core/server/api/files/[id]/ocr-pages/[page].put')).default
   const router = h3.createRouter().post('/api/jobs', post).get('/api/jobs/:id', get).delete('/api/jobs/:id', cancel)
     .get('/api/files/:id/ocr-pages/:page', read).put('/api/files/:id/ocr-pages/:page', save)
+  const tools = await Promise.all([import('../../../layers/core/server/mcp/tools/get_ocr_result'), import('../../../layers/core/server/mcp/tools/save_ocr_result')])
+  router.all('/mcp', fixtureMcpEndpoint(tools.map(tool => tool.default), 'issue309-mcp'))
   server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  // Real SDK transport + real tool handlers/schema. Nitro toolkit registration
-  // and its auth middleware are outside this focused harness.
-  mcp = new McpServer({ name: 'issue309', version: '1' })
-  for (const name of ['get_ocr_result', 'save_ocr_result']) {
-    const tool = (await import(`../../../layers/core/server/mcp/tools/${name}.ts`)).default as unknown as { inputSchema: ZodRawShape; handler: (input: Record<string, unknown>) => Promise<unknown> }
-    mcp.registerTool(name, { inputSchema: tool.inputSchema }, async input => ({ content: [{ type: 'text', text: JSON.stringify(await tool.handler(input)) }] }))
-  }
   client = new Client({ name: 'issue309-client', version: '1' })
-  const [a, b] = InMemoryTransport.createLinkedPair()
-  await Promise.all([mcp.connect(a), client.connect(b)])
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), {
+    requestInit: { headers: { authorization: 'Bearer issue309-mcp' } },
+  }))
 }, 90_000)
 afterAll(async () => {
   for (const child of children) if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await once(child, 'exit') }
   gate?.()
   await stopJobs()
   await api?.close()
-  await client?.close(); await mcp?.close()
+  await client?.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   clearJobSpecs()
   await closePostgresDirectoryDb()

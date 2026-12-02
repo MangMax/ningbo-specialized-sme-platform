@@ -1,17 +1,6 @@
-import { requestLogContext } from '../../../core/lib/logging'
 import { enterpriseReads } from '../utils/enterprise-read'
 
 export default defineNitroPlugin(app => {
-  // Per-request definitions: never mutate the global tool registry or depend on
-  // ambient async context. SDK request IDs are not HTTP correlation IDs.
-  app.hooks.hook('mcp:config:resolved', ({ config, event }) => {
-    const context = requestLogContext(event)
-    config.tools = config.tools.map(tool => {
-      if (tool.name !== 'list_current_qualified_enterprises') return tool
-      const handler = tool.handler as (...args: any[]) => any
-      return { ...tool, handler: (input: any, extra: any) => handler(input, { ...extra, logContext: context }) }
-    })
-  })
   app.hooks.hook('close', () => enterpriseReads.close())
   // Nitro invokes plugins synchronously. Gate requests on code readiness rather
   // than returning an unawaited plugin promise. No business query/cache is warmed.

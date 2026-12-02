@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { readPostgresOfficialPlanFacts } from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 import { execFileSync } from 'node:child_process'
 import { runPlatformLiveQuery } from '../../../layers/sme-roster/server/utils/platform-live-query'
@@ -73,9 +74,18 @@ async function http(path:string,body?:unknown,token:string|null=apiToken) {
 }
 const rpcResult=z.object({result:z.object({isError:z.boolean().optional(),content:z.array(z.object({type:z.string(),text:z.string().optional()}))})})
 async function rpc(name:string,args:Record<string,unknown>,token:string|null=mcpToken,method='tools/call') {
-  const r=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18',...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify({jsonrpc:'2.0',id:++sequence,method,params:method==='tools/list'?{}:{name,arguments:args}})})
+  const r=await fetch(base+'/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18',...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify({jsonrpc:'2.0',id:++sequence,method,params:method==='tools/list'?args:{name,arguments:args}})})
   const raw=await r.text(),data=raw.startsWith('event:')?raw.split('\n').find(line=>line.startsWith('data: '))?.slice(6):raw
   const body:unknown=JSON.parse(data??'null');trace.push({transport:'rpc',name,args,status:r.status,body});return {status:r.status,body}
+}
+function listTools(token: string | null) {
+  const pageSchema = z.object({
+    result: z.object({
+      tools: z.array(z.object({ name: z.string(), inputSchema: z.record(z.string(), z.unknown()) })),
+      nextCursor: z.string().optional(),
+    }),
+  })
+  return listAllMcpTools(async params => pageSchema.parse((await rpc('', params, token, 'tools/list')).body).result)
 }
 function rpcValue(value:Awaited<ReturnType<typeof rpc>>) {
   const result=rpcResult.parse(value.body).result,text=result.content.find(c=>c.type==='text')?.text
@@ -129,10 +139,10 @@ async function seed(merge=false,transport:'http'|'mcp'='http') {
 function query(args:Record<string,string|number>) {return new URLSearchParams(Object.entries(args).map(([k,v])=>[k,String(v)])).toString()}
 
 it('discovers bounded opt-in fields on actual OpenAPI and MCP schemas while keeping old exact tools public',async()=>{
-  const tools=z.object({result:z.object({tools:z.array(z.object({name:z.string(),inputSchema:z.record(z.string(),z.unknown())}))})}).parse((await rpc('',{},null,'tools/list')).body).result.tools
+  const tools = (await listTools(null)).tools
   expect(tools.map(t=>t.name)).toContain('get_roster_evidence');expect(tools.map(t=>t.name)).toContain('get_official_event');expect(tools.map(t=>t.name)).not.toContain('list_roster_import_items')
   const evidence=tools.find(t=>t.name==='get_roster_evidence')!;expect(evidence.inputSchema).toMatchObject({properties:{official:{enum:['latest','history']},pageSize:{maximum:50},maxBytes:{maximum:65536}}})
-  const auth=z.object({result:z.object({tools:z.array(z.object({name:z.string(),inputSchema:z.record(z.string(),z.unknown())}))})}).parse((await rpc('',{},mcpToken,'tools/list')).body).result.tools
+  const auth = (await listTools(mcpToken)).tools
   for (const name of ['list_enterprise_difference_comparisons', 'refresh_enterprise_differences']) {
     expect(tools.map(tool => tool.name)).not.toContain(name)
     expect(auth.map(tool => tool.name)).not.toContain(name)

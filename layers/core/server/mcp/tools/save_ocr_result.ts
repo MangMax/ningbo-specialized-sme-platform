@@ -1,9 +1,8 @@
-import type { LogContext } from '../../../lib/logging'
+import { requestLogContext } from '../../../lib/logging'
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../utils/define-application-mcp-tool'
 import { fileRefShape } from '../../utils/file-agent-reference'
 import { requireOcrFileTarget } from '../../utils/ocr-files'
-import { writeGuard } from '../../utils/mcp-guard'
 import { saveOcrImport, ocrExpectedVersionSchema, ocrPageSchema } from '../../utils/ocr-page-lifecycle'
 
 /**
@@ -24,7 +23,7 @@ import { saveOcrImport, ocrExpectedVersionSchema, ocrPageSchema } from '../../ut
  * `(file_id, page_no)` 唯一,写的是**覆盖** —— 同一页重写不会堆重复行,
  * 所以代理重试是安全的(`idempotentHint: true`)。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'save_ocr_result',
   title: '写回 OCR 结果',
   annotations: {
@@ -33,7 +32,6 @@ export default defineMcpTool({
     idempotentHint: true,
     openWorldHint: false,
   },
-  enabled: writeGuard,
   description: [
     '按 `fileId` 或 `relPath`(恰给其一)写回 OCR 结果。',
     '给 `page` ⇒ 这段 markdown 就是**那一页**的内容;不给 ⇒ markdown 必须自带 `<!-- page: N -->` 页标记(整份结果)。',
@@ -42,7 +40,7 @@ export default defineMcpTool({
     '**是写入 tool**,需要鉴权(Authorization: Bearer <NUXT_MCP_TOKEN>)。',
     '只写 OCR 结果;**不改**台账记录与企业身份(pipeline 的事)。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     ...fileRefShape,
     page: ocrPageSchema.optional().describe('显式页号;省略须 markdown 自带页标记'),
     expectedVersion: ocrExpectedVersionSchema,
@@ -50,10 +48,10 @@ export default defineMcpTool({
     markdown: z.string().describe('OCR 结果 markdown(带页码更能对上出处的页码)'),
     engine: z.string().optional().describe('识别引擎;默认 paddleocr'),
     model: z.string().nullable().optional().describe('模型名(可空)'),
-  },
-  handler: async (input, extra) => {
+  }),
+  handler: async (input, event) => {
     const target = await requireOcrFileTarget(input)
-    const out = await saveOcrImport(target, input, 'mcp', (extra as { logContext?: LogContext } | undefined)?.logContext)
+    const out = await saveOcrImport(target, input, 'mcp', requestLogContext(event))
     // 旧 MCP 载荷/响应适配:保留最初的四个键,不暴露上传通路的额外探测字段。
     return { file: out.file, channel: 'mcp', written: out.written, pages: out.pages }
   },

@@ -36,11 +36,11 @@ beforeAll(async () => {
   vi.stubGlobal('readBody', async () => body)
   vi.stubGlobal('setHeader', vi.fn())
   vi.stubGlobal('setResponseStatus', vi.fn())
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   rest = (await import('../../../layers/sme-roster/server/api/platform/query.post')).default as any
   const definition = (await import('../../../layers/sme-roster/server/mcp/tools/query_platform')).default as any
   tool = async args => {
-    const wire = await definition.handler(args)
+    const { result: wire } = await definition.handler(args)
     expect(JSON.parse(wire.content[0].text)).toEqual(wire.structuredContent)
     return wire.structuredContent
   }

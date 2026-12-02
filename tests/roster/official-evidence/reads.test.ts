@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { reviewPostgresFixtureRows } from '../imports/fixtures/reviewed-announcement-postgres'
 import { supplementPostgresAnnouncement } from '../../../layers/sme-roster/server/utils/announcement-supplement-postgres'
 import { useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
@@ -638,8 +639,8 @@ it('raw other tools retain their original dispatch and strict opt-in', async () 
 async function handler399() {
   // Identity definition adapter only; production handler, schema, error class and
   // importReceiptMcpResult are real. This is not toolkit/SDK transport evidence.
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
-  const tool = (await import('../../../layers/sme-roster/server/mcp/tools/list_roster_import_items')).default
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
+  const tool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_roster_import_items')).default)
   const dbModule = await import('../../../layers/sme-roster/server/utils/postgres-roster-db'), receipts = await import('../../../layers/sme-roster/server/utils/import-receipts-postgres')
   const db = {} as ReturnType<typeof dbModule.usePostgresRosterDb>
   const acquire = vi.spyOn(dbModule, 'usePostgresRosterDb').mockReturnValue(db)
@@ -657,14 +658,14 @@ it.each([
 ])("handler original selector error before DB $case", async ({ args, message }) => {
   const f = await handler399()
   try {
-    expect(await f.tool.handler(args as never, {} as never)).toEqual({ isError: true, structuredContent: { error: { code: 'invalid_query', message } } })
+    expect(await f.tool.handler(args)).toEqual({ isError: true, structuredContent: { error: { code: 'invalid_query', message } } })
     expect(f.acquire).not.toHaveBeenCalled(); expect(f.read).not.toHaveBeenCalled()
   } finally { f.restore() }
 })
 it.each([...invalidFields399, ...strictInvalid399])("handler full schema rejects before DB $case", async ({ args }) => {
   const f = await handler399()
   try {
-    expect(await f.tool.handler(args as never, {} as never)).toMatchObject({ isError: true, structuredContent: { error: { code: 'invalid_query' } } })
+    expect(await f.tool.handler(args)).toMatchObject({ isError: true, structuredContent: { error: { code: 'invalid_query' } } })
     expect(f.acquire).not.toHaveBeenCalled(); expect(f.read).not.toHaveBeenCalled()
   } finally { f.restore() }
 })
@@ -679,12 +680,12 @@ it('handler preserves accepted selectors undefined normalization and content byt
       [{ batchId: Number.MAX_SAFE_INTEGER, page: 1000000, pageSize: 50 }, { batchId: Number.MAX_SAFE_INTEGER, page: 1000000, pageSize: 50 }],
     ] as const) {
       f.acquire.mockClear(); f.read.mockClear()
-      expect(await f.tool.handler(args as never, {} as never)).toEqual({ content: [{ type: 'text', text: '{"batchId":1,"receiptId":null,"status":"committed","page":1,"pageSize":20,"total":0,"rows":[]}' }] })
+      expect(await f.tool.handler(args)).toEqual({ content: [{ type: 'text', text: '{"batchId":1,"receiptId":null,"status":"committed","page":1,"pageSize":20,"total":0,"rows":[]}' }] })
       expect(f.acquire).toHaveBeenCalledOnce(); expect(f.read).toHaveBeenCalledExactlyOnceWith(f.db, 'items', expected)
     }
     const { ImportReceiptError } = await import('../../../layers/sme-roster/server/utils/import-receipt-model')
     f.read.mockImplementationOnce(() => { throw new ImportReceiptError(404, 'not_found', 'Import batch or receipt not found') })
-    expect(await f.tool.handler({ batchId: 1 } as never, {} as never)).toEqual({ isError: true, structuredContent: { error: { code: 'not_found', message: 'Import batch or receipt not found' } } })
+    expect(await f.tool.handler({ batchId: 1 })).toEqual({ isError: true, structuredContent: { error: { code: 'not_found', message: 'Import batch or receipt not found' } } })
   } finally { f.restore() }
 })
 it.each(invalidFields399)("SDK field schema rejects legacy $case", async ({ args }) => {

@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import {afterAll,beforeAll,it,expect,vi} from 'vitest'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -17,7 +18,7 @@ it('protects difference_snapshot at HTTP and SDK boundaries',async ()=>{
    await client.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp')),{requestInit:{headers:authorized?{authorization:`Bearer ${f.token}`}:{}}}))
    if(!authorized) await expect(client.callTool({name,arguments:{}})).rejects.toThrow(/token-missing/)
    else {
-    expect((await client.listTools()).tools.map(t=>t.name)).toContain(name)
+    expect((await listAllMcpTools(params => client.listTools(params))).tools.map(t=>t.name)).toContain(name)
     // Invalid input reaches validation, but must not execute a write.
     const result=await client.callTool({name,arguments:{}}).catch(error=>error)
     expect(result).toMatchObject({isError:true})

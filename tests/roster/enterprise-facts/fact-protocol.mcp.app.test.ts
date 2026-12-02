@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 /** Real toolkit /mcp transport acceptance. Opt in only against an owned synthetic
  * service; this file never starts/builds an app or reads an active business DB.
  * See skill examples/README.md for the exact isolated invocation. */
@@ -62,7 +63,7 @@ describe('skill consumer through real toolkit transport', () => {
     base = app.url('')
     const url = new URL(base)
     await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
-    tools = await client.listTools()
+    tools = await listAllMcpTools(params => client.listTools(params))
   }, 60000)
   afterAll(async () => {
     try { await client.close(); await app?.close() }

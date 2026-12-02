@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { mkdtempSync,rmSync } from 'node:fs'
@@ -8,12 +9,12 @@ import { enterprise as enterpriseTable } from '../../../db/postgresql/enterprise
 import { listPlatformArchive, readPlatformArchiveDetail } from '../../../layers/sme-roster/server/utils/platform-archive-read'
 import { seedPostgresPlatformQuery } from '../fixtures/postgres-query'
 
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 
 const dir = mkdtempSync(join(tmpdir(), 'business-processes-mcp-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
-let listTool: typeof import('../../../layers/sme-roster/server/mcp/tools/list_platform_business_processes').default
-let detailTool: typeof import('../../../layers/sme-roster/server/mcp/tools/get_platform_business_process').default
+let listTool: ReturnType<typeof capturedTool>
+let detailTool: ReturnType<typeof capturedTool>
 let recordId = 0
 
 beforeAll(async () => {
@@ -29,8 +30,8 @@ beforeAll(async () => {
       rawFields: { id: 'SQ-MCP-READ', qymc: enterprise.name, tyshxydm: enterprise.usccNorm, sblx: '复核', year: '2023', sqsj: '2023-02-01', cszt: '终审通过', whpc: '2023-2', personuuid: '第三批', szsfmc: '浙江省', unknownSensitiveField: 'PRIVATE-MCP-MARKER' } }],
   })
   recordId = written.observations[0]!.recordId!
-  listTool = (await import('../../../layers/sme-roster/server/mcp/tools/list_platform_business_processes')).default
-  detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_platform_business_process')).default
+  listTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/list_platform_business_processes')).default)
+  detailTool = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/get_platform_business_process')).default)
 }, 30_000)
 afterAll(async () => {
   await closePostgresDirectoryDb()
@@ -42,13 +43,13 @@ it('exposes the same list and detail contract over MCP as the shared domain serv
   expect(listTool.name).toBe('list_platform_business_processes')
   expect(detailTool.name).toBe('get_platform_business_process')
   const input = { view: 'records' as const, rdjb: '2' as const, declareKind: 'review', year: 2023, status: '终审通过', batch: '2023-2', page: 1, pageSize: 25 }
-  const listed = await listTool.handler(input as never, {} as never) as { structuredContent: unknown; content: { text: string }[] }
+  const listed = await listTool.handler(input) as { structuredContent: unknown; content: { text: string }[] }
   const expected = await listPlatformArchive('business-processes', input)
   expect(listed.structuredContent).toEqual(expected)
   expect(JSON.parse(listed.content[0]!.text)).toEqual(expected)
   expect(expected.rows[0]).toMatchObject({ kind: 'record', matchedVersion: { declareKind: 'review', businessYear: 2023, batch: '2023-2' }, titleScopes: ['2'] })
 
-  const detail = await detailTool.handler({ recordId }, {} as never) as { structuredContent: unknown; content: { text: string }[] }
+  const detail = await detailTool.handler({ recordId }) as { structuredContent: unknown; content: { text: string }[] }
   const expectedDetail = await readPlatformArchiveDetail('business-processes', recordId)
   expect(detail.structuredContent).toEqual(expectedDetail)
   expect(JSON.parse(detail.content[0]!.text)).toEqual(expectedDetail)

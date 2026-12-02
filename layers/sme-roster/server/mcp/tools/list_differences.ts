@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { mcpReadSignal } from '../../../../core/server/utils/mcp-read-signal'
 import { TITLE_ORDER } from '#sme-roster/lib/labels'
 import { usePostgresRosterDb } from '../../utils/postgres-roster-db'
 import { listPostgresDifferences } from '../../utils/mcp-roster-postgres'
@@ -11,7 +12,7 @@ import { listPostgresDifferences } from '../../utils/mcp-roster-postgres'
  * **当前解释**（`recordedAt` 最新那条）+ 原因/措施的成对取值 + 证据指向的平台查询。
  * 旧解释不丢，只是不再出现在这里（时态化，见契约 §1.5）。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'list_differences',
   title: '查差异与解释',
   annotations: {
@@ -28,7 +29,7 @@ export default defineMcpTool({
     '增量 queryCoverage/currentDecision/explanationValidity/assessment 与 REST/企业详情同源；旧 status 保留原义。当前决定复用 #102，撤回保留 versionId 且 current=null。',
     '`evidence` 指向支撑该解释的平台查询。只读 tool，不需要 token。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     title: z.enum(TITLE_ORDER as [string, ...string[]]).optional().describe('称号过滤'),
     direction: z.enum(['missing_in_miit', 'extra_in_miit']).optional(),
     status: z
@@ -43,13 +44,14 @@ export default defineMcpTool({
       .optional(),
     page: z.number().int().min(1).optional(),
     pageSize: z.number().int().min(1).max(200).optional(),
-  },
-  handler: async (input, extra) => {
-    // Project only SDK-validated primitive options, never the SDK request.
+  }),
+  handler: async (input, event) => {
+    // Only validated business filters belong in the database query.
     const options = { title: input.title, direction: input.direction, status: input.status, page: input.page, pageSize: input.pageSize }
-    extra?.signal.throwIfAborted()
+    const signal = mcpReadSignal(event)
+    signal.throwIfAborted()
     const result = await listPostgresDifferences(usePostgresRosterDb(), options)
-    extra?.signal.throwIfAborted()
+    signal.throwIfAborted()
     return result
   },
 })

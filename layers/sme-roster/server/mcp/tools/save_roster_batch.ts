@@ -1,10 +1,10 @@
+import { requestLogContext } from '../../../../core/lib/logging'
 import { submitRosterImportMcp } from '../../utils/roster-import-mcp-submission'
 import { z } from 'zod'
 import { rosterImportMcpPayloadSchema } from '../../utils/roster-import-schema'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
-import { writeGuard } from '../../../../core/server/utils/mcp-guard'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'save_roster_batch',
   title: '提交名录导入批次',
   annotations: {
@@ -13,7 +13,6 @@ export default defineMcpTool({
     idempotentHint: true,
     openWorldHint: false,
   },
-  enabled: writeGuard,
   description: [
     '公布原行返回 staged、intakeId 和 sourceDigest。人工核对后调用 HTTP POST /api/roster/import/intake/{id}/supplement。含类型化公布证据时，先调用该补充接口并提供 preflight: true，再提交返回的 officialEvidencePlanHash。',
     '平台完整原行提交在同一事务收尾核对来源投影；summary.platformFields 按版本去重报告 eligibleVersions/projectionsCreated/projectionsReused/projectionsChecked、observationsChecked/quarantinedObservations 及 ready/partial/not_performed。旧幂等键返回原回执，历史缺字段表示未记录；reuseExisting 纯引用不执行同步。',
@@ -32,7 +31,7 @@ export default defineMcpTool({
     '一个批次即可写完「查询 → 关系 → 别名/差异证据」；裸 id 仍可用于已存在的行。',
     '**需要鉴权**（Authorization: Bearer <NUXT_MCP_TOKEN>）。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     idempotencyKey: z.string().min(1).describe('幂等键；同一来源重复调用必须给同一个值（库层面唯一）'),
     sourceKind: z
       .enum(['announcement', 'platform_export', 'platform_archive', 'alias_evidence'])
@@ -40,6 +39,6 @@ export default defineMcpTool({
     sourceIdentity: z.string().min(1).describe('来源身份：文件相对路径或逻辑标识（不含凭证）'),
     sourceSha256: z.string().optional().describe('源文件内容 SHA-256；给不出留空'),
     payload: rosterImportMcpPayloadSchema,
-  },
-  handler: (input) => submitRosterImportMcp('commit', input),
+  }),
+  handler: (input, event) => submitRosterImportMcp('commit', input, requestLogContext(event)),
 })

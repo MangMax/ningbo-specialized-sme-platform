@@ -64,7 +64,7 @@ describe('native PostgreSQL platform collection references and import receipts',
       { apiToken: token })
 
   const mcp = (action: 'commit' | 'preflight', body: RosterImportRequest) =>
-    submitRosterImportMcp(action, { ...body, sourceSha256: body.sourceSha256 ?? undefined, payload: { ...body.payload } })
+    submitRosterImportMcp(action, { ...body, sourceSha256: body.sourceSha256 ?? undefined, payload: { ...body.payload } }, {})
 
   it.each(['platformRecordObservations', 'platformLegacyProvenance'])('rejects retired %s before creating a receipt', async field => {
     const body = request('retired-' + field, { [field]: [] })

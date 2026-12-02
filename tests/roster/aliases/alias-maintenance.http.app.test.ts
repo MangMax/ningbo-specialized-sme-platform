@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -96,6 +97,10 @@ async function rpc(method: string, params: Record<string, unknown>, token = true
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw
   return { status: res.status, body: JSON.parse(payload) }
 }
+function listTools(authorized = true) {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
+}
+
 async function call(name: string, args: Record<string, unknown>) {
   const result = await rpc('tools/call', { name, arguments: args })
   expect(result.status).toBe(200)
@@ -103,10 +108,10 @@ async function call(name: string, args: Record<string, unknown>) {
   return JSON.parse(result.body.result.content[0].text)
 }
 it('exposes authenticated MCP lifecycle tools and equivalent bounded REST reads with public OpenAPI', async () => {
-  const discovery = await rpc('tools/list', {})
-  expect(discovery.body.result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['list_enterprise_aliases', 'get_enterprise_alias', 'get_enterprise_alias_history', 'maintain_enterprise_alias']))
-  const publicTools = await rpc('tools/list', {}, false)
-  expect(publicTools.body.result.tools.map((t: { name: string }) => t.name)).not.toContain('maintain_enterprise_alias')
+  const discovery = await listTools()
+  expect(discovery.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['list_enterprise_aliases', 'get_enterprise_alias', 'get_enterprise_alias_history', 'maintain_enterprise_alias']))
+  const publicTools = await listTools(false)
+  expect(publicTools.tools.map((t: { name: string }) => t.name)).not.toContain('maintain_enterprise_alias')
   expect((await rpc('tools/call', { name: 'maintain_enterprise_alias', arguments: {} }, false)).status).toBe(401)
   const row = (await db.insert(enterpriseAlias).values({ createdAt: '2026-10-19T00:00:00Z', enterpriseId: ent.id, name: 'MCP生命周期原名', nameNorm: 'MCP生命周期原名', sourceKind: 'manual' }).returning())[0]!
   const args = { enterpriseId: ent.id, aliasId: row.id }

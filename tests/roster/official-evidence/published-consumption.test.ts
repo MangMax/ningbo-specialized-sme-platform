@@ -28,7 +28,7 @@ vi.mock('../../../layers/sme-roster/server/utils/enterprise-read', () => ({ ente
     ({ body: Buffer.from(JSON.stringify(await listPostgresCurrentQualified(usePostgresRosterDb(), filter))) }),
 } }))
 // Loading the package's Nitro registration cache requires virtual storage.
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 
 const createDatabase = useIsolatedPostgresCases()
 const closes: Array<() => void | Promise<void>> = []

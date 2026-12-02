@@ -10,7 +10,7 @@ import { savePostgresDecision102 } from '../../../layers/sme-roster/server/utils
 import type { RosterImportCommitResponse, RosterImportPayload, RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
 import type { PlatformLiveQueryResult } from '../../../layers/sme-roster/lib/platform/live-query'
 
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 const openDatabase = useIsolatedPostgresCases()
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {

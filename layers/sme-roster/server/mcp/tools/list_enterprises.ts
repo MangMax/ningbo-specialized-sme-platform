@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { TITLE_ORDER } from '#sme-roster/lib/labels'
 import { FIRST_RECOGNITION_STATUS_VALUES } from '#sme-roster/lib/roster/first-recognition'
 import { enterpriseListFilter } from '../../utils/mcp-roster-postgres'
@@ -16,7 +16,7 @@ const titleCodeSchema = z.enum(TITLE_ORDER as [string, ...string[]])
  * 企业详情由 `get_enterprise_detail` 复用 RL-04 详情读模型；通用记录和生命周期查询由
  * `query_records` 对接 `GET /api/records`。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'list_enterprises',
   title: '查企业总表',
   annotations: {
@@ -33,7 +33,7 @@ export default defineMcpTool({
     '`firstYear` / `firstStatus` 按同一企业×称号筛首次认定；`firstYear` 与事件年份不同。',
     '只读 tool，不需要 token。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     q: z.string().optional().describe('名称 / 曾用名关键词'),
     title: z
       .union([titleCodeSchema, z.array(titleCodeSchema)])
@@ -48,6 +48,6 @@ export default defineMcpTool({
       .describe('首次认定状态，可多值：confirmed / pending'),
     page: z.number().int().min(1).optional().describe('页码，默认 1'),
     pageSize: z.number().int().min(1).max(200).optional().describe('每页数量，默认 50，上限 200'),
-  },
+  }),
   handler: async input => JSON.stringify(await listPostgresRosterEnterprises(usePostgresRosterDb(), enterpriseListFilter(input))),
 })

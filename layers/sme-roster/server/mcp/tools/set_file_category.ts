@@ -1,13 +1,12 @@
-import type { LogContext } from '../../../../core/lib/logging'
+import { requestLogContext } from '../../../../core/lib/logging'
 import { legacyFileMaintenanceControlShape } from '../../../../core/server/utils/file-maintenance-contract'
 import { parseFileMaintenanceOptions } from '../../../../core/server/utils/file-maintenance-shared'
 import { z } from 'zod'
-import { defineMcpTool } from '@nuxtjs/mcp-toolkit/server'
+import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { TITLE_ORDER } from '#sme-roster/lib/labels'
 import { fileRefShape, requirePostgresFileRef } from '../../../../core/server/utils/file-agent-reference'
 import { maintainPostgresFile } from '../../../../core/server/utils/file-maintenance-postgres'
 import { usePostgresFileDb } from '../../../../core/server/utils/file-store-postgres'
-import { writeGuard } from '../../../../core/server/utils/mcp-guard'
 
 /**
  * `set_file_category` —— 回写文件分类(票 18,**写入**,需鉴权)。
@@ -23,7 +22,7 @@ import { writeGuard } from '../../../../core/server/utils/mcp-guard'
  * `parseMetadataPatch` 直接拒掉这些键)、磁盘上的文件、以及台账记录
  * 文件分类维护不能直接删除 `record` 或 `enterprise`。
  */
-export default defineMcpTool({
+export default defineApplicationMcpTool({
   name: 'set_file_category',
   title: '回写文件分类',
   annotations: {
@@ -32,7 +31,6 @@ export default defineMcpTool({
     idempotentHint: true,
     openWorldHint: false,
   },
-  enabled: writeGuard,
   description: [
     '按 `fileId` 或 `relPath`(恰给其一)改一个文件的**元数据分类**:`source` / `kind` / `year` / `batch` / `titleCode`。',
     '至少给一个字段;给 `null` 表示**清空**该字段(与「不给」不同)。',
@@ -42,7 +40,7 @@ export default defineMcpTool({
     '原载荷保留 legacy blind-write 适配：不要求控制字段，不推断操作者或确认依据；实际写入推进维护修订。若提供现代控制字段，四项必须齐全。',
     '**需要鉴权**(Authorization: Bearer <NUXT_MCP_TOKEN>)。',
   ].join('\n'),
-  inputSchema: {
+  inputSchema: z.object({
     ...fileRefShape,
     ...legacyFileMaintenanceControlShape,
     source: z.enum(['jxj', 'miit']).nullish().describe('来源;jxj 经信局 / miit 工信部;null 清空'),
@@ -62,8 +60,8 @@ export default defineMcpTool({
       .enum(TITLE_ORDER as [string, ...string[]])
       .nullish()
       .describe('该文件对应的称号(取值见 db/titles.ts 的称号字典);null 清空'),
-  },
-  handler: async (input, extra) => {
+  }),
+  handler: async (input, event) => {
     // 只把**给了的**字段递下去:`parseMetadataPatch` 把「键不存在」当未提供、
     // 「值为 null」当清空,两者语义不同,所以不能用 undefined 占位。
     const meta: Record<string, unknown> = {}
@@ -72,7 +70,7 @@ export default defineMcpTool({
     }
 
     const options = parseFileMaintenanceOptions(input)
-    const context = (extra as { logContext?: LogContext } | undefined)?.logContext
+    const context = requestLogContext(event)
     const pg = usePostgresFileDb()
     const file = await requirePostgresFileRef(pg, input)
     if (!Object.keys(meta).length) throw createError({ statusCode: 400, message: '至少给一个分类字段:source / kind / year / batch / titleCode' })

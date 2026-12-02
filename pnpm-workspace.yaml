@@ -6,3 +6,6 @@ allowBuilds:
   # install/postinstall 脚本,所以这里放不放行都能装 —— 留着是为了在**没有对应预编译
   # 包**的环境(异平台 / musl / 源码装)里,sharp 退化成本地编译时不被 pnpm 静默跳过。
   sharp: true
+minimumReleaseAgeExclude:
+  - '@nuxtjs/mcp-toolkit@1.0.0-beta.0'
+  - nitro-mcp-toolkit@1.0.0-beta.0

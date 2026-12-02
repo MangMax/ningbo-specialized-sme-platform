@@ -1,3 +1,4 @@
+import { capturedTool } from '../../support/mcp-definition'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,16 +11,16 @@ import { decisionCommand102 } from '../../../layers/sme-roster/server/utils/deci
 
 // Only the framework registration shell is replaced; the exported tool handler,
 // parser, error mapping, output redaction and PostgreSQL remain real.
-vi.mock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 const dir = mkdtempSync(join(tmpdir(), 'decision-102-handler-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
-let handler: (typeof import('../../../layers/sme-roster/server/mcp/tools/save_difference_decision'))['default']['handler']
+let handler: ReturnType<typeof capturedTool>['handler']
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', postgres.url)
   vi.stubEnv('NUXT_DB_READONLY', '0')
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: '', mcpToken: '' }))
-  handler = (await import('../../../layers/sme-roster/server/mcp/tools/save_difference_decision')).default.handler
+  handler = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/save_difference_decision')).default).handler
 }, 30_000)
 afterAll(async () => {
   await closePostgresDirectoryDb()
@@ -41,7 +42,7 @@ it.each([
     ...(includeDecision ? { decision: { status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending' } } : {}),
   }
   const shapeParsed = z.object(decisionCommand102.shape).parse(input)
-  const result = await handler({ ...shapeParsed, decision: shapeParsed.decision, reviewedEvidence: shapeParsed.reviewedEvidence }, {} as never) as { isError: boolean; content: Array<{ text: string }> }
+  const result = await handler({ ...shapeParsed, decision: shapeParsed.decision, reviewedEvidence: shapeParsed.reviewedEvidence }) as { isError: boolean; content: Array<{ text: string }> }
   expect(result.isError).toBe(true)
   expect(JSON.parse(result.content[0]!.text)).toEqual({ error: { code: 'invalid_request', message: 'Invalid decision request; see decision-lifecycle contract' } })
   const db = usePostgresDirectoryDb()

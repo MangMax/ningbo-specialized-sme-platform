@@ -10,7 +10,6 @@ import { registerJob } from '../../../layers/core/server/utils/job-spec-registry
 import { stageJob } from '../../../layers/core/server/utils/job-runner-postgres'
 import { getJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { startJobs, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
-import { operationLogContext } from '../../../layers/core/server/utils/operation-log-context'
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 

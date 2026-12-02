@@ -1,3 +1,4 @@
+import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { CURRENT_RULE_VERSION, QUALIFICATION_ASSESSMENT_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
@@ -214,7 +215,7 @@ it("dev_generated_openapi_and_actual_sdk_describe_five_states_and_empty_pending"
   expect(JSON.stringify(operation)).toContain('publishedPending')
   expect(JSON.stringify(operation)).toContain('current-qualified-478-v2')
   expect(operation.parameters.find((parameter: { name: string }) => parameter.name === 'status').schema.enum).toEqual(['effective', 'expired', 'terminated', 'moved_out', 'unrecognized'])
-  const tools = await client!.listTools()
+  const tools = await listAllMcpTools(params => client!.listTools(params))
   const tool = tools.tools.find(entry => entry.name === 'list_current_qualified_enterprises')!
   expect(tool.annotations?.readOnlyHint).toBe(true)
   expect(tool.description).toContain('publishedPending')

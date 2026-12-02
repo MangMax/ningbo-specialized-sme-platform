@@ -7,7 +7,7 @@ export const LOG_OUTCOMES = ['started', 'success', 'failure', 'denied', 'timeout
  * carried more than one method; it never stands in for one of them.
  */
 export const MCP_RPC_METHODS = [
-  'initialize', 'notifications/initialized', 'ping',
+  'initialize', 'notifications/initialized', 'ping', 'server/discover',
   'tools/list', 'tools/call',
   'resources/list', 'resources/templates/list', 'resources/read',
   'prompts/list', 'prompts/get',
@@ -15,8 +15,8 @@ export const MCP_RPC_METHODS = [
 ] as const
 /** Coarse client families only; exact aliases are mapped in privacy.ts. */
 export const MCP_CLIENT_CLASSES = ['claude', 'cursor', 'codex', 'vscode', 'cline', 'continue', 'inspector', 'other'] as const
-/** Protocol versions this SDK version accepts as of @modelcontextprotocol/sdk 1.32.1. */
-export const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'] as const
+/** Recognized protocol versions for current and historical log entries. */
+export const MCP_PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'] as const
 export const TUS_UPLOAD_PHASES = ['created', 'completed', 'request-failed'] as const
 export const TUS_UPLOAD_METHODS = ['POST', 'PATCH', 'HEAD', 'DELETE', 'OPTIONS'] as const
 

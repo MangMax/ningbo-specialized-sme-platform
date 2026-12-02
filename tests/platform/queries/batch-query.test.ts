@@ -1,3 +1,4 @@
+import { isMcpWriteTool } from '../../../server/mcp-access-policy'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -314,34 +315,33 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
     handlePlatformBatchRequest(action, { batchId, itemId }, { apiToken: token, filesDir: dir })
   try {
     await updatePostgresCredentialState(usePostgresDirectoryDb(), { 'sme-roster.miitCookie': cookie })
-    vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (definition: unknown) => definition }))
+    vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
     const submit = (await import('../../../layers/sme-roster/server/mcp/tools/submit_platform_batch')).default as any
     const status = (await import('../../../layers/sme-roster/server/mcp/tools/get_platform_batch')).default as any
     const item = (await import('../../../layers/sme-roster/server/mcp/tools/get_platform_batch_item')).default as any
     const retry = (await import('../../../layers/sme-roster/server/mcp/tools/retry_platform_batch')).default as any
-    const { z } = await import('zod')
     vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir }))
     let failing = true
     upstream.mockImplementation(async (_url: string, init: any) => {
       const n = Number(new URLSearchParams(init.body).get('pageNum'))
       return failing && n === 2 ? { ok: false, status: 503, text: async () => '' } : response('applyGrid', [{ qymc: '合成多关系', relation: String(n), tyshxydm: uscc }], n, 2)
     })
-    const wire = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] })
+    const { result: wire } = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] })
     const receipt = wire.structuredContent
     expect(JSON.parse(wire.content[0].text)).toEqual(receipt)
-    expect(z.object(submit.outputSchema).safeParse(receipt).success).toBe(true)
-    expect(submit.enabled({ context: { mcpAuth: { writeAuthorized: false } } })).toBe(false)
-    expect(retry.enabled({ context: { mcpAuth: { writeAuthorized: true } } })).toBe(true)
-    await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).structuredContent.state).toBe('failed')
-    const a = (await status.handler({ batchId: receipt.batchId })).structuredContent
+    expect(submit.outputSchema.safeParse(receipt).success).toBe(true)
+    expect(isMcpWriteTool(submit.name)).toBe(true)
+    expect(isMcpWriteTool(retry.name)).toBe(true)
+    await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent.state).toBe('failed')
+    const a = (await status.handler({ batchId: receipt.batchId })).result.structuredContent
     const b = (await request('status', receipt.batchId)).body
     expect(a).toEqual(b)
-    expect(z.object(status.outputSchema).safeParse(a).success).toBe(true)
-    const individual = (await item.handler({ batchId: receipt.batchId, itemId: receipt.itemIds[0] })).structuredContent
+    expect(status.outputSchema.safeParse(a).success).toBe(true)
+    const individual = (await item.handler({ batchId: receipt.batchId, itemId: receipt.itemIds[0] })).result.structuredContent
     expect(individual).toEqual((await request('item', receipt.batchId, receipt.itemIds[0])).body)
     failing = false
     await retry.handler({ batchId: receipt.batchId, itemIds: receipt.itemIds })
-    await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).structuredContent).toMatchObject({ completeness: 'complete', attempt: 2 })
+    await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent).toMatchObject({ completeness: 'complete', attempt: 2 })
   } finally {
     await whenIdle()
   }

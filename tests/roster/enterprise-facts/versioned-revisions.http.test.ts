@@ -30,7 +30,7 @@ beforeAll(async () => {
   db = usePostgresDirectoryDb()
   for (const [key, value] of Object.entries(h3)) vi.stubGlobal(key, value)
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'facts-token' }))
-  vi.doMock('@nuxtjs/mcp-toolkit/server', () => ({ defineMcpTool: (tool: unknown) => tool }))
+  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   mcp = {}
   for (const name of ['get_enterprise_facts', 'preflight_enterprise_fact', 'commit_enterprise_fact']) mcp[name] = (await import(`../../../layers/sme-roster/server/mcp/tools/${name}.ts`)).default
   const get = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id]/facts.get')).default
@@ -48,7 +48,7 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  vi.doUnmock('@nuxtjs/mcp-toolkit/server')
+  vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
 })
 async function http(id: number, action = '', body?: unknown, auth = true) {
   const response = await fetch(`${base}/${id}${action}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(auth ? { authorization: 'Bearer facts-token' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
