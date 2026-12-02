@@ -1,7 +1,7 @@
 import { leadSourceRows, type VersionInput } from './contracts'
 
 type SheetRow = { number: number; cells: string[] }
-export type LeadImport = { rows: VersionInput['rows']; name: string }
+export type LeadImport = { rows: VersionInput['sources'][number]['rows']; name: string }
 export const MAX_LEAD_WORKBOOK_BYTES = 10 * 1024 * 1024
 
 const columnLabels = [
@@ -11,7 +11,7 @@ const columnLabels = [
   ['备注'],
 ] as const
 
-function parseRows(records: SheetRow[], requireHeader: boolean): VersionInput['rows'] {
+function parseRows(records: SheetRow[], requireHeader: boolean): VersionInput['sources'][number]['rows'] {
   const populated = records.filter(row => row.cells.some(cell => cell))
   const headings = populated[0]?.cells ?? []
   const columns = columnLabels.map(labels => headings.findIndex(value => labels.some(label => label === value)))
@@ -22,7 +22,7 @@ function parseRows(records: SheetRow[], requireHeader: boolean): VersionInput['r
   }
 
   const input = hasHeader ? populated.slice(1) : populated
-  if (input.length > 2000) throw new Error('每个名单版本最多登记 2,000 条。')
+  if (input.length > 2000) throw new Error('每份原件最多登记 2,000 条。')
   for (const record of input) {
     if (!hasHeader && record.cells.slice(4).some(Boolean)) {
       throw new Error(`第 ${record.number} 行超过四列，请加上表头或核对列顺序。`)
@@ -70,7 +70,7 @@ export async function readLeadWorkbook(file: File) {
       const sheet = sheets[index]!
       const records: SheetRow[] = []
       Worksheet.eachRow(sheet, (_, number) => {
-        if (records.length > 2000) throw new Error('每个名单版本最多登记 2,000 条。')
+        if (records.length > 2000) throw new Error('每份原件最多登记 2,000 条。')
         const cells = Row.getValues(sheet, number).map((value, column) => (
           typeof value === 'string' ? value : Cell.getText(sheet, number, column + 1)
         ).trim())

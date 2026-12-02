@@ -550,7 +550,7 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
     writeFileSync(join(root, relPath), original)
     const { id } = await json('files/register', 201, 'POST', { relPath })
     const lead = { series: '调研', channel: 'research', listType: 'lead', acquiredOn: '2026-11-18',
-      fileId: id, rows: [{ rowNumber: 2, name: '样例企业' }] }
+      sources: [{ fileId: id, rows: [{ rowNumber: 2, name: '样例企业' }] }] }
     const quarantine = `files/${id}?deleteDisk=1`
     const connection = new pg.Client({ connectionString: runtime.url })
     await connection.connect()

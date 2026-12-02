@@ -5,7 +5,7 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { enterpriseSource } from '../../../db/postgresql/enterprise-source-tables'
 import { storedFile } from '../../../db/postgresql/file-tables'
-import { postgresLeadListRow, postgresLeadListVersion } from '../../../db/postgresql/lead-tables'
+import { postgresLeadListRow, postgresLeadListVersion, postgresLeadListVersionSource } from '../../../db/postgresql/lead-tables'
 import { postgresLeadFixture } from './fixtures/postgres-leads'
 
 const versions = '/api/lead-lists/versions'
@@ -26,19 +26,22 @@ describe('PostgreSQL lead versions', () => {
       await seed.insert(storedFile).values({
         id: 91, relPath: filename, filename, ext: 'csv', sha256: sourceSha, bytes: BigInt(sourceBytes.length), createdAt: acquiredOn,
       })
-      const version = { channel: 'research', listType: 'lead', acquiredOn, fileId: 91, fileSha256: sourceSha, createdAt: acquiredOn }
+      const version = { channel: 'research', listType: 'lead', acquiredOn, createdAt: acquiredOn }
       await seed.insert(postgresLeadListVersion).values([
         { ...version, id: 11, series: '走访名单', requestHash: 'request-one' },
         { ...version, id: 12, series: '另一个名单', requestHash: 'request-two' },
       ])
+      await seed.insert(postgresLeadListVersionSource).values([11, 12].map(versionId => ({
+        id: versionId + 10, versionId, acquiredOn, fileId: 91, fileSha256: sourceSha, createdAt: acquiredOn, requestHash: 'seed',
+      })))
       await seed.insert(postgresLeadListRow).values([
-        { id: 101, versionId: 11, rowNumber: 2, name: '原始企业', uscc: '待核对' },
-        { id: 102, versionId: 11, rowNumber: 3, name: '另一行' },
-        { id: 201, versionId: 12, rowNumber: 2, name: '其他名单行' },
-        { id: 202, versionId: 12, rowNumber: 3, name: '同一名单另一行' },
+        { id: 101, versionId: 11, sourceId: 21, rowNumber: 2, name: '原始企业', uscc: '待核对' },
+        { id: 102, versionId: 11, sourceId: 21, rowNumber: 3, name: '另一行' },
+        { id: 201, versionId: 12, sourceId: 22, rowNumber: 2, name: '其他名单行' },
+        { id: 202, versionId: 12, sourceId: 22, rowNumber: 3, name: '同一名单另一行' },
       ])
       await seed.insert(enterpriseSource).values({
-        id: 71, module: 'lead-lists', businessTable: 'lead_list_version', versionKey: '11',
+        id: 71, module: 'lead-lists', businessTable: 'lead_list_version_source', versionKey: '21',
         channelCode: 'research', listTypeCode: 'lead', acquiredOn, series: '走访名单', fileId: 91, sha256: sourceSha,
       })
     })
@@ -71,7 +74,7 @@ describe('PostgreSQL lead versions', () => {
     const receipts = await Promise.all(responses.map(response => response.json()))
     expect(responses.map(response => response.status), JSON.stringify(receipts)).toEqual([200, 200])
     const id = receipts[0].rows[0].enterpriseId
-    expect(receipts).toEqual(Array(2).fill({ sourceId: 71, rows: [{ rowId: 101, enterpriseId: id }] }))
+    expect(receipts).toEqual(Array(2).fill({ rows: [{ rowId: 101, enterpriseId: id, versionSourceId: 21, enterpriseSourceId: 71 }] }))
     expect(typeof id).toBe('number')
     const changed = await submit(11, { ...body, basis: '另一次核对' })
     expect(changed.status).toBe(409)
@@ -81,7 +84,7 @@ describe('PostgreSQL lead versions', () => {
       { id: 101, name: '原始企业', uscc: '待核对', enterpriseId: id }, { id: 102, enterpriseId: null },
     ])
     const sources = await (await app.request(`/api/core/enterprises/${id}/sources`)).json()
-    expect(sources).toMatchObject([{ id: 71, fileId: 91, sha256: sourceSha, versionKey: '11' }])
+    expect(sources).toMatchObject([{ id: 71, fileId: 91, sha256: sourceSha, versionKey: '21' }])
     expect((await db.query('SELECT review_actor,review_basis FROM lead_list_row WHERE id=101')).rows).toEqual([
       { review_actor: JSON.stringify(agent.actor), review_basis: agent.basis },
     ])
@@ -122,7 +125,7 @@ describe('PostgreSQL lead versions', () => {
     const response = await submit(12, body, browserHeaders)
     const receipt = await response.json()
     expect(response.status, JSON.stringify(receipt)).toBe(200)
-    expect(receipt.rows).toEqual([{ rowId: 201, enterpriseId: target.id }])
+    expect(receipt.rows).toEqual([{ rowId: 201, enterpriseId: target.id, versionSourceId: 22, enterpriseSourceId: expect.any(Number) }])
     const replay = await submit(12, body, browserHeaders)
     expect(replay.status).toBe(200)
     expect(await replay.json()).toEqual(receipt)
@@ -140,13 +143,13 @@ describe('PostgreSQL lead versions', () => {
     })])
     expect((await db.query('SELECT id FROM record_event ORDER BY id')).rows).toEqual([{ id: '302' }])
     expect(await (await app.request(sourcesPath)).json()).toMatchObject([
-      { module: 'core' }, { id: receipt.sourceId, module: 'lead-lists', versionKey: '12', fileId: 91 },
+      { module: 'core' }, { id: receipt.rows[0].enterpriseSourceId, module: 'lead-lists', versionKey: '22', fileId: 91 },
     ])
 
     const attach = { action: 'attach', rowId: 202, enterpriseId: target.id, expectedRevision: 2 }
     const unchanged = await submit(12, { ...agent, decisions: [{ ...attach, fields: { name: '核对后现名' } }] })
     expect(unchanged.status).toBe(200)
-    expect(await unchanged.json()).toEqual({ sourceId: receipt.sourceId, rows: [{ rowId: 202, enterpriseId: target.id }] })
+    expect(await unchanged.json()).toEqual({ rows: [{ rowId: 202, enterpriseId: target.id, versionSourceId: 22, enterpriseSourceId: receipt.rows[0].enterpriseSourceId }] })
     expect(await (await app.request(detailsPath)).json()).toMatchObject({ name: '核对后现名', uscc, revision: 3 })
     expect((await db.query('SELECT id FROM enterprise_profile_audit WHERE enterprise_id=$1', [target.id])).rowCount).toBe(1)
   })
@@ -162,11 +165,13 @@ describe('PostgreSQL lead versions', () => {
     const a = await create('并发核对企业甲')
     const b = await create('并发核对企业乙')
     await db.query(`
-      INSERT INTO lead_list_version (id,series,channel_code,list_type_code,acquired_on,file_id,file_sha256,request_hash,created_at)
-        VALUES (31,'并发名单甲','research','lead','2026-11-18',91,'${sourceSha}','concurrent-first','2026-11-18'),
-               (32,'并发名单乙','research','lead','2026-11-18',91,'${sourceSha}','concurrent-second','2026-11-18');
-      INSERT INTO lead_list_row (id,version_id,row_number,name)
-        VALUES (311,31,2,'甲'),(312,31,3,'乙'),(321,32,2,'乙'),(322,32,3,'甲');
+      INSERT INTO lead_list_version (id,series,channel_code,list_type_code,acquired_on,request_hash,created_at)
+        VALUES (31,'并发名单甲','research','lead','2026-11-18','concurrent-first','2026-11-18'),
+               (32,'并发名单乙','research','lead','2026-11-18','concurrent-second','2026-11-18');
+      INSERT INTO lead_list_version_source (id,version_id,file_id,file_sha256,acquired_on,request_hash,created_at)
+        VALUES (41,31,91,'${sourceSha}','2026-11-18','seed','2026-11-18'), (42,32,91,'${sourceSha}','2026-11-18','seed','2026-11-18');
+      INSERT INTO lead_list_row (id,version_id,source_id,row_number,name)
+        VALUES (311,31,41,2,'甲'),(312,31,41,3,'乙'),(321,32,42,2,'乙'),(322,32,42,3,'甲');
       CREATE FUNCTION hold_concurrent_review() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
         PERFORM pg_advisory_xact_lock_shared(730016);
@@ -196,7 +201,7 @@ describe('PostgreSQL lead versions', () => {
     const responses = settled.flatMap(response => response.status === 'fulfilled' ? [response.value] : [])
     const receipts = await Promise.all(responses.map(response => response.json()))
     expect(responses.map(response => response.status), JSON.stringify(receipts)).toEqual([200, 200])
-    expect(receipts.map(receipt => receipt.rows)).toEqual([
+    expect(receipts.map(receipt => receipt.rows)).toMatchObject([
       [{ rowId: 311, enterpriseId: a }, { rowId: 312, enterpriseId: b }],
       [{ rowId: 321, enterpriseId: b }, { rowId: 322, enterpriseId: a }],
     ])
@@ -212,10 +217,10 @@ describe('PostgreSQL lead versions', () => {
       VALUES ($1,'award',$2,1) RETURNING id`, [result.rows[0].id, year])
     await db.query("INSERT INTO record_evidence(record_event_id,source_file,list_no) VALUES ($1,'notice.pdf',1)", [event.rows[0].id])
     await db.query("UPDATE lead_list_row SET note='=1+1' WHERE id=102")
-    await db.query("INSERT INTO lead_list_row (version_id,row_number,name) VALUES (11,1,'补录首行')")
+    await db.query("INSERT INTO lead_list_row (version_id,source_id,row_number,name) VALUES (11,21,1,'补录首行')")
     const snapshot = await (await app.request(`${versions}/11`)).json()
     expect(snapshot).toMatchObject({
-      fileName: 'fixture.csv', fileAvailable: true,
+      sources: [{ fileName: 'fixture.csv', fileAvailable: true }],
       rows: [
         { rowNumber: 1, name: '补录首行', uscc: null, district: null, note: null, enterpriseId: null },
         { rowNumber: 2, name: '原始企业', enterpriseId: linked },
@@ -236,10 +241,10 @@ describe('PostgreSQL lead versions', () => {
     expect(download.response.status).toBe(200)
     expect(download.response.headers.get('content-type')).toBe('text/csv; charset=utf-8')
     expect(download.bytes.toString()).toBe([
-      '\uFEFF"系列","获取日期","来源原件","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
-      '"走访名单","2026-11-18","fixture.csv","1","补录首行","","","","",""',
-      `"走访名单","2026-11-18","fixture.csv","2","原始企业","待核对","","","${linked}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
-      '"走访名单","2026-11-18","fixture.csv","3","另一行","","","\'=1+1","",""',
+      '\uFEFF"系列","原件实收日期","来源原件","原件标签","原表序号","企业名称","统一社会信用代码","区县","备注","基础库企业编号","有效称号"',
+      '"走访名单","2026-11-18","fixture.csv","","1","补录首行","","","","",""',
+      `"走访名单","2026-11-18","fixture.csv","","2","原始企业","待核对","","","${linked}","专精特新“小巨人”、专精特新中小企业、创新型中小企业"`,
+      '"走访名单","2026-11-18","fixture.csv","","3","另一行","","","\'=1+1","",""',
       '',
     ].join('\r\n'))
   })
@@ -247,7 +252,7 @@ describe('PostgreSQL lead versions', () => {
   it('registers verified source bytes once and rejects a conflicting registration in PostgreSQL-only mode', async () => {
     const input = {
       series: '新登记名单', channel: 'research', listType: 'lead', acquiredOn: '2026-11-19',
-      fileId: 91, rows: [{ rowNumber: 2, name: '新登记企业' }],
+      sources: [{ fileId: 91, rows: [{ rowNumber: 2, name: '新登记企业' }] }],
     }
     const register = (body: typeof input) => app.request(versions, { method: 'POST', body: JSON.stringify(body) })
     const registered = await register(input)
@@ -256,20 +261,21 @@ describe('PostgreSQL lead versions', () => {
     const repeat = await register(input)
     expect(repeat.status).toBe(200)
     expect(await repeat.json()).toMatchObject({ id: receipt.id })
-    expect((await register({ ...input, rows: [{ rowNumber: 2, name: '内容冲突' }] })).status).toBe(409)
+    expect((await register({ ...input, sources: [{ fileId: 91, rows: [{ rowNumber: 2, name: '内容冲突' }] }] })).status).toBe(409)
     expect(await (await app.request(`${versions}/${receipt.id}`)).json()).toMatchObject({
       rows: [{ rowNumber: 2, name: '新登记企业' }],
     })
     const catalog = await app.request(versions)
     expect(catalog.status).toBe(200)
     expect(await catalog.json()).toMatchObject({
-      versions: expect.arrayContaining([expect.objectContaining({ id: receipt.id, series: '新登记名单', fileId: 91 })]),
+      versions: expect.arrayContaining([expect.objectContaining({ id: receipt.id, series: '新登记名单', sourceCount: 1 })]),
     })
-    const path = `${versions}/${receipt.id}/source`
+    const { sources } = await (await app.request(`${versions}/${receipt.id}`)).json()
+    const path = `${versions}/${receipt.id}/sources/${sources[0].id}/download`
     const download = await app.download(path)
     expect(download.response.status).toBe(200)
     expect(download.bytes).toEqual(sourceBytes)
-    expect((await app.request(`${versions}/999999/source`)).status).toBe(404)
+    expect((await app.request(`${versions}/999999/sources/${sources[0].id}/download`)).status).toBe(404)
     expect(existsSync(join(dir, 'legacy-runtime'))).toBe(false)
     expect(existsSync(join(dir, 'legacy-logs'))).toBe(false)
   })

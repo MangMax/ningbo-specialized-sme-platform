@@ -21,7 +21,12 @@ defineRouteMeta({ openAPI: {
       } },
     },
   } } } },
-  responses: { 200: { description: '企业与名单来源关联' }, 409: { description: '核对结果或企业版本冲突' } },
+  responses: { 200: { description: '逐行返回企业与原件出处', content: { 'application/json': { schema: {
+    type: 'object', required: ['rows'], properties: { rows: { type: 'array', items: { type: 'object',
+      required: ['rowId', 'enterpriseId', 'versionSourceId', 'enterpriseSourceId'], properties: {
+        rowId: { type: 'integer' }, enterpriseId: { type: 'integer' }, versionSourceId: { type: 'integer' }, enterpriseSourceId: { type: 'integer' },
+      } } } },
+  } } } }, 409: { description: '核对结果或企业版本冲突' } },
 } })
 
 export default defineEventHandler(async event => {

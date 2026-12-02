@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { ClipboardPaste, FileSpreadsheet, Upload } from '@lucide/vue'
 import TablePagination from '#core/app/components/TablePagination.vue'
 import { Button } from '#core/app/components/ui/button'
@@ -12,6 +12,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { Textarea } from '#core/app/components/ui/textarea'
 import { MAX_LEAD_WORKBOOK_BYTES, readLeadWorkbook, readPastedLeadRows, type LeadImport } from '../../lib/import-rows'
 
+const formId = useId()
 const props = defineProps<{ sourceWorkbook?: { id: number; name: string } }>()
 const imported = defineModel<LeadImport | null>({ required: true })
 const busy = defineModel<boolean>('reading', { required: true })
@@ -116,17 +117,17 @@ async function previewClipboard() {
         </div>
         <CollapsibleContent class="flex flex-col items-start gap-2 pt-2">
           <Field class="gap-1.5">
-            <FieldLabel for="lead-clipboard">粘贴名单</FieldLabel>
-            <Textarea id="lead-clipboard" v-model="clipboard" rows="3" class="max-h-40"
+            <FieldLabel :for="`${formId}-clipboard`">粘贴名单</FieldLabel>
+            <Textarea :id="`${formId}-clipboard`" v-model="clipboard" rows="3" class="max-h-40"
               placeholder="企业名称、统一社会信用代码、区县、备注" />
           </Field>
           <Button type="button" variant="outline" size="sm" :disabled="busy || !clipboard.trim()" @click="previewClipboard">预览粘贴内容</Button>
         </CollapsibleContent>
       </Collapsible>
       <Field v-if="workbook && workbook.names.length > 1" orientation="horizontal">
-        <FieldLabel for="lead-worksheet" class="shrink-0">工作表</FieldLabel>
+        <FieldLabel :for="`${formId}-worksheet`" class="shrink-0">工作表</FieldLabel>
         <Select :model-value="sheet" @update:model-value="pickSheet">
-          <SelectTrigger id="lead-worksheet" class="w-full min-w-0"><SelectValue /></SelectTrigger>
+          <SelectTrigger :id="`${formId}-worksheet`" class="w-full min-w-0"><SelectValue /></SelectTrigger>
           <SelectContent class="w-(--reka-select-trigger-width) max-w-(--reka-select-content-available-width)">
             <SelectGroup>
               <SelectItem v-for="(name, index) in workbook.names" :key="index" :value="String(index)">

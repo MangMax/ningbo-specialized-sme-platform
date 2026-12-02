@@ -61,20 +61,18 @@ async function download() {
 </script>
 
 <template>
-  <div class="flex min-w-0 flex-col gap-2">
-    <div class="flex flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" :disabled="disabled || busy || task?.state === 'queued' || task?.state === 'running'" @click="submit">
-        <FileDown aria-hidden="true" />{{ busy ? '正在提交…' : '导出名单版本' }}
-      </Button>
-      <template v-if="task">
-        <Button v-if="task.state === 'done'" size="sm" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载 CSV' }}</Button>
-        <Button as-child variant="ghost" size="sm"><NuxtLink :to="{ path: '/tasks', query: { tab: 'lead-lists', job: task.id } }">查看任务</NuxtLink></Button>
-        <span role="status" class="text-muted-foreground text-sm">{{ TASK_STATES[task.state] }}</span>
-      </template>
-      <span v-else-if="id && loading" role="status" class="text-muted-foreground text-sm">正在读取导出进度…</span>
-      <span v-else-if="mismatch" role="status" class="text-muted-foreground text-sm">此导出任务属于其他名单版本。</span>
-    </div>
+  <div class="inline-flex min-w-0 flex-wrap items-center gap-2">
+    <Button variant="outline" size="sm" :disabled="disabled || busy || task?.state === 'queued' || task?.state === 'running'" @click="submit">
+      <FileDown aria-hidden="true" />{{ busy ? '正在提交…' : '导出 CSV' }}
+    </Button>
+    <template v-if="task">
+      <Button v-if="task.state === 'done'" size="sm" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载 CSV' }}</Button>
+      <Button as-child variant="ghost" size="sm"><NuxtLink :to="{ path: '/tasks', query: { tab: 'lead-lists', job: task.id } }">查看任务</NuxtLink></Button>
+      <span role="status" class="text-muted-foreground text-xs">{{ TASK_STATES[task.state] }}</span>
+    </template>
+    <span v-else-if="id && loading" role="status" class="text-muted-foreground text-xs">正在读取导出进度…</span>
+    <span v-else-if="mismatch" role="status" class="text-muted-foreground text-xs">此导出任务属于其他名单版本。</span>
     <TableFailureState v-if="failed" title="导出任务读取失败" compact :pending="loading" @retry="refresh" />
-    <p v-if="error" role="alert" class="text-destructive text-sm">{{ error }}</p>
+    <p v-if="error" role="alert" class="text-destructive text-xs">{{ error }}</p>
   </div>
 </template>
