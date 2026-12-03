@@ -22,9 +22,10 @@ export const businessProcessFilterSchema = z.strictObject({
   /** Explicit source year only. */
   year: z.number().int().positive().optional(),
   /** Raw cszt value preserved by the typed projection. */
-  status: z.string().trim().min(1).max(200).optional(),
+  status: z.string().min(1).max(200).optional(),
   /** Raw whpc (维护批次) preserved by the typed projection. */
-  batch: z.string().trim().min(1).max(200).optional(),
+  batch: z.string().min(1).max(200).optional(),
+  sort: z.string().min(1).max(400).optional(),
   page: z.number().int().positive().default(1),
   pageSize: z.number().int().min(1).max(MAX_PAGE_SIZE).default(25),
 })
@@ -48,6 +49,7 @@ export function businessProcessFilterFromQuery(raw: Record<string, unknown>): Bu
   const view = text(raw.view), rdjb = text(raw.rdjb)
   try {
     return businessProcessFilterSchema.parse({
+      ...(raw.sort !== undefined ? { sort: raw.sort } : {}),
       ...(view ? { view } : {}),
       ...(raw.titleRaw !== undefined ? { titleRaw: raw.titleRaw } : {}),
       ...(text(raw.q) ? { q: text(raw.q) } : {}),
@@ -56,8 +58,8 @@ export function businessProcessFilterFromQuery(raw: Record<string, unknown>): Bu
       ...(rdjb ? { rdjb } : {}),
       ...(text(raw.declareKind) ? { declareKind: text(raw.declareKind) } : {}),
       ...(year != null ? { year } : {}),
-      ...(text(raw.status) ? { status: text(raw.status) } : {}),
-      ...(text(raw.batch) ? { batch: text(raw.batch) } : {}),
+      ...(raw.status !== undefined && raw.status !== '' ? { status: raw.status } : {}),
+      ...(raw.batch !== undefined && raw.batch !== '' ? { batch: raw.batch } : {}),
       ...(page != null ? { page } : {}),
       ...(pageSize != null ? { pageSize } : {}),
     })

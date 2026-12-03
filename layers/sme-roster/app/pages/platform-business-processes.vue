@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import PlatformArchiveControls from '../components/PlatformArchiveControls.vue'
+import { useArchiveTable } from '../composables/useArchiveTable'
+import type { ArchiveSort } from '../../lib/platform/archive-columns'
 import { Search } from '@lucide/vue'
 import { PLATFORM_RDJBS, RELATION_DECLARE_KINDS } from '#sme-roster/lib/labels'
 import { watchDebounced } from '@vueuse/core'
@@ -27,6 +30,9 @@ const initialQuery = (() => {
 })()
 
 const view = ref<'records' | 'isolated'>('records')
+const { table, tables, sorts, sortQuery, sortChips, removeSort, toggleSort } = useArchiveTable('business-processes', view)
+const appliedConditions = ref('')
+const appliedSorts = ref<ArchiveSort[]>([])
 const { options: filterOptions, loading: optionsLoading, error: optionsError, reload: reloadOptions } = useRosterPlatformFilterOptions('business-processes', view)
 const declareKindLabel = (value: string) => RELATION_DECLARE_KINDS[value] ?? value
 const titleRaw = ref('')
@@ -53,13 +59,14 @@ let controller: AbortController | undefined
 function requestParams() {
   return {
     view: view.value,
+    ...(sortQuery.value ? { sort: sortQuery.value } : {}),
     ...(titleRaw.value ? { titleRaw: titleRaw.value } : {}),
     ...(enterpriseQuery.value.trim() ? { q: enterpriseQuery.value.trim() } : {}),
     ...(platformKey.value.trim() ? { platformKey: platformKey.value.trim() } : {}),
     ...(declareKind.value.trim() ? { declareKind: declareKind.value.trim() } : {}),
     ...(yearInput.value ? { year: Number(yearInput.value) } : {}),
-    ...(status.value.trim() ? { status: status.value.trim() } : {}),
-    ...(batch.value.trim() ? { batch: batch.value.trim() } : {}),
+    ...(status.value ? { status: status.value } : {}),
+    ...(batch.value ? { batch: batch.value } : {}),
     page: page.value,
     pageSize: pageSize.value,
   }
@@ -67,6 +74,8 @@ function requestParams() {
 
 async function load() {
   const query = requestParams()
+  const requestedSorts = sorts.value
+  const conditions = [...activeFilters.value, ...sortChips.value].map(chip => chip.label).join('、') || '默认查询'
   lastRequestKey = JSON.stringify(query)
   const request = ++generation
   controller?.abort()
@@ -75,7 +84,11 @@ async function load() {
   error.value = ''
   try {
     const result = await $fetch<BusinessProcessListResult>('/api/platform/business-processes', { query, signal: controller.signal, retry: 0 })
-    if (request === generation) data.value = result
+    if (request === generation) {
+      data.value = result
+      appliedSorts.value = requestedSorts
+      appliedConditions.value = conditions
+    }
   } catch (cause) {
     if (request === generation) error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -129,7 +142,7 @@ function openRecord(recordId: number) {
 
 watch([page, pageSize], loadIfChanged)
 watchDebounced(enterpriseQuery, search, { debounce: 300 })
-watch([titleRaw, view, platformKey, declareKind, yearInput, status, batch], search)
+watch([sortQuery, titleRaw, view, platformKey, declareKind, yearInput, status, batch], search)
 onBeforeUnmount(() => { disposed = true; ++generation; controller?.abort() })
 void load()
 
@@ -164,14 +177,16 @@ const isolatedDescription = '缺编号、编号冲突或原文无法核实的办
             <RosterPlatformFilterSelect v-if="filterOptions.statuses.length || status" v-model="status" :options="filterOptions.statuses" label="办理状态" placeholder="全部状态" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.batches.length || batch" v-model="batch" :options="filterOptions.batches" label="维护批次" placeholder="全部批次" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
           </div>
+          <PlatformArchiveControls v-model="sorts" :table="table" />
           <span v-if="data && !rows.length" class="text-muted-foreground text-table tabular-nums" aria-live="polite">共 {{ total.toLocaleString('zh-CN') }} {{ resultUnit }}</span>
         </div>
+        <ActiveFilterBar :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2" @remove="removeSort" @clear="sorts = []" />
         <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         <p v-if="optionsError" role="alert" class="text-destructive flex items-center gap-2 text-sm">筛选选项加载失败<Button variant="ghost" size="sm" :disabled="optionsLoading" @click="reloadOptions">重试</Button></p>
       </template>
 
       <TableLoadingStatus kind="ledger" :loading="loading" label="正在加载关联办理…" />
-      <TableFailureState v-if="error" :compact="Boolean(data)" :title="`关联办理第 ${page} 页加载失败`" :description="`${error}${data ? `；保留第 ${data.page} 页结果（${resultView === 'records' ? '记录' : '隔离观察'}）。` : ''}`" :pending="loading" @retry="load" />
+      <TableFailureState v-if="error" :compact="Boolean(data)" :title="`关联办理第 ${page} 页加载失败`" :description="`${error}${data ? `；保留第 ${data.page} 页结果（${resultView === 'records' ? '记录' : '隔离观察'}，${appliedConditions}，共 ${data.total} 条）。` : ''}`" :pending="loading" @retry="load" />
       <div v-if="loading && !data" class="flex flex-col gap-3 p-3 pt-8" aria-hidden="true">
         <Skeleton class="h-5 w-2/3" />
         <Skeleton class="h-4 w-full" />
@@ -184,7 +199,7 @@ const isolatedDescription = '缺编号、编号冲突或原文无法核实的办
           <EmptyDescription v-if="resultView === 'isolated'">{{ isolatedDescription }}</EmptyDescription>
         </EmptyHeader>
       </Empty>
-      <RosterPlatformBusinessProcessTable class="flex min-h-0 flex-col" v-if="rows.length" :view="resultView" :rows="rows" :loading="loading" @open-record="openRecord" />
+      <RosterPlatformBusinessProcessTable class="flex min-h-0 flex-col" v-if="rows.length" :view="resultView" :rows="rows" :columns="tables[resultView].visible.value" :sorts="appliedSorts" :disable-sort="view !== resultView" @sort="toggleSort" :loading="loading" @open-record="openRecord" />
 
       <template #footer>
         <TablePagination in-card v-if="rows.length" :page="data?.page ?? page" :page-size="data?.pageSize ?? pageSize" :total="total" :loading="loading || resultView !== view" :unit="resultUnit" @update:page="page = $event" @update:page-size="changeSize" />

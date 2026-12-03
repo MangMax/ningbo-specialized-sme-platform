@@ -8,6 +8,7 @@ import { Badge } from '#core/app/components/ui/badge'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '#core/app/components/ui/breadcrumb'
 import { Skeleton } from '#core/app/components/ui/skeleton'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '#core/app/components/ui/empty'
+import PlatformFilterSelect from '../components/PlatformFilterSelect.vue'
 import SectionCard from '#core/app/components/SectionCard.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import RosterPlatformQueryEvidence from '#sme-roster/app/components/PlatformQueryEvidence.vue'
@@ -23,6 +24,8 @@ const queryId = computed(() => {
   // Empty or repeated query IDs must fail validation instead of opening all queries.
   return id === undefined || typeof id === 'string' ? id : ''
 })
+const interfaceFilter = ref('')
+const statusFilter = ref('')
 const scope = computed(() => JSON.stringify([enterpriseId.value, queryKey.value, queryId.value]))
 const page = ref(1)
 const pageSize = ref(50)
@@ -31,7 +34,7 @@ const isLoading = ref(false)
 const error = ref('')
 let generation = 0
 let controller: AbortController | undefined
-const params = computed(() => ({ enterpriseId: enterpriseId.value, queryKey: queryKey.value, queryId: queryId.value, view: 'summary' as const, page: page.value, pageSize: pageSize.value }))
+const params = computed(() => ({ interface: queryId.value === undefined ? interfaceFilter.value || undefined : undefined, status: queryId.value === undefined ? statusFilter.value || undefined : undefined, enterpriseId: enterpriseId.value, queryKey: queryKey.value, queryId: queryId.value, view: 'summary' as const, page: page.value, pageSize: pageSize.value }))
 async function load() {
   const request = ++generation
   controller?.abort()
@@ -45,6 +48,7 @@ async function load() {
   finally { if (request === generation) isLoading.value = false }
 }
 watch(scope, () => { ++generation; controller?.abort(); data.value = undefined; page.value = 1 }, { flush: 'sync' })
+watch([interfaceFilter, statusFilter], () => { page.value = 1 }, { flush: 'sync' })
 watch(params, () => { void load() }, { immediate: true })
 onBeforeUnmount(() => { ++generation; controller?.abort() })
 const rows = computed(() => data.value?.rows ?? [])
@@ -91,6 +95,10 @@ const identity = (row: PlatformQueriesResult['rows'][number]) => JSON.stringify(
         </BreadcrumbList>
       </Breadcrumb>
     </template>
+    <div v-if="queryId === undefined" class="flex flex-wrap items-center gap-2" aria-label="查询历史筛选">
+      <PlatformFilterSelect v-model="interfaceFilter" label="查询来源" placeholder="全部来源" :options="Object.keys(PLATFORM_INTERFACES)" :format-label="value => label(PLATFORM_INTERFACES, value)" class="w-40" />
+      <PlatformFilterSelect v-model="statusFilter" label="查询状态" placeholder="全部状态" :options="Object.keys(PLATFORM_QUERY_STATUSES)" :format-label="value => label(PLATFORM_QUERY_STATUSES, value)" class="w-32" />
+    </div>
     <div class="relative" :class="{ 'min-h-6': isLoading }">
       <TableLoadingStatus kind="platform-query" :loading="isLoading" label="正在加载平台查询历史…" />
       <p v-if="data || queryKey || enterpriseId || queryId" class="text-muted-foreground wrap-anywhere text-xs" aria-live="polite">

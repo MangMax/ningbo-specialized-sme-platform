@@ -476,3 +476,5 @@ upgrade/pg/2026-11-data-compaction/steps/support/split-platform-batch-results.sq
 upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparison.sql	Fwo6iTer8lZ4L310l-Z0GiJi_nxZIxzwXTKRgkBKlhT0	Offline PostgreSQL compaction DDL and audited one-time source materialization.
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
+layers/sme-roster/server/utils/platform-archive-postgres.ts	TeXyLloGhA91NqLzZaPA9zev7xVfblMVBpENFtK-4X8Y	Drizzle 0.45 的 asc/desc 不支持 NULLS LAST；来源空值在两种方向均排最后。
+layers/sme-roster/server/utils/platform-archive-postgres.ts	Tzk6PVH5Hx5Mpav178EqgVKsA5GJq_kxBHa02QbmGn_I	Drizzle 0.45 无 CASE 聚合构造器；分页前按实际展示的企业归属、冲突说明或原名排序。

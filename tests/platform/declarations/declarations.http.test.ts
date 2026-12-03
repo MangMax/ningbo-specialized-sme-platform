@@ -105,6 +105,18 @@ afterAll(async () => {
   vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
   vi.unstubAllGlobals()
 })
+it('orders the complete declaration result before paging and uses observation facts for isolated rows', async () => {
+  const first = await get('declarations?year=2090&sort=status:asc&pageSize=1')
+  expect(first.body.rows[0].record.platformKey).toBe('EXTRA-203')
+  const second = await get('declarations?year=2090&sort=status:asc&pageSize=1&page=2')
+  expect(second.body.rows[0].record.platformKey).toBe('EXTRA-202')
+  const isolated = await get('declarations?view=isolated&sort=status:asc&pageSize=1')
+  expect(isolated.body.rows[0].status).toBe(' pending ')
+  const exact = await get('declarations?view=isolated&status=%20pending%20')
+  expect(exact.body.rows.map(row => row.status)).toEqual([' pending '])
+  expect((await get('declarations?sort=maintenanceYear:asc')).response.status).toBe(400)
+})
+
 it('serves declaration records and isolated filters through HTTP and MCP', async () => {
   const cases = [
     [{ view: 'isolated', status: 'pending' }, 1],

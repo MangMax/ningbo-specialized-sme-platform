@@ -19,20 +19,21 @@ export const recognizedDirectoryFilterSchema = z.strictObject({
   /** Explicit query title scope (rdjb 1/2/3) from the source query, never a per-row title fact. */
   rdjb: z.enum(['1', '2', '3']).optional(),
   /** Raw rddqrq (有效期原值) matched by exact string equality; never parsed into a date. */
-  rddqrq: z.string().trim().min(1).max(200).optional(),
+  rddqrq: z.string().min(1).max(200).optional(),
   /** Explicit positive integer source whpcyear only. */
   whpcyear: z.number().int().positive().optional(),
   /** Raw whpc (维护批次) matched by exact string equality. */
-  whpc: z.string().trim().min(1).max(200).optional(),
+  whpc: z.string().min(1).max(200).optional(),
   /** Raw szq (属地) matched by exact string equality. */
-  szq: z.string().trim().min(1).max(200).optional(),
+  szq: z.string().min(1).max(200).optional(),
+  sort: z.string().min(1).max(400).optional(),
   page: z.number().int().positive().default(1),
   pageSize: z.number().int().min(1).max(MAX_PAGE_SIZE).default(25),
 })
 export type RecognizedDirectoryFilter = z.infer<typeof recognizedDirectoryFilterSchema>
 
 const QUERY_KEYS = new Set([
-  'view', 'q', 'enterpriseId', 'titleRaw', 'platformKey', 'rdjb', 'rddqrq', 'whpcyear', 'whpc', 'szq', 'page', 'pageSize',
+  'view', 'q', 'enterpriseId', 'titleRaw', 'platformKey', 'rdjb', 'rddqrq', 'whpcyear', 'whpc', 'szq', 'sort', 'page', 'pageSize',
 ])
 
 /** HTTP query strings are converted once, then validated by the same strict schema as MCP. */
@@ -54,6 +55,7 @@ export function recognizedDirectoryFilterFromQuery(raw: Record<string, unknown>)
   const page = positive(raw.page, 'page')
   const pageSize = positive(raw.pageSize, 'pageSize')
   const input: Record<string, unknown> = {}
+  if (raw.sort !== undefined) input.sort = raw.sort
   if (raw.titleRaw !== undefined) input.titleRaw = raw.titleRaw
   const view = text(raw.view)
   if (view) input.view = view
@@ -62,10 +64,10 @@ export function recognizedDirectoryFilterFromQuery(raw: Record<string, unknown>)
   if (text(raw.platformKey)) input.platformKey = text(raw.platformKey)
   const rdjb = text(raw.rdjb)
   if (rdjb) input.rdjb = rdjb
-  if (text(raw.rddqrq)) input.rddqrq = text(raw.rddqrq)
+  if (raw.rddqrq !== undefined && raw.rddqrq !== '') input.rddqrq = raw.rddqrq
   if (whpcyear != null) input.whpcyear = whpcyear
-  if (text(raw.whpc)) input.whpc = text(raw.whpc)
-  if (text(raw.szq)) input.szq = text(raw.szq)
+  if (raw.whpc !== undefined && raw.whpc !== '') input.whpc = raw.whpc
+  if (raw.szq !== undefined && raw.szq !== '') input.szq = raw.szq
   if (page != null) input.page = page
   if (pageSize != null) input.pageSize = pageSize
   const parsed = recognizedDirectoryFilterSchema.safeParse(input)

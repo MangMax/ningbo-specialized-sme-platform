@@ -89,3 +89,18 @@ it.each(['failed', 'not_queried', 'no_record', 'unrecognized-status'])('preserve
   expect(w.text()).toContain('1 条记录')
   expect(w.text()).toContain('查看查询记录')
 })
+
+it('filters query summaries by collection interface and status while retaining the selected evidence scope', async () => {
+  vi.stubGlobal('useRoute', () => reactive({ query: { enterpriseId: '42' } }))
+  const fetch = vi.fn().mockResolvedValue(summary('fixture'))
+  vi.stubGlobal('$fetch', fetch)
+  const w = mount(Page, { global: { stubs: { NuxtLink: true } } })
+  wrappers.push(w)
+  await flushPromises()
+  const controls = w.findAllComponents({ name: 'PlatformFilterSelect' })
+  expect(controls).toHaveLength(2)
+  controls[0]!.vm.$emit('update:modelValue', 'apply_list')
+  controls[1]!.vm.$emit('update:modelValue', 'partial')
+  await flushPromises()
+  expect(fetch.mock.lastCall![1].query).toMatchObject({ enterpriseId: '42', interface: 'apply_list', status: 'partial', page: 1, view: 'summary' })
+})
