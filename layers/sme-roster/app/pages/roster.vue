@@ -3,10 +3,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { shouldNuxtScrollToTop, useEvidencePreviewScrollRestore } from '#sme-roster/lib/roster/evidence-preview-return'
 import { createReusableTemplate, useMediaQuery, watchDebounced } from '@vueuse/core'
-import {
-  ExternalLink,
-  Search,
-} from '@lucide/vue'
+import { Search } from '@lucide/vue'
+import LedgerExportLink from '#sme-roster/app/components/LedgerExportLink.vue'
 import {
   ENTERPRISE_LIST_TITLE,
   EVENTS,
@@ -21,7 +19,6 @@ import { NINGBO_DISTRICTS, NINGBO_INDEPENDENT_ZONES } from '#sme-roster/lib/doma
 import {
   DEFAULT_SORT,
   EMPTY_LEDGER_STATE,
-  LEDGER_EXPORT_LABEL,
   ledgerExportUrl,
   ledgerListQuery,
   ledgerStateFromQuery,
@@ -43,7 +40,6 @@ import DataTableCard from '#core/app/components/DataTableCard.vue'
 import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
 import MultiSelectFilter from '#core/app/components/MultiSelectFilter.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
-import { Button } from '#core/app/components/ui/button'
 import { Input } from '#core/app/components/ui/input'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
@@ -471,9 +467,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
           <div class="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="企业列表操作">
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
             @configure="configure" @reset="reset" @select-user="selectUser" />
-            <Button as-child variant="outline" size="sm">
-              <a :href="exportUrl"><ExternalLink class="size-3.5" aria-hidden="true" />{{ LEDGER_EXPORT_LABEL }}</a>
-            </Button>
+            <LedgerExportLink :key="exportUrl" :href="exportUrl" />
           </div>
         </div>
         <DisclosurePanel v-if="isNarrow" compact :heading-level="2" title="更多筛选">
