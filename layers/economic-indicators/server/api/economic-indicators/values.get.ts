@@ -5,10 +5,10 @@ defineRouteMeta({ openAPI: {
   "tags": [
     "经济指标"
   ],
-  "summary": "分页读取当前采用的年度营收",
+  "summary": "分页读取当前采用的年度指标",
   "parameters": [
     { name: 'enterpriseId', in: 'query', schema: { type: 'integer' } },
-    { name: 'metric', in: 'query', schema: { type: 'string', enum: ['revenue'] } },
+    { name: 'metric', in: 'query', schema: { type: 'string', enum: ['revenue', 'mainRevenue', 'rdExpense', 'rdStaff', 'assets', 'rdRatio'] } },
     { name: 'year', in: 'query', schema: { type: 'integer' } },
     { name: 'basis', in: 'query', schema: { type: 'string' } },
     {
@@ -31,7 +31,7 @@ defineRouteMeta({ openAPI: {
   ],
   "responses": {
     "200": {
-      "description": "分页读取当前采用的年度营收"
+      "description": "分页读取当前采用的年度指标"
     }
   }
 } })
