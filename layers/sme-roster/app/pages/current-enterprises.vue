@@ -220,10 +220,10 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
           <ReuseFilters v-if="!isNarrow" />
         </div>
         <ReuseDates v-if="!isNarrow" />
-        <DisclosurePanel v-else v-model:open="advancedOpen" compact :heading-level="2" :title="`筛选、列与导出（已选 ${advancedFilterCount} 项）`">
+        <DisclosurePanel v-else v-model:open="advancedOpen" keep-mounted compact :heading-level="2" :title="`筛选、列与导出（已选 ${advancedFilterCount} 项）`">
           <div class="flex flex-col gap-3">
-            <div class="flex flex-wrap items-center gap-2"><ReuseFilters /></div>
-            <ReuseDates />
+            <div v-if="advancedOpen" class="flex flex-wrap items-center gap-2"><ReuseFilters /></div>
+            <ReuseDates v-if="advancedOpen" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
               @configure="configure" @reset="reset" @select-user="selectUser" />
             <RosterCurrentRosterExportEntry :title-code="title" />

@@ -71,7 +71,7 @@ describe('列表页 min-w 收敛为推导值', () => {
   it('logs.vue / current-enterprises.vue 的 min-w 落在规范推导档位上', () => {
     const logs = readPage('layers/core/app/pages/logs.vue')
     const current = readPage('layers/sme-roster/app/pages/current-enterprises.vue')
-    expect(logs).toContain('min-w-[940px]')
+    expect(logs).toContain('Math.min(940, 100 * visible.length + 72)')
     expect(current).toContain('min-w-[850px]')
   })
 
