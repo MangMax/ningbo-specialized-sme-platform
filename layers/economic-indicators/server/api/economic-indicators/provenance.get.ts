@@ -5,7 +5,7 @@ defineRouteMeta({ openAPI: {
   "tags": [
     "经济指标"
   ],
-  "summary": "查看营收来源及历次采用决定",
+  "summary": "查看指标来源及历次采用决定",
   "parameters": [
     {
       "in": "query",
@@ -22,7 +22,7 @@ defineRouteMeta({ openAPI: {
       "schema": {
         "type": "string",
         "enum": [
-          "revenue"
+          "revenue", "mainRevenue", "rdExpense", "rdStaff", "assets", "rdRatio"
         ]
       }
     },
@@ -45,7 +45,7 @@ defineRouteMeta({ openAPI: {
   ],
   "responses": {
     "200": {
-      "description": "查看营收来源及历次采用决定"
+      "description": "查看指标来源及历次采用决定"
     }
   }
 } })
