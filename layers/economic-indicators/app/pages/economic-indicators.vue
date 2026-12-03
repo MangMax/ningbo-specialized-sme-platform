@@ -6,7 +6,7 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import { Button } from '#core/app/components/ui/button'
-import { Empty, EmptyTitle, EmptyDescription } from '#core/app/components/ui/empty'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '#core/app/components/ui/empty'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import EconomicIndicatorScope from '../components/EconomicIndicatorScope.vue'
 import EconomicIndicatorMaterials from '../components/EconomicIndicatorMaterials.vue'
@@ -107,7 +107,7 @@ onMounted(refresh)
           <h2 class="font-medium">年度指标</h2>
           <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <div class="flex items-center gap-2"><AdoptedIndicatorFilters :filters="filters" @apply="applyFilters" />
-              <Button size="sm" variant="outline" @click="editSort"><ListOrdered />排序{{ sorts.length ? ' · ' + sorts.length : '' }}</Button>
+              <Button size="sm" variant="outline" @click="editSort"><ListOrdered aria-hidden="true" />排序{{ sorts.length ? ' · ' + sorts.length : '' }}</Button>
               <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
             </div>
             <div class="flex items-center gap-2"><Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
@@ -115,14 +115,16 @@ onMounted(refresh)
           </div>
         </div>
         <ActiveFilterBar :items="chips" @remove="removeFilter" @clear="applyFilters({})" />
-        <TableActiveSorts v-model="sorts" :labels="columnLabels" />
+        <TableActiveSorts wrap v-model="sorts" :labels="columnLabels" />
       </template>
       <template #status><TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在读取指标…" />
         <TableFailureState v-if="failed" title="指标读取失败" :compact="!!displayed" :description="priorDescription" @retry="load(requested)" /></template>
       <div class="data-table-scroll">
-        <Empty v-if="!loading && !failed && !rows.length"><EmptyTitle>{{ chips.length ? '未找到匹配的已采用指标' : '暂无已采用指标' }}</EmptyTitle>
-          <EmptyDescription>{{ chips.length ? '可清除条件，查看全部已采用指标。' : '选择企业并录入材料后，可指定采用值。' }}</EmptyDescription>
-          <Button v-if="chips.length" variant="outline" size="sm" @click="applyFilters({})">清除筛选条件</Button></Empty>
+        <Empty v-if="!loading && !failed && !rows.length">
+          <EmptyHeader><EmptyTitle>{{ chips.length ? '未找到匹配的已采用指标' : '暂无已采用指标' }}</EmptyTitle>
+          <EmptyDescription>{{ chips.length ? '可清除条件，查看全部已采用指标。' : '选择企业并录入材料后，可指定采用值。' }}</EmptyDescription></EmptyHeader>
+          <EmptyContent v-if="chips.length"><Button variant="outline" size="sm" @click="applyFilters({})">清除筛选条件</Button></EmptyContent>
+        </Empty>
         <Table v-if="rows.length" class="data-table hidden sm:table"><TableHeader><TableRow>
           <TableHead v-for="field in visible" :key="field" :aria-sort="primaryAriaSort(displayedSorts, field)">
             <TableSortHeading v-if="sortFields.includes(field)" :field="field" :label="columnLabels[field]" :rules="displayedSorts" @sort="sorts = toggleTableSort(sorts, field)" />
