@@ -54,3 +54,19 @@ it('sorts names with stable enterprise ID ties before deep pagination and never 
   expect((await query({ titleCode: 'specialized_sme', sort: 'name_desc' })).body.rows.map((row: any) => row.enterpriseId)).toEqual([z.enterprise.id, b.enterprise.id, a.enterprise.id])
   expect(JSON.stringify(result.body)).not.toContain('rawFields')
 })
+
+it('orders every qualifying member by district and descending name before paging', async () => {
+  const owners = []
+  for (const [name, district] of [['A','Z'], ['B','A'], ['C','A'], ['D',null]] as const) {
+    const { enterprise } = await f.candidate(name)
+    await f.db.update(s.enterprise).set({ district }).where(eq(s.enterprise.id, enterprise.id))
+    owners.push(enterprise.id)
+  }
+  const ids = []
+  for (const page of [1, 2]) {
+    const result = await query({ titleCode: 'specialized_sme', sorts: 'district:asc,name:desc', page, pageSize: 2 })
+    expect(result.body.total).toBe(4)
+    ids.push(...result.body.rows.map(row => row.enterpriseId))
+  }
+  expect(ids).toEqual([owners[2], owners[1], owners[0], owners[3]])
+})

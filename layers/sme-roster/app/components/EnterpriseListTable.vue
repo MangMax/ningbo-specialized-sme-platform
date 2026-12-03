@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RosterColumnHead from '#sme-roster/app/components/RosterColumnHead.vue'
+import { orderLabels, type OrderRule } from '#sme-roster/lib/roster/table-order'
 import { computed } from 'vue'
 import { historicalAliasNamesForDisplay } from '#sme-roster/lib/roster/enterprise-name-display'
 import RosterEnterpriseTitleSummary from './EnterpriseTitleSummary.vue'
@@ -10,7 +12,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from '#core/app/components/ui/table'
@@ -30,7 +31,12 @@ export interface EnterpriseListRow {
   awards?: { titleCode: string; year: number | null; batchSeq: number | null }[]
 }
 
+const defaultColumns = ['name', 'title', 'uscc', 'district'] as const
+type Column = typeof defaultColumns[number]
+const labels = { ...orderLabels, title: '称号 · 年份批次' }
 const props = defineProps<{
+  columns?: readonly Column[]
+  rules?: OrderRule<string>[]
   rows: EnterpriseListRow[]
   loading: boolean
   hasError: boolean
@@ -40,7 +46,7 @@ const props = defineProps<{
   filtered: boolean
 }>()
 
-const emit = defineEmits<{ select: [id: number, trigger: HTMLButtonElement | null]; clearFilters: [] }>()
+const emit = defineEmits<{ sort: [field: Column]; select: [id: number, trigger: HTMLButtonElement | null]; clearFilters: [] }>()
 
 function selectRow(id: number, currentTarget: EventTarget | null) {
   const trigger = currentTarget instanceof HTMLButtonElement
@@ -51,7 +57,7 @@ function selectRow(id: number, currentTarget: EventTarget | null) {
   emit('select', id, trigger)
 }
 
-const COLUMNS = 4
+const visible = computed(() => props.columns ?? defaultColumns)
 const visibleAliasesByEnterpriseId = computed(() => new Map(
   props.rows.map((row) => [
     row.enterpriseId,
@@ -72,27 +78,11 @@ const visibleAliasesByEnterpriseId = computed(() => new Map(
     data-evidence-return-scroll-container
     class="data-table-scroll"
   >
-    <!--
-      列宽按「可见列」分配:
-      - 窄屏只显示前两列,百分比合计 100%,不触发横向滚动;
-      - lg 起四列像素合计 320+400+180+80 = 980,与 `lg:min-w-[980px]` 自洽。
-      表头的高度、底色、字号由基础组件 + `.data-table` 统一提供,这里只写列宽。
-    -->
-    <Table class="data-table w-full min-w-0 table-fixed lg:min-w-[980px]">
+    <Table :style="{ minWidth: visible.length > 2 ? (visible.length * 9) + 'rem' : undefined }" class="data-table w-full min-w-0 table-fixed lg:min-w-[980px]">
       <TableHeader>
         <TableRow class="hover:bg-transparent">
-          <TableHead class="w-[42%] lg:w-[20rem]">
-            企业名称
-          </TableHead>
-          <TableHead class="w-[58%] lg:w-[25rem]">
-            称号 · 年份批次
-          </TableHead>
-          <TableHead class="hidden lg:table-cell lg:w-[11.25rem]">
-            统一社会信用代码
-          </TableHead>
-          <TableHead class="hidden lg:table-cell lg:w-[5rem]">
-            属地
-          </TableHead>
+          <RosterColumnHead v-for="field in visible" :key="field" :field="field" :label="labels[field]" :rules="rules ?? []"
+            :sortable="!!columns" @sort="emit('sort', field)" />
         </TableRow>
       </TableHeader>
 
@@ -115,28 +105,30 @@ const visibleAliasesByEnterpriseId = computed(() => new Map(
           :aria-current="selectedId === row.enterpriseId ? 'true' : undefined"
           @click="selectRow(row.enterpriseId, $event.currentTarget)"
         >
-          <TableCell class="max-w-0 break-words [overflow-wrap:anywhere]">
-            <Button
-              variant="link"
-              class="block h-auto max-w-full rounded-sm p-0 whitespace-normal break-words text-left text-table leading-4 font-medium text-foreground hover:underline sm:truncate"
-              data-testid="enterprise-name-trigger"
-              :title="row.name"
-              @click.stop="selectRow(row.enterpriseId, $event.currentTarget)"
-            >
-              {{ row.name }}
-            </Button>
-            <RosterEnterpriseAliasSummary :names="visibleAliasesByEnterpriseId.get(row.enterpriseId) ?? []" />
-          </TableCell>
+          <template v-for="field in visible" :key="field">
+            <TableCell v-if="field === 'name'" class="max-w-0 break-words [overflow-wrap:anywhere]">
+              <Button
+                variant="link"
+                class="block h-auto max-w-full rounded-sm p-0 whitespace-normal break-words text-left text-table leading-4 font-medium text-foreground hover:underline sm:truncate"
+                data-testid="enterprise-name-trigger"
+                :title="row.name"
+                @click.stop="selectRow(row.enterpriseId, $event.currentTarget)"
+              >
+                {{ row.name }}
+              </Button>
+              <RosterEnterpriseAliasSummary :names="visibleAliasesByEnterpriseId.get(row.enterpriseId) ?? []" />
+            </TableCell>
 
-          <TableCell class="text-table whitespace-normal break-words leading-5 [overflow-wrap:anywhere] sm:whitespace-nowrap" data-testid="title-recognition-cell">
-            <RosterEnterpriseTitleSummary :titles="row.titles" :first-recognition="row.firstRecognition" :awards="row.awards" />
-          </TableCell>
+            <TableCell v-if="field === 'title'" class="text-table whitespace-normal break-words leading-5 [overflow-wrap:anywhere] sm:whitespace-nowrap" data-testid="title-recognition-cell">
+              <RosterEnterpriseTitleSummary :titles="row.titles" :first-recognition="row.firstRecognition" :awards="row.awards" />
+            </TableCell>
 
-          <TableCell class="text-muted-foreground hidden font-mono text-xs tabular-nums lg:table-cell">
-            {{ row.uscc ?? '无统一社会信用代码' }}
-          </TableCell>
+            <TableCell v-if="field === 'uscc'" class="text-muted-foreground break-all font-mono text-xs tabular-nums">
+              {{ row.uscc ?? '无统一社会信用代码' }}
+            </TableCell>
 
-          <TableCell class="hidden text-table lg:table-cell">{{ row.district ?? '属地未知' }}</TableCell>
+            <TableCell v-if="field === 'district'" class="text-table">{{ row.district ?? '属地未知' }}</TableCell>
+          </template>
         </TableRow>
 
         <!--
@@ -144,17 +136,11 @@ const visibleAliasesByEnterpriseId = computed(() => new Map(
           用户看得见自己在哪一批数据上等,而不是面对一张白表。这一行也**不兼任铺满表体**。
         -->
         <TableRow v-if="loading" class="hover:bg-transparent" aria-hidden="true">
-          <TableCell><Skeleton class="h-3 w-full max-w-40" /></TableCell>
-          <TableCell>
-            <Skeleton class="h-3 w-full max-w-28" />
-            <Skeleton class="ml-2 hidden h-3 w-16 sm:inline-block" />
-          </TableCell>
-          <TableCell class="hidden lg:table-cell"><Skeleton class="h-3 w-32" /></TableCell>
-          <TableCell class="hidden lg:table-cell"><Skeleton class="h-3 w-12" /></TableCell>
+          <TableCell v-for="field in visible" :key="field"><Skeleton class="h-3 w-full" /></TableCell>
         </TableRow>
 
         <TableRow v-if="!loading && !hasError && !rows.length" class="hover:bg-transparent">
-          <TableCell :colspan="COLUMNS" class="p-0">
+          <TableCell :colspan="visible.length" class="p-0">
             <Empty class="border-0">
               <EmptyHeader>
                 <EmptyMedia variant="icon"><LayoutList /></EmptyMedia>
