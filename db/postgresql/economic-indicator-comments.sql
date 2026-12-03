@@ -1,0 +1,25 @@
+COMMENT ON TABLE business.enterprise_indicator_value IS '企业指标的材料原值及来源';
+COMMENT ON COLUMN business.enterprise_indicator_value.id IS '记录编号';
+COMMENT ON COLUMN business.enterprise_indicator_value.enterprise_id IS '基础库企业编号';
+COMMENT ON COLUMN business.enterprise_indicator_value.metric IS '指标代码';
+COMMENT ON COLUMN business.enterprise_indicator_value.year IS '数据年度';
+COMMENT ON COLUMN business.enterprise_indicator_value.basis IS '统计口径';
+COMMENT ON COLUMN business.enterprise_indicator_value.original_value IS '材料中的原文';
+COMMENT ON COLUMN business.enterprise_indicator_value.unit IS '金额或区间的单位';
+COMMENT ON COLUMN business.enterprise_indicator_value.amount IS '精确金额';
+COMMENT ON COLUMN business.enterprise_indicator_value.lower_bound IS '区间下限';
+COMMENT ON COLUMN business.enterprise_indicator_value.upper_bound IS '区间上限';
+COMMENT ON COLUMN business.enterprise_indicator_value.material IS '可识别版本的材料名称或引用';
+COMMENT ON COLUMN business.enterprise_indicator_value.locator IS '材料中的页码或行列位置';
+
+COMMENT ON TABLE business.enterprise_indicator_adoption IS '企业指标历次采用决定';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.id IS '记录编号';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.enterprise_id IS '基础库企业编号';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.metric IS '指标代码';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.year IS '数据年度';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.basis IS '统计口径';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.value_id IS '所选材料原值编号';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.is_current IS '是否当前采用';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.actor IS '作出决定的经办人';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.adopted_at IS '采用时间';
+COMMENT ON COLUMN business.enterprise_indicator_adoption.reason IS '采用依据';

@@ -27,7 +27,7 @@ if (process.argv.includes('--built')) {
 }
 const serverEntryDirs = ['api', 'mcp', 'plugins', 'middleware', 'routes']
 const appEntryDirs = ['plugins', 'pages', 'components', 'composables', 'layouts']
-const layers = ['layers/core', 'layers/sme-roster', 'layers/lead-lists']
+const layers = ['layers/core', 'layers/sme-roster', 'layers/lead-lists', 'layers/economic-indicators']
 const entryDirs = [
   ...serverEntryDirs.flatMap(dir => [`server/${dir}`, ...layers.map(layer => `${layer}/server/${dir}`)]),
   ...appEntryDirs.flatMap(dir => [dir, ...layers.map(layer => `${layer}/app/${dir}`)]),
