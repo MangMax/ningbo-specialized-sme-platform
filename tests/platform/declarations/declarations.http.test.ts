@@ -113,7 +113,7 @@ it('orders the complete declaration result before paging and uses observation fa
   const isolated = await get('declarations?view=isolated&sort=status:asc&pageSize=1')
   expect(isolated.body.rows[0].status).toBe(' pending ')
   const exact = await get('declarations?view=isolated&status=%20pending%20')
-  expect(exact.body.rows.map(row => row.status)).toEqual([' pending '])
+  expect(exact.body.rows.map((row: { status: string }) => row.status)).toEqual([' pending '])
   expect((await get('declarations?sort=maintenanceYear:asc')).response.status).toBe(400)
 })
 
