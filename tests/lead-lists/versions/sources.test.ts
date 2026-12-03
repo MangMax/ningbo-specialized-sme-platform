@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { appendInput, versionInput } from '../../../layers/lead-lists/lib/contracts'
+import { appendInput, detailQuery, versionInput } from '../../../layers/lead-lists/lib/contracts'
 import { leadIdentityCounts, matchingLeadRows } from '../../../layers/lead-lists/lib/row-identity'
 
 it('bounds each original and the whole submission, requiring an explicit receipt date on append', () => {
@@ -24,4 +24,10 @@ it('compares normalized codes when both are present and falls back to names when
   expect(matchingLeadRows(counts, { name: '甲公司', uscc: 'A1' })).toBe(2)
   expect(matchingLeadRows(counts, { name: '甲 公司' })).toBe(3)
   expect(matchingLeadRows(counts, { name: '甲 公司', uscc: 'C3' })).toBe(1)
+})
+
+it('accepts ordered row sort fields and rejects ambiguous or unsupported fields', () => {
+  expect(detailQuery.safeParse({ sort: 'district:desc,rowNumber:asc' }).success).toBe(true)
+  for (const sort of ['district:desc,district:asc', 'series:asc', 'name:sideways'])
+    expect(detailQuery.safeParse({ sort }).success).toBe(false)
 })

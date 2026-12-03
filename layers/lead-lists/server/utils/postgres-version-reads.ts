@@ -57,10 +57,14 @@ export async function readPostgresLeadVersionInSnapshot(db: NodePgDatabase, id: 
     : query?.linked === 'unlinked' ? s.rowCount - s.linkedRowCount : s.rowCount), 0)
   const pageSize = query?.pageSize ?? Math.max(1, total)
   const page = Math.min(query?.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
+  const sortExpressions = query?.sort?.flatMap(({ field, direction }) => {
+    const column = field === 'linked' ? isNotNull(row.enterpriseId) : row[field]
+    return [asc(isNull(column)), direction === 'desc' ? desc(column) : asc(column)]
+  }) ?? []
   const rows = await db.select({ id: row.id, sourceId: row.sourceId, rowNumber: row.rowNumber, name: row.name, uscc: row.uscc,
     district: row.district, note: row.note, enterpriseId: row.enterpriseId }).from(row)
     .where(and(eq(row.versionId, id), query?.sourceId ? eq(row.sourceId, query.sourceId) : undefined,
       query?.linked === 'linked' ? isNotNull(row.enterpriseId) : query?.linked === 'unlinked' ? isNull(row.enterpriseId) : undefined))
-    .orderBy(asc(row.sourceId), asc(row.rowNumber)).limit(pageSize).offset((page - 1) * pageSize)
+    .orderBy(...sortExpressions, asc(row.sourceId), asc(row.rowNumber)).limit(pageSize).offset((page - 1) * pageSize)
   return { ...summary, rows, total, page, pageSize }
 }

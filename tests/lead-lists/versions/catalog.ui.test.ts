@@ -261,3 +261,17 @@ it('retains the successful rows and page after a filter failure and retries the 
     expect(fetch).toHaveBeenLastCalledWith('/api/lead-lists/versions/1', { query: { page: 1, pageSize: 25, sourceId: 2, linked: 'all' } })
   } finally { view.unmount() }
 })
+
+it('sorts the whole filtered catalog before pagination and keeps the order on return', async () => {
+  const { view, ids } = await render('/lead-lists?listType=service&pageSize=1')
+  try {
+    await view.get('th button[aria-label="按获取日期排序"]').trigger('click')
+    await flushPromises()
+    expect(ids()).toEqual(['3'])
+    await view.get('[data-lead-version="3"]').trigger('click')
+    await flushPromises()
+    await view.findAll('a').find(link => link.text().includes('返回名单目录'))!.trigger('click')
+    await flushPromises()
+    expect(ids()).toEqual(['3'])
+  } finally { view.unmount() }
+})
