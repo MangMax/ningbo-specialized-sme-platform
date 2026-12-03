@@ -9,7 +9,7 @@ import { TASK_STATES } from '#core/lib/task-center'
 import { describeFetchError } from '#core/lib/file-content-status'
 import { LEAD_LIST_EXPORT } from '../../lib/export-contract'
 
-const props = defineProps<{ versionId: number; disabled: boolean }>()
+const props = defineProps<{ versionId: number; disabled: boolean; secondaryDownload?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const id = computed(() => isJobId(route.query.exportJob) ? route.query.exportJob : '')
@@ -66,7 +66,7 @@ async function download() {
       <FileDown aria-hidden="true" />{{ busy ? '正在提交…' : '导出 Excel' }}
     </Button>
     <template v-if="task">
-      <Button v-if="task.state === 'done'" size="sm" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载 Excel' }}</Button>
+      <Button v-if="task.state === 'done'" :variant="secondaryDownload ? 'outline' : 'default'" size="sm" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载 Excel' }}</Button>
       <Button as-child variant="ghost" size="sm"><NuxtLink :to="{ path: '/tasks', query: { tab: 'lead-lists', job: task.id } }">查看任务</NuxtLink></Button>
       <span role="status" class="text-muted-foreground text-xs">{{ TASK_STATES[task.state] }}</span>
     </template>
