@@ -24,9 +24,9 @@ import type { LeadCatalog, LeadRow, LeadVersionDetail } from '../../../lib/contr
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { encodeSort, parseSort, rowFields, rowLabels, rowSortFields, toggleSort, type SortRule } from '../../../lib/table-sort'
-import LeadActiveSorts from '../../components/LeadActiveSorts.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import LeadSortSettings from '../../components/LeadSortSettings.vue'
-import LeadSortHeading from '../../components/LeadSortHeading.vue'
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import LeadListRegistration from '../../components/LeadListRegistration.vue'
 import LeadListCatalog from '../../components/LeadListCatalog.vue'
 import LeadListExport from '../../components/LeadListExport.vue'
@@ -423,7 +423,7 @@ useHead({ title: '线索名单' })
             </div>
           </template>
         </div>
-        <LeadActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
+        <TableActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
         <ActiveFilterBar v-if="displayed" compact :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
 
         <div v-if="displayed && selectedRows.length" role="group" aria-label="已选行操作"
@@ -466,7 +466,7 @@ useHead({ title: '线索名单' })
                 :class="{ 'sticky left-0 z-(--z-sticky-head) border-r border-(--border-secondary) bg-(--surface-sunken)': field === 'name', 'text-right': field === 'rowNumber', 'text-center': field === 'linked' }"
                 :aria-sort="displayedSorts[0]?.field === field ? (displayedSorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
                 <span v-if="field === 'source'">{{ rowLabels[field] }}</span>
-                <LeadSortHeading v-else :field="field" :label="rowLabels[field]" :rules="displayedSorts"
+                <TableSortHeading v-else :field="field" :label="rowLabels[field]" :rules="displayedSorts"
                   @sort="sorts = toggleSort(sorts, field)" />
               </TableHead>
               <TableHead scope="col" class="table-sticky-action-head px-2 text-center">操作</TableHead>

@@ -18,9 +18,9 @@ import type { LeadCatalog, LeadVersionSummary } from '../../lib/contracts'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { catalogFields, catalogLabels, encodeSort, parseSort, toggleSort, type SortRule } from '../../lib/table-sort'
-import LeadActiveSorts from './LeadActiveSorts.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import LeadSortSettings from './LeadSortSettings.vue'
-import LeadSortHeading from './LeadSortHeading.vue'
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import LeadListFacetBrowser from './LeadListFacetBrowser.vue'
 
 const props = defineProps<{ catalog?: LeadCatalog; loading: boolean; failed: boolean }>()
@@ -202,7 +202,7 @@ watch(() => route.query.version, async (version, previous) => {
         <LeadSortSettings v-model="sorts" :fields="catalogFields" :labels="catalogLabels" />
         <Button type="button" size="sm" class="ml-auto shrink-0" @click="emit('register')"><Plus aria-hidden="true" />新增名单</Button>
       </div>
-      <LeadActiveSorts v-model="sorts" :labels="catalogLabels" />
+      <TableActiveSorts v-model="sorts" :labels="catalogLabels" />
       <ActiveFilterBar compact
         aria-label="已选名单筛选条件"
         :items="catalogChips"
@@ -226,7 +226,7 @@ watch(() => route.query.version, async (version, previous) => {
           <TableRow>
             <TableHead v-for="field in visible" :key="field" scope="col" :class="{ 'text-right': field === 'progress' }"
               :aria-sort="sorts[0]?.field === field ? (sorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
-              <LeadSortHeading :field="field" :label="catalogLabels[field]" :rules="sorts"
+              <TableSortHeading :field="field" :label="catalogLabels[field]" :rules="sorts"
                 @sort="sorts = toggleSort(sorts, field)" />
             </TableHead>
           </TableRow>

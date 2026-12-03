@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { describeTableSort, encodeTableSort, readTableSort } from '#core/lib/table-sort'
-import TableSortSettings from '#core/app/components/TableSortSettings.vue'
 import { clientRequestReference } from '#core/lib/client-logging/request-reference'
 import { computed, ref, watch } from 'vue'
 import TaskListPanel from '#core/app/components/tasks/TaskListPanel.vue'
@@ -68,6 +67,7 @@ const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<T
 // Only a list payload renders rows; anything partial shows as empty instead of
 // throwing mid-render.
 const rows = computed(() => Array.isArray(data.value?.rows) ? data.value.rows : [])
+const displayedSorts = computed(() => readTableSort(sourceKey.value && JSON.parse(sourceKey.value)[0]?.sort, Object.keys(sortLabels)))
 const stale = computed(() => sourceKey.value !== key.value)
 // The template handler starts a read; it does not wait for it.
 function reload() { void refresh() }
@@ -215,6 +215,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
       <p v-if="exportNotice && !job" :role="exportNotice.tone" :aria-live="exportNotice.tone === 'status' ? 'polite' : 'assertive'" data-testid="export-notice" class="text-sm break-words" :class="exportNotice.tone === 'alert' && 'text-destructive'">{{ exportNotice.text }}</p>
 
       <TaskListPanel
+        :sorts="sorts" :sort-labels="sortLabels" :displayed-sorts="displayedSorts" @sort="navigate({ sort: encodeTableSort($event), page: 1 })"
         :rows="rows" :data="data" :page="page" :page-size="pageSize"
         :loading="loading" :failed="failed" :stale="stale" :failure-description="failureDescription" :dated="dated"
         @reload="reload" @open-detail="openDetail" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })"
@@ -227,7 +228,6 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           </Tabs>
           <!-- 每个 Label+Select 自成一组：窄屏折行时标签不会留在上一行、控件掉到下一行 -->
           <div data-testid="task-filters" class="flex flex-wrap items-center gap-2">
-            <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="navigate({ sort: encodeTableSort($event), page: 1 })" />
             <div v-if="groups.length" class="flex items-center gap-2">
               <Label for="task-group" class="sr-only">分组</Label>
               <Select :model-value="group ?? 'all'" @update:model-value="navigate({ group: $event === 'all' ? undefined : String($event), titleCode: undefined, page: 1, job: undefined })">

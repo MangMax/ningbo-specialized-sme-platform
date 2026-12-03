@@ -1,4 +1,4 @@
-export type TableSort = { field: string; direction: 'asc' | 'desc' }
+export type TableSort<F extends string = string> = { field: F; direction: 'asc' | 'desc' }
 
 export function encodeTableSort(rules: readonly TableSort[]) {
   return rules.map(rule => rule.field + ':' + rule.direction).join(',') || undefined
@@ -19,4 +19,14 @@ export function readTableSort(raw: unknown, fields: readonly string[]): TableSor
 export function describeTableSort(raw: unknown, labels: Record<string, string>) {
   return readTableSort(raw, Object.keys(labels))
     .map(rule => labels[rule.field] + (rule.direction === 'asc' ? '升序' : '降序')).join(' → ') || '默认顺序'
+}
+
+export function toggleTableSort<F extends string>(rules: TableSort<F>[], field: F): TableSort<F>[] {
+  if (!rules.some(rule => rule.field === field)) return [...rules, { field, direction: 'asc' }]
+  return rules.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
+}
+
+export function primaryAriaSort(rules: readonly TableSort[], field: string) {
+  const primary = rules[0]
+  if (primary?.field === field) return primary.direction === 'asc' ? 'ascending' : 'descending'
 }
