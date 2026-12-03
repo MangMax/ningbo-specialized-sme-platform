@@ -114,6 +114,10 @@ function configureRows(nextOrder: RowField[], nextHidden: RowField[]) {
   configure(order.value.map(field => applicableField(field) ? nextOrder[index++]! : field),
     [...hidden.value.filter(field => !applicableField(field)), ...nextHidden])
 }
+function resetRowColumns() {
+  if (applicableField('source')) reset()
+  else configureRows(rowFields.filter(applicableField), [])
+}
 const retainedDescription = computed(() => {
   const result = displayed.value
   if (!result || hasCurrentSnapshot.value) return failureDescription.value
@@ -390,7 +394,7 @@ useHead({ title: '线索名单' })
 
         <div v-if="displayed" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
           <TableColumnSettings :user="user" :order="settingsOrder" :hidden="settingsHidden" :labels="rowLabels" :required-fields="['name']"
-            @configure="configureRows" @reset="reset" @select-user="selectUser" />
+            @configure="configureRows" @reset="resetRowColumns" @select-user="selectUser" />
           <LeadSortSettings v-model="sorts" :fields="rowSortFields" :labels="rowLabels" />
           <template v-if="!selectedRows.length">
             <SingleSelectFilter

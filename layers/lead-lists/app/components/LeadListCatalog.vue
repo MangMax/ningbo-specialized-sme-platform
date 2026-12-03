@@ -183,7 +183,7 @@ watch(() => route.query.version, async (version, previous) => {
             </div>
           </SheetContent>
         </Sheet>
-        <Field v-if="showFilters" class="min-w-24 max-w-52 flex-[1_1_7rem] gap-0">
+        <Field v-if="showFilters" class="min-w-24 max-w-52 flex-[1_1_6rem] gap-0">
           <FieldLabel for="lead-catalog-series" class="sr-only">所属系列</FieldLabel>
           <Select :model-value="filterValue(selected.series)" @update:model-value="setSeries">
             <SelectTrigger id="lead-catalog-series" size="sm" class="w-full min-w-0 *:data-[slot=select-value]:min-w-0" aria-label="所属系列">
