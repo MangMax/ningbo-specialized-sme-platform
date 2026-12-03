@@ -461,6 +461,9 @@
   tr:hover > .table-sticky-action-cell {
     background: color-mix(in oklch, var(--accent) 52%, var(--card));
   }
+  tr[data-state='selected'] > .table-sticky-action-cell {
+    background: linear-gradient(color-mix(in oklab, var(--primary) 6%, transparent) 0 0), var(--card);
+  }
 
   /* 视口预算:离开 workspace-list 的独立表格,按 100dvh 减去页头/筛选/分页
    * 的预算滚动。放在 workspace 规则之前,让下面的 max-height: none 能覆盖。 */
