@@ -40,7 +40,7 @@ onMounted(load)
       <section><h3 class="font-medium">采用历史</h3>
         <ol class="divide-y"><li v-for="h in history" :key="h.id" class="space-y-1 py-2 text-sm">
           <p>{{ h.isCurrent ? '当前采用' : '此前采用' }} · {{ h.value && displayRevenue(h.value) }}</p>
-          <p v-if="h.value">{{ h.value.material }} · {{ h.value.locator }}</p><p>{{ h.actor }} · {{ new Date(h.adoptedAt).toLocaleString() }}</p><p>{{ h.reason }}</p>
+          <p v-if="h.value">{{ h.value.material }} · {{ h.value.locator }}</p><p>{{ h.actor }} · <time :datetime="h.adoptedAt">{{ new Date(h.adoptedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) }}</time></p><p>{{ h.reason }}</p>
         </li></ol>
       </section>
     </div>

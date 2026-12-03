@@ -9,6 +9,7 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '#core/app/components/ui/empty'
 import { Button } from '#core/app/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
@@ -107,20 +108,29 @@ function clearFilters() {
           <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" class="whitespace-nowrap" :aria-sort="resultSorts.get(field)?.priority === 1 ? resultSorts.get(field)?.direction === 'asc' ? 'ascending' : 'descending' : undefined">
             <template v-if="field === 'titles'">{{ labels[field] }}</template>
             <Button v-else variant="ghost" size="sm" class="px-1" :aria-label="'按' + labels[field] + '排序'" @click="sortColumn(field)">
-              {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" />
+              {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" aria-hidden="true" />
               <span v-if="resultSorts.size > 1 && resultSorts.has(field)">{{ resultSorts.get(field)?.priority }}</span>
             </Button>
           </TableHead></TableRow></TableHeader>
           <TableBody><TableRow v-for="row in displayed.result.rows" :key="row.id">
             <TableCell v-for="field in visible" :key="field" class="whitespace-nowrap">
               <template v-if="field === 'name' || field === 'uscc' || field === 'district'">{{ row[field] ?? '—' }}</template>
-              <template v-else-if="field === 'titles'">{{ row.titles.map(t => titleLabels[t]).join('、') || '暂无' }}</template>
+              <template v-else-if="field === 'titles'">
+                <div v-if="row.titles.length" class="flex flex-wrap gap-1"><RosterTitleBadge v-for="title in row.titles" :key="title" :code="title" /></div>
+                <span v-else>暂无</span>
+              </template>
               <Button v-else-if="row.indicators[field]" size="sm" variant="link" class="h-auto px-0" :aria-label="row.name + '，' + labels[field] + '，查看出处'" @click="trace(row, field)">{{ displayRevenue(row.indicators[field]!) }}</Button>
               <span v-else>未提供</span>
             </TableCell>
           </TableRow></TableBody>
         </Table>
-        <p v-else-if="displayed" class="p-6 text-center text-sm text-muted-foreground">没有符合条件的企业</p>
+        <Empty v-else-if="displayed && !loading && !error">
+          <EmptyHeader>
+            <EmptyTitle>{{ chips.length ? '没有符合条件的企业' : '暂无可查询的企业' }}</EmptyTitle>
+            <EmptyDescription>{{ chips.length ? '可调整查询条件，或清除筛选查看全部企业。' : '请先在企业基础库登记企业。' }}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent v-if="chips.length"><Button size="sm" variant="outline" @click="clearFilters">清除筛选</Button></EmptyContent>
+        </Empty>
       </div>
       <template #footer><TablePagination v-if="displayed?.result.total" in-card unit="家" :page="displayed.query.page" :total="displayed.result.total" :page-size="displayed.query.limit" :max-page-size="100" :loading="loading || error" @update:page="page = $event" @update:page-size="limit = $event; page = 1" /></template>
     </DataTableCard>
