@@ -1,4 +1,4 @@
-import type { SQL } from 'drizzle-orm'
+import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -19,7 +19,7 @@ export interface FileCategoryServer {
     readonly constraint?: (filters: FileQueryFilters) => SQL | undefined
     readonly countReferences?: (db: NodePgDatabase, ids: readonly number[]) => Promise<ReadonlyMap<number, number>>
     readonly readFields?: (db: NodePgDatabase, ids: readonly number[]) => Promise<ReadonlyMap<number, object>>
-    readonly sortColumns?: Readonly<Record<string, SQL>>
+    readonly sortColumns?: Readonly<Record<string, SQLWrapper>>
     readonly orderBy?: readonly SQL[]
   }
   readonly metadata?: {

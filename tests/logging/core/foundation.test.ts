@@ -184,3 +184,22 @@ it('orders all matching events before taking cursor pages', async () => {
   expect(new Set([...first.rows, ...second.rows].map(row => row.id)).size).toBe(4)
   expect(second.nextCursor).toBeNull()
 })
+
+it('keeps severity order and unlabeled modules last across sorted cursors', async () => {
+  const { service } = fixture()
+  for (const level of ['error', 'warn', 'info', 'error'] as const) {
+    service.emit({ module: level === 'warn' ? undefined : 'core', source: 'worker', operation: 'sort.severity', outcome: 'success', level })
+  }
+  await service.flush()
+  for (const [direction, levels] of [['asc', ['info', 'error', 'error', 'warn']], ['desc', ['error', 'error', 'info', 'warn']]] as const) {
+    const rows = []
+    let cursor: string | undefined
+    do {
+      const page = await service.list({ operation: 'sort.severity', limit: 1, sort: 'module:desc,level:' + direction, cursor })
+      rows.push(...page.rows)
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+    expect(rows.map(row => row.level)).toEqual(levels)
+    expect(new Set(rows.map(row => row.id)).size).toBe(4)
+  }
+})

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { encodeTableSort, readTableSort } from '#core/lib/table-sort'
+import { describeTableSort, encodeTableSort, readTableSort } from '#core/lib/table-sort'
 import TableSortSettings from '#core/app/components/TableSortSettings.vue'
 import { clientRequestReference } from '#core/lib/client-logging/request-reference'
 import { computed, ref, watch } from 'vue'
@@ -78,12 +78,14 @@ const readOnlyReason = computed(() => {
 })
 const failureDescription = computed(() => {
   if (!data.value || !sourceKey.value) return '筛选已保留，将自动退避重试，也可立即重新加载。'
-  const [source] = JSON.parse(sourceKey.value) as [{ tab: string; group?: string; state?: JobState; titleCode?: string }]
+  const [source] = JSON.parse(sourceKey.value) as [{ sort?: string; tab: string; group?: string; state?: JobState; titleCode?: string }]
   const sourceState = source.state ? TASK_STATES[source.state] : '全部状态'
   const targetState = state.value === 'all' ? '全部状态' : TASK_STATES[state.value as JobState]
   const titleLabel = (code?: string) => TASK_EXPORTS.find(t => t.titleCode === code)?.label ?? '全部称号'
   const filterLabel = ({ tab, group }: ReturnType<typeof resolveTaskFilters>) => group ? `${tab.label} / ${group.label}` : tab.label
-  return `保留上次结果（${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页）；请求目标为${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页。将在 ${retryIn.value / 1000} 秒后重试。`
+  const targetSort = encodeTableSort(sorts.value)
+  const order = source.sort === targetSort ? '' : `上次排序：${describeTableSort(source.sort, sortLabels)}；请求排序：${describeTableSort(targetSort, sortLabels)}。`
+  return `保留上次结果（${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页）；请求目标为${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页。${order}将在 ${retryIn.value / 1000} 秒后重试。`
 })
 function navigate(patch: Record<string, string | number | undefined>) { return router.push({ path: '/tasks', query: { ...route.query, ...patch } }) }
 function setTab(value: string | number) {

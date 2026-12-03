@@ -42,7 +42,7 @@ const sourceRank = sql`CASE ${classification.source} ${sql.join(SOURCE_ORDER.map
 export const rosterFileSortColumns = Object.fromEntries(
   (['source', 'kind', 'year', 'batch', 'categoryState', 'parseState'] as const).map(key => {
     const column = classification[key]
-    return [key, sql`(${query.select({ value: column }).from(classification).where(fileJoin)})`]
+    return [key, query.select({ value: column }).from(classification).where(fileJoin)]
   }),
 )
 export const rosterFilePostgresOrder = [

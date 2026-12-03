@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import { encodeTableSort, type TableSort } from '../../lib/table-sort'
+import { describeTableSort, encodeTableSort, type TableSort } from '../../lib/table-sort'
 import { logSortLabels } from '../../lib/logging/list-sort'
 import TableSortSettings from '../components/TableSortSettings.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -107,7 +107,7 @@ const { data, sourceKey, loading, error, refresh } = useLogRead(key, (target, si
 })
 const source = computed(() =>
   sourceKey.value
-    ? (JSON.parse(sourceKey.value) as { filter: LogFilter; page: number; limit: number })
+    ? (JSON.parse(sourceKey.value) as { filter: LogFilter; sort?: string; page: number; limit: number })
     : null
 )
 const stale = computed(() => sourceKey.value !== key.value)
@@ -178,7 +178,9 @@ const failureDescription = computed(() => {
   const asked = filterSummary(filter.value)
   if (!data.value || !source.value)
     return `筛选已保留（${asked}），可以重新加载。`
-  return `${retainedSummary.value}；当前筛选（${asked}）未能读取。`
+  const targetSort = encodeTableSort(sorts.value)
+  const order = source.value.sort === targetSort ? '' : `上次排序：${describeTableSort(source.value.sort, logSortLabels)}；请求排序：${describeTableSort(targetSort, logSortLabels)}。`
+  return `${retainedSummary.value}；当前筛选（${asked}）未能读取。${order}`
 })
 const storageWarning = computed(() => {
   const status = data.value?.status
@@ -297,8 +299,28 @@ function restoreFocus(event: Event) {
     .find((b) => b.dataset.logDetail === anchor.value && b.getClientRects().length)
     ?.focus({ preventScroll: true })
 }
-const columnLabels: Record<string, string> = {'timestamp': '时间', 'level': '级别', 'source': '来源与模块', 'operation': '操作', 'target': '目标', 'outcome': '结果', 'code': '失败码', 'duration': '耗时', 'http': 'HTTP 状态'}
-const columnWidths: Record<string, string> = {'timestamp': 'w-[12%]', 'level': 'w-[8%]', 'source': 'w-[9%]', 'operation': 'w-[13%]', 'target': 'w-[15%]', 'outcome': 'w-[9.5%]', 'code': 'w-[11%]', 'duration': 'w-[8%]', 'http': 'w-[6.5%] whitespace-normal leading-4'}
+const columnLabels: Record<string, string> = {
+  timestamp: '时间',
+  level: '级别',
+  source: '来源与模块',
+  operation: '操作',
+  target: '目标',
+  outcome: '结果',
+  code: '失败码',
+  duration: '耗时',
+  http: 'HTTP 状态',
+}
+const columnWidths: Record<string, string> = {
+  timestamp: 'w-[12%]',
+  level: 'w-[8%]',
+  source: 'w-[9%]',
+  operation: 'w-[13%]',
+  target: 'w-[15%]',
+  outcome: 'w-[9.5%]',
+  code: 'w-[11%]',
+  duration: 'w-[8%]',
+  http: 'w-[6.5%] whitespace-normal leading-4',
+}
 const fields = Object.keys(columnLabels)
 const { visible, user, order, hidden, configure, selectUser, reset } = useTableColumns('logs', fields)
 const customColumns = computed(() => visible.value.join() !== fields.join())
@@ -410,88 +432,88 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
                   </TableRow>
                   <TableRow v-for="item in described" :key="item.row.id">
                     <template v-for="field in visible" :key="field">
-                    <TableCell v-if="field === 'timestamp'" class="overflow-hidden">
-                      <time
-                        :datetime="item.row.timestamp"
-                        :title="item.row.timestamp"
-                        class="block text-table tabular-nums whitespace-normal"
-                        >{{ dated(item.row.timestamp) }}</time
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'level'" class="overflow-hidden">
-                      <Badge
-                        :variant="item.view.levelVariant"
-                        class="w-12 shrink-0 justify-center"
-                        >{{ item.row.level }}</Badge
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'source'" class="overflow-hidden">
-                      <div class="flex min-w-0 flex-col leading-4">
-                        <span class="truncate text-table" :title="item.view.sourceLabel">{{
-                          item.view.sourceLabel
-                        }}</span>
-                        <span data-log-field="module" class="text-muted-foreground text-xs">
-                          {{ logModuleLabel(item.row.module) }}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell v-if="field === 'operation'" class="overflow-hidden">
-                      <div class="flex min-w-0 flex-col leading-4">
-                        <span
-                          class="truncate text-table"
-                          :title="item.view.operationLabel ?? item.view.operationCode"
-                          >{{ item.view.operationLabel ?? item.view.operationCode }}</span
+                      <TableCell v-if="field === 'timestamp'" class="overflow-hidden">
+                        <time
+                          :datetime="item.row.timestamp"
+                          :title="item.row.timestamp"
+                          class="block text-table tabular-nums whitespace-normal"
+                          >{{ dated(item.row.timestamp) }}</time
                         >
-                      </div>
-                    </TableCell>
-                    <TableCell v-if="field === 'target'" class="overflow-hidden">
-                      <span
-                        class="block min-w-0 truncate text-table"
-                        :class="item.view.target.missing ? 'text-muted-foreground' : ''"
-                        :title="item.targetLabel"
-                        >{{ item.targetLabel }}</span
-                      >
-                      <span
-                        v-if="item.view.target.untrusted"
-                        class="text-muted-foreground block truncate text-xs"
-                        >UNTRUSTED</span
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'outcome'" class="overflow-hidden">
-                      <Badge
-                        :variant="item.view.outcomeVariant"
-                        :title="item.view.outcomeCode"
-                        >{{ item.view.outcomeLabel }}</Badge
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'code'" class="overflow-hidden">
-                      <span
-                        class="block truncate font-mono text-xs"
-                        :class="item.view.errorCodePresent ? '' : 'font-sans text-muted-foreground'"
-                        :title="item.view.errorCodeText"
-                        >{{ item.view.errorCodeText }}</span
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'duration'" class="overflow-hidden">
-                      <span
-                        class="block truncate text-table tabular-nums"
-                        :class="item.view.durationMissing ? 'text-muted-foreground' : ''"
-                        :title="item.view.durationText"
-                        >{{ item.view.durationText }}</span
-                      >
-                    </TableCell>
-                    <TableCell v-if="field === 'http'" class="overflow-hidden">
-                      <span
-                        class="block truncate text-table tabular-nums"
-                        :class="
-                          item.view.statusMissing || !item.view.statusApplicable
-                            ? 'text-muted-foreground'
-                            : ''
-                        "
-                        :title="item.view.statusText"
-                        >{{ item.view.statusText }}</span
-                      >
-                    </TableCell>
+                      </TableCell>
+                      <TableCell v-else-if="field === 'level'" class="overflow-hidden">
+                        <Badge
+                          :variant="item.view.levelVariant"
+                          class="w-12 shrink-0 justify-center"
+                          >{{ item.row.level }}</Badge
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'source'" class="overflow-hidden">
+                        <div class="flex min-w-0 flex-col leading-4">
+                          <span class="truncate text-table" :title="item.view.sourceLabel">{{
+                            item.view.sourceLabel
+                          }}</span>
+                          <span data-log-field="module" class="text-muted-foreground text-xs">
+                            {{ logModuleLabel(item.row.module) }}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell v-else-if="field === 'operation'" class="overflow-hidden">
+                        <div class="flex min-w-0 flex-col leading-4">
+                          <span
+                            class="truncate text-table"
+                            :title="item.view.operationLabel ?? item.view.operationCode"
+                            >{{ item.view.operationLabel ?? item.view.operationCode }}</span
+                          >
+                        </div>
+                      </TableCell>
+                      <TableCell v-else-if="field === 'target'" class="overflow-hidden">
+                        <span
+                          class="block min-w-0 truncate text-table"
+                          :class="item.view.target.missing ? 'text-muted-foreground' : ''"
+                          :title="item.targetLabel"
+                          >{{ item.targetLabel }}</span
+                        >
+                        <span
+                          v-if="item.view.target.untrusted"
+                          class="text-muted-foreground block truncate text-xs"
+                          >UNTRUSTED</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'outcome'" class="overflow-hidden">
+                        <Badge
+                          :variant="item.view.outcomeVariant"
+                          :title="item.view.outcomeCode"
+                          >{{ item.view.outcomeLabel }}</Badge
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'code'" class="overflow-hidden">
+                        <span
+                          class="block truncate font-mono text-xs"
+                          :class="item.view.errorCodePresent ? '' : 'font-sans text-muted-foreground'"
+                          :title="item.view.errorCodeText"
+                          >{{ item.view.errorCodeText }}</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'duration'" class="overflow-hidden">
+                        <span
+                          class="block truncate text-table tabular-nums"
+                          :class="item.view.durationMissing ? 'text-muted-foreground' : ''"
+                          :title="item.view.durationText"
+                          >{{ item.view.durationText }}</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'http'" class="overflow-hidden">
+                        <span
+                          class="block truncate text-table tabular-nums"
+                          :class="
+                            item.view.statusMissing || !item.view.statusApplicable
+                              ? 'text-muted-foreground'
+                              : ''
+                          "
+                          :title="item.view.statusText"
+                          >{{ item.view.statusText }}</span
+                        >
+                      </TableCell>
                     </template>
                     <TableCell class="overflow-hidden">
                       <Button

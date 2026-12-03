@@ -1,9 +1,9 @@
 import { logSortRules, readLogCursor, type LogSortField } from './list-sort'
-import { and, or, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
+import { and, asc, or, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg, { type PoolClient } from 'pg'
 import { postgresLogTables } from '../../../../db/postgresql/log-tables'
-import { LOG_DEFAULTS, UNLABELED_LOG_MODULE, type LogEvent, type LogFilter, type LogPolicyPatch } from './contract'
+import { LOG_DEFAULTS, LOG_LEVELS, UNLABELED_LOG_MODULE, type LogEvent, type LogFilter, type LogPolicyPatch } from './contract'
 import { LOG_FIELD_PROFILES, defaultFieldControls, mergeFieldControls, projectLogFields, validateCompleteFieldControls, validateFieldControlsPatch } from './field-controls'
 import { boundedLogOutput } from './output'
 import { collectionAllows, decodeStoredLogCollection, defaultLogCollection, validateCollection } from './policy'
@@ -193,11 +193,18 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             const after: SQL[] = []
             for (const [index, { field, direction }] of rules.entries()) {
               const column = logEvents[field as LogSortField]
-              order.push(sql`${column} ${direction === 'asc' ? sql`ASC` : sql`DESC`} NULLS LAST`)
+              if (field === 'level') {
+                const rank = direction === 'asc' ? LOG_LEVELS : [...LOG_LEVELS].reverse()
+                order.push(...rank.slice(0, -1).map(level => desc(eq(logEvents.level, level))))
+              } else order.push(asc(isNull(column)), direction === 'asc' ? asc(column) : desc(column))
               if (!cursor) continue
               const value = cursor.values[index]!
               if (value !== null) {
-                after.push(and(...prefix, or(isNull(column), direction === 'asc' ? gt(column, value) : lt(column, value)))!)
+                const rank = LOG_LEVELS.findIndex(level => level === value)
+                const later = field === 'level'
+                  ? inArray(logEvents.level, LOG_LEVELS.filter((_, index) => direction === 'asc' ? index > rank : index < rank))
+                  : direction === 'asc' ? gt(column, value) : lt(column, value)
+                after.push(and(...prefix, or(isNull(column), later))!)
               }
               prefix.push(value === null ? isNull(column) : eq(column, value))
             }

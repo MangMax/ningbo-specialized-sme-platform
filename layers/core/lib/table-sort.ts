@@ -15,3 +15,8 @@ export function readTableSort(raw: unknown, fields: readonly string[]): TableSor
   }
   return rules
 }
+
+export function describeTableSort(raw: unknown, labels: Record<string, string>) {
+  return readTableSort(raw, Object.keys(labels))
+    .map(rule => labels[rule.field] + (rule.direction === 'asc' ? '升序' : '降序')).join(' → ') || '默认顺序'
+}

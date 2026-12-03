@@ -480,3 +480,4 @@ upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparis
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
 upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyYvmvPcigBnEOeg	已有 PostgreSQL 库须在事务内引入同一份指标 DDL。
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
+layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.

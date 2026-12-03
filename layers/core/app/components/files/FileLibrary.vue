@@ -2,7 +2,7 @@
 import TableColumnSettings from '../TableColumnSettings.vue'
 import TableSortSettings from '../TableSortSettings.vue'
 import { useTableColumns } from '../../composables/useTableColumns'
-import { encodeTableSort, type TableSort } from '../../../lib/table-sort'
+import { describeTableSort, encodeTableSort, type TableSort } from '../../../lib/table-sort'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { computed, ref, watch, type Component } from 'vue'
 import { useMediaQuery, watchDebounced } from '@vueuse/core'
@@ -146,6 +146,17 @@ const total = computed(() => displayedResult.value?.total ?? 0)
 const displayedPage = computed(() => displayedResult.value?.request.page ?? page.value)
 const displayedPageSize = computed(() => displayedResult.value?.request.pageSize ?? pageSize.value)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / displayedPageSize.value)))
+
+const fileFailure = computed(() => {
+  const previous = displayedResult.value?.request.params
+  if (!previous || previous.sort === params.value.sort) return failureDescription.value
+  return `${failureDescription.value ?? ''} 上次排序：${describeTableSort(previous.sort, sortLabels)}；请求排序：${describeTableSort(params.value.sort, sortLabels)}。`
+})
+async function setSorts(rules: TableSort[]) {
+  if (!await guardEditors()) return
+  sorts.value = rules
+  page.value = 1
+}
 
 function refresh() {
   return queryCache.invalidateQueries({ key: ['files'] })
@@ -372,7 +383,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
             <Input v-model="search" type="search" size="sm" class="pl-8" aria-label="搜索文件名" placeholder="搜索文件名" />
           </div>
           <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="async value => { if (await guardEditors()) { sorts = value; page = 1 } }" />
+            <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
             <slot name="toolbar-actions" />
             <Button v-if="allowRemoval" variant="ghost" size="sm" @click="deleting = null; deleteFailure = ''; deleteOpen = true">恢复隔离文件</Button>
@@ -405,7 +416,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
         <TableLoadingStatus kind="files" :loading="isLoading" label="正在筛选与加载文件…" />
       </template>
 
-      <TableFailureState v-if="error" title="文件列表暂时无法加载" :compact="Boolean(displayedResult)" :pending="isLoading" :description="failureDescription" @retry="refetch()" />
+      <TableFailureState v-if="error" title="文件列表暂时无法加载" :compact="Boolean(displayedResult)" :pending="isLoading" :description="fileFailure" @retry="refetch()" />
       <div
         v-if="!error || displayedResult"
         data-testid="files-table-scroll"
@@ -466,18 +477,18 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                     </Button>
                   </TableCell>
                   <template v-for="field in visible" :key="field">
-                  <TableCell v-if="field === 'name'">
-                    <button
-                      type="button"
-                      class="hover:text-primary block cursor-pointer text-left whitespace-normal wrap-anywhere font-medium hover:underline focus-visible:underline focus-visible:outline-none"
-                      :title="`${row.displayName}\n磁盘文件名:${row.filename}\n${row.relPath}`"
-                      @click="openPreview(row)"
-                    >
-                      {{ row.displayName }}
-                    </button>
-                  </TableCell>
-                  <TableCell v-else-if="field === 'bytes'" class="text-muted-foreground text-right text-xs tabular-nums">{{ sizeOf(row) }}</TableCell>
-                  <component v-else-if="category?.cells" :is="category.cells" :file="row" :field="field" />
+                    <TableCell v-if="field === 'name'">
+                      <button
+                        type="button"
+                        class="hover:text-primary block cursor-pointer text-left whitespace-normal wrap-anywhere font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                        :title="`${row.displayName}\n磁盘文件名:${row.filename}\n${row.relPath}`"
+                        @click="openPreview(row)"
+                      >
+                        {{ row.displayName }}
+                      </button>
+                    </TableCell>
+                    <TableCell v-else-if="field === 'bytes'" class="text-muted-foreground text-right text-xs tabular-nums">{{ sizeOf(row) }}</TableCell>
+                    <component v-else-if="category?.cells" :is="category.cells" :file="row" :field="field" />
                   </template>
                   <TableCell :class="ACTION_TD">
                     <DropdownMenu>
