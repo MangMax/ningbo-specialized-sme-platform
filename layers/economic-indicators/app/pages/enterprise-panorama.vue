@@ -109,12 +109,10 @@ function clearFilters() {
   <WorkspacePage title="企业综合查询">
     <DataTableCard toolbar-label="综合查询条件与显示列" :body-busy="loading">
       <template #toolbar>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-sm font-medium">{{ conditions.year }} 年 · {{ conditions.basis }}</p>
-          <div class="flex flex-wrap gap-2"><PanoramaFilters :conditions="conditions" @apply="apply" />
+        <div class="flex flex-wrap items-center gap-2">
+            <PanoramaFilters :conditions="conditions" @apply="apply" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
-            <Button size="sm" variant="outline" :disabled="!displayed || exporting" @click="download"><FileDown />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
-          </div>
+            <Button size="sm" variant="outline" :disabled="!displayed || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
         </div>
         <ActiveFilterBar compact :items="chips" @remove="apply({ ...conditions, [$event]: undefined })" @clear="clearFilters" />
         <ActiveFilterBar compact aria-label="已应用排序" clear-label="清除排序" :items="sortChips" @remove="apply({ ...conditions, sorts: conditions.sorts.filter(s => s.field !== $event) })" @clear="apply({ ...conditions, sorts: [] })" />
@@ -123,11 +121,11 @@ function clearFilters() {
         <TableFailureState v-if="exportFailed" title="导出失败" compact @retry="download" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
-        <p v-if="displayed" class="border-b px-4 py-2 text-sm text-muted-foreground">{{ displayed.query.year }} 年 · {{ displayed.query.basis }} · 命中 {{ displayed.result.total }} 家<span v-if="displayed.query.revenueMin !== undefined"> · 营收区间无法确定 {{ displayed.result.uncertain }} 家</span></p>
+        <p v-if="displayed" class="border-b px-4 py-2 text-sm text-muted-foreground"><template v-if="!error">{{ displayed.query.year }} 年 · {{ displayed.query.basis }} · </template>命中 {{ displayed.result.total }} 家<span v-if="displayed.query.revenueMin !== undefined"> · 营收区间无法确定 {{ displayed.result.uncertain }} 家</span></p>
       </template>
-      <div class="data-table-scroll">
+      <div class="data-table-scroll max-sm:scroll-ps-28">
         <Table v-if="displayed?.result.rows.length" class="data-table w-max min-w-full">
-          <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" class="whitespace-nowrap" :aria-sort="resultSorts.get(field)?.priority === 1 ? resultSorts.get(field)?.direction === 'asc' ? 'ascending' : 'descending' : undefined">
+          <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" class="whitespace-nowrap" :class="field === 'name' && 'max-sm:sticky max-sm:inset-x-0 max-sm:z-(--z-sticky-head) max-sm:bg-surface-sunken'" :aria-sort="resultSorts.get(field)?.priority === 1 ? resultSorts.get(field)?.direction === 'asc' ? 'ascending' : 'descending' : undefined">
             <template v-if="field === 'titles'">{{ labels[field] }}</template>
             <Button v-else variant="ghost" size="sm" class="px-1" :aria-label="'按' + labels[field] + '排序'" @click="sortColumn(field)">
               {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" aria-hidden="true" />
@@ -135,8 +133,10 @@ function clearFilters() {
             </Button>
           </TableHead></TableRow></TableHeader>
           <TableBody><TableRow v-for="row in displayed.result.rows" :key="row.id">
-            <TableCell v-for="field in visible" :key="field" class="whitespace-nowrap">
-              <template v-if="field === 'name' || field === 'uscc' || field === 'district'">{{ row[field] ?? '—' }}</template>
+            <TableCell v-for="field in visible" :key="field" class="whitespace-nowrap"
+              :class="field === 'name' && 'max-sm:sticky max-sm:inset-x-0 max-sm:z-(--z-sticky-cell) max-sm:border-r max-sm:bg-card'">
+              <span v-if="field === 'name'" class="block max-sm:w-20 max-sm:wrap-anywhere max-sm:whitespace-normal">{{ row.name }}</span>
+              <template v-else-if="field === 'uscc' || field === 'district'">{{ row[field] ?? '—' }}</template>
               <template v-else-if="field === 'titles'">
                 <div v-if="row.titles.length" class="flex flex-wrap gap-1"><RosterTitleBadge v-for="title in row.titles" :key="title" :code="title" /></div>
                 <span v-else>暂无</span>

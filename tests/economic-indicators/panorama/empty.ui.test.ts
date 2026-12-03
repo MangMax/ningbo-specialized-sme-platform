@@ -12,6 +12,7 @@ it('clears an empty result from the table body while preserving its annual scope
   try {
     page.getComponent(PanoramaFilters).vm.$emit('apply', { year: 2023, basis: '审计', district: '鄞州区', sorts: [{ field: 'name', direction: 'desc' }] })
     await flushPromises()
+    expect(page.text().match(/2023 年 · 审计/g)).toHaveLength(1)
     await page.get('[data-slot="empty"] button').trigger('click')
     await flushPromises()
     const request = fetch.mock.lastCall?.[1].query
