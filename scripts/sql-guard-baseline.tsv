@@ -485,3 +485,8 @@ upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYr
 db/postgresql/indicator-calculation.sql	F629JPCFlDS_7TUrH-SmQiSHLUXbey_EoyOzaQbf3zL4	计算指标通过外键保存当次采用的分子、分母。
 upgrade/pg/2026-12-indicator-calculation/apply.sql	F3J3avhW6DzmTufgWwaI8wg1-Zqhdzeu7_5fy12-ujVM	已有库在事务中应用计算指标的列及外键。
 layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.
+layers/economic-indicators/server/utils/panorama-query.ts	TA2stZ3xz_FLZTVsgP5zLT6MfwYPs2SShm4g5-MAltwA	Drizzle 无 COALESCE/NULLIF 构造器，区县沿用基础库字典优先的展示及筛选顺序。
+layers/economic-indicators/server/utils/panorama-query.ts	T0qfI5HBCFxADMfAe2MR5XQ3IUoSNa98_0X4D_OhgF0I	Drizzle 无 CASE 数值换算构造器，金额在数据库内按单位换算为元。
+layers/economic-indicators/server/utils/panorama-query.ts	T_6uOYh8xioV35D9jvLia_POc0mTwTffHkPEBt7mFvds	Drizzle 无区间分类 CASE 构造器，精确十进制门槛区分全段命中、低于及跨界。
+layers/economic-indicators/server/utils/panorama-query.ts	T_HuqQZVsO13JQo7iVCOH712bovOHw9bkmBu6LoyhUjk	Drizzle 无 COALESCE 和数值乘法构造器，金额按可用边界统一单位排序。
+layers/economic-indicators/server/utils/panorama-query.ts	T13dyVPxxl969YY9Iz0eTgnGwZqFoLxsWcFJNMA7QGZE	Drizzle 的 asc/desc 没有 NULLS LAST 参数，避免重复求值同一采用指标子查询。
