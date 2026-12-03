@@ -1279,7 +1279,7 @@ it('renders independent desktop columns and keeps long operation, route, outcome
   wrappers.push(wrapper)
   await flushPromises()
   const scroller = wrapper.get('[data-testid=log-table-scroll]')
-  expect(scroller.get<HTMLTableElement>('.data-table').element.style.minWidth).toBe('940px')
+  expect(scroller.get<HTMLElement>('[data-slot="table-container"]').element.style.minWidth).toBe('940px')
   const header = scroller.get('.data-table thead').text()
   for (const label of ['时间', '级别', '来源', '操作', '目标', '结果', '失败码', '耗时', 'HTTP 状态', '详情'])
     expect(header).toContain(label)
