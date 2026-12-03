@@ -435,7 +435,10 @@ useHead({ title: '线索名单' })
 
       <div v-if="displayed && selectedRows.length" role="group" aria-label="已选行操作"
         class="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-accent/70 px-2 py-1.5 sm:px-4">
-        <span role="status" class="text-xs font-medium tabular-nums">已选 {{ selectedRows.length }} 行</span>
+        <span role="status" class="text-xs font-medium tabular-nums">
+          已选 {{ selectedRows.length }} 行
+          <span v-if="unlinkedCount > batchLimit" class="block font-normal text-muted-foreground sm:inline">每批最多 {{ batchLimit }} 行</span>
+        </span>
         <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
         <Button class="ml-auto" size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
           批量补充到基础库（{{ selectedRows.length }}）
