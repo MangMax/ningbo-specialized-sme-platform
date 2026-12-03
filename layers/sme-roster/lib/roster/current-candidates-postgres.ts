@@ -67,8 +67,10 @@ export async function readPostgresCurrentCandidateIds(db: Reader, title: Current
   // Keep the global DB sort and avoid the protocol's parameter limit on large rosters.
   const sortName = sql`lower(${enterprise.name} COLLATE "C")`
   const fields = { name: sortName, district: enterprise.district, uscc: enterprise.usccNorm }
-  const order = rules?.map(({ field, direction }) =>
-    sql`${direction === 'desc' ? desc(fields[field]) : asc(fields[field])} NULLS LAST`)
+  const order = rules?.flatMap(({ field, direction }) => [
+    asc(isNull(fields[field])),
+    direction === 'desc' ? desc(fields[field]) : asc(fields[field]),
+  ])
     ?? [sort === 'name_desc' ? desc(sortName) : asc(sortName)]
   const named = await db.select({ id: enterprise.id }).from(enterprise)
     .where(sql`${enterprise.id} = ANY(${sql.param([...ids])}::bigint[])`)
