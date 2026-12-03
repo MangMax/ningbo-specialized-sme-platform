@@ -30,3 +30,33 @@ export function useArchiveTable(source: ArchiveSource, view: Ref<ArchiveView>) {
   }
   return { tables, table, sorts, sortQuery, sortChips, removeSort, toggleSort }
 }
+
+/** Save the source query on its browser history entry when the user follows a record link. */
+export function useArchiveReturn(
+  source: ArchiveSource, view: Ref<ArchiveView>, sorts: Ref<ArchiveSort[]>,
+  page: Ref<number>, pageSize: Ref<number>, filters: { key: string; field: Ref<string> }[],
+) {
+  function snapshot() {
+    return {
+      source, view: view.value, page: page.value, pageSize: pageSize.value,
+      sorts: sorts.value.map(rule => ({ ...rule })),
+      filters: Object.fromEntries(filters.map(({ key, field }) => [key, field.value])),
+    }
+  }
+  const saved = window.history.state?.platformArchive as ReturnType<typeof snapshot> | undefined
+  if (saved?.source === source) {
+    view.value = saved.view
+    sorts.value = saved.sorts
+    page.value = saved.page
+    pageSize.value = saved.pageSize
+    for (const { key, field } of filters) field.value = saved.filters[key] ?? ''
+  }
+  let displayed: ReturnType<typeof snapshot> | undefined
+  function saveReturn(event: MouseEvent) {
+    if (displayed && event.target instanceof Element && event.target.closest('a[href]')) {
+      window.history.replaceState({ ...window.history.state, platformArchive: displayed }, '')
+    }
+  }
+  function remember(result: ReturnType<typeof snapshot>) { displayed = result }
+  return { snapshot, remember, saveReturn }
+}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PlatformArchiveControls from '../components/PlatformArchiveControls.vue'
-import { useArchiveTable } from '../composables/useArchiveTable'
+import { useArchiveTable, useArchiveReturn } from '../composables/useArchiveTable'
 import type { ArchiveSort } from '../../lib/platform/archive-columns'
 import { Search } from '@lucide/vue'
 import { PLATFORM_RDJBS, RELATION_DECLARE_KINDS } from '#sme-roster/lib/labels'
@@ -66,7 +66,7 @@ function requestParams() {
 
 async function load() {
   const query = requestParams()
-  const requestedSorts = sorts.value
+  const requestedState = snapshot()
   const conditions = [...activeFilters.value, ...sortChips.value].map(chip => chip.label).join('、') || '默认查询'
   lastRequestKey = JSON.stringify(query)
   const request = ++generation
@@ -78,7 +78,8 @@ async function load() {
     const result = await $fetch<DeclarationListResult>('/api/platform/declarations', { query, signal: controller.signal, retry: 0 })
     if (request === generation) {
       data.value = result
-      appliedSorts.value = requestedSorts
+      remember(requestedState)
+      appliedSorts.value = requestedState.sorts
       appliedConditions.value = conditions
     }
   } catch (cause) {
@@ -95,6 +96,7 @@ const filters = [
   { key: 'year', field: yearInput, label: (value: string) => `年度：${value}` },
   { key: 'status', field: status, label: (value: string) => `状态：${value}` },
 ]
+const { snapshot, remember, saveReturn } = useArchiveReturn('declarations', view, sorts, page, pageSize, filters)
 const activeFilters = computed(() => filters
   .filter(({ field }) => field.value.trim())
   .map(({ key, field, label }) => ({ key, label: label(field.value) })))
@@ -145,7 +147,7 @@ const isolatedDescription = '缺编号、编号冲突或原文无法核实的申
 </script>
 
 <template>
-  <WorkspacePage title="申报记录" :busy="loading">
+  <WorkspacePage title="申报记录" :busy="loading" @click.capture="saveReturn">
     <DataTableCard toolbar-label="申报记录筛选与操作" :body-busy="loading">
       <template #toolbar>
         <div class="flex flex-wrap items-center gap-2">

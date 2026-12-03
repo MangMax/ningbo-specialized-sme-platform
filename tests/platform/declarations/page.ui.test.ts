@@ -116,6 +116,28 @@ describe('申报记录页面', () => {
     } finally { view.unmount(); localStorage.clear() }
   })
 
+  it('restores the isolated observations and their order when returning from the original query', async () => {
+    const observation = { kind: 'observation', relationId: 9, queryId: 4, identityState: 'missing_key' }
+    fetch.mockImplementation(async (_path, { query }) => query.view === 'isolated'
+      ? { ...response, view: 'isolated', rows: [observation] } : response)
+    const linkStub = { props: ['to'], template: '<a href="/platform-queries?queryId=4" @click.prevent><slot /></a>' }
+    const view = mount(Page, { global: { stubs: { NuxtLink: linkStub } } })
+    try {
+      await flushPromises()
+      view.findAllComponents(Select).find(item => item.find('[aria-label="申报记录视图"]').exists())!.vm.$emit('update:modelValue', 'isolated')
+      await flushPromises()
+      await view.findAll('th button').find(button => button.text().startsWith('原行'))!.trigger('click')
+      await flushPromises()
+      await view.get('tr[data-relation-id] a').trigger('click')
+    } finally { view.unmount() }
+    const returned = mountPage()
+    try {
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query).toMatchObject({ view: 'isolated', sort: 'relationId:asc' })
+      expect(returned.get('tr[data-relation-id]').text()).toContain('查询 #4')
+    } finally { returned.unmount(); history.replaceState(null, '') }
+  })
+
   it('shows a distinct empty state without inventing records', async () => {
     fetch.mockResolvedValue({ ...response, rows: [], total: 0 })
     const view = mountPage()
