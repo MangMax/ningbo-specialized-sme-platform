@@ -485,3 +485,4 @@ upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyY
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
 db/postgresql/indicator-calculation.sql	F629JPCFlDS_7TUrH-SmQiSHLUXbey_EoyOzaQbf3zL4	计算指标通过外键保存当次采用的分子、分母。
 upgrade/pg/2026-12-indicator-calculation/apply.sql	F3J3avhW6DzmTufgWwaI8wg1-Zqhdzeu7_5fy12-ujVM	已有库在事务中应用计算指标的列及外键。
+layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.
