@@ -1,3 +1,4 @@
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { ratioFormula } from '../../lib/metrics'
 import { percentage } from './indicator-calculation'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
@@ -47,25 +48,27 @@ export function provenance(scope: IndicatorScope) {
 }
 
 export function recordMaterial(input: z.infer<typeof materialInput>) {
+  return usePostgresDirectoryDb().transaction(tx => recordMaterialIn(tx, input), { isolationLevel: 'repeatable read' })
+}
+
+export async function recordMaterialIn(tx: NodePgDatabase, input: z.infer<typeof materialInput>) {
   const { values, ...material } = input
-  return usePostgresDirectoryDb().transaction(async tx => {
-    const [owner] = await tx.select({ id: enterprise.id }).from(enterprise).where(eq(enterprise.id, input.enterpriseId))
-    if (!owner) throw createError({ statusCode: 404, message: '未找到企业。' })
-    const candidates: (typeof val.$inferInsert)[] = []
-    for (const row of values) {
-      if (!('calculate' in row)) {
-        candidates.push({ ...material, ...row })
-        continue
-      }
-      const operands = await tx.select({ value: val }).from(ad).innerJoin(val, eq(val.id, ad.valueId))
-        .where(and(eq(ad.enterpriseId, input.enterpriseId), eq(ad.year, input.year), eq(ad.basis, input.basis),
-          eq(ad.isCurrent, true), inArray(ad.metric, ['rdExpense', 'revenue'])))
-      const find = (metric: IndicatorScope['metric']) => operands.find(v => v.value.metric === metric)?.value
-      const n = find('rdExpense')
-      const d = find('revenue')
-      candidates.push({ ...material, metric: 'rdRatio', formula: ratioFormula, locator: '按已采用值计算', unit: '%',
-        numeratorId: n?.id, denominatorId: d?.id, ...percentage(n, d) })
+  const [owner] = await tx.select({ id: enterprise.id }).from(enterprise).where(eq(enterprise.id, input.enterpriseId))
+  if (!owner) throw createError({ statusCode: 404, message: '未找到企业。' })
+  const candidates: (typeof val.$inferInsert)[] = []
+  for (const row of values) {
+    if (!('calculate' in row)) {
+      candidates.push({ ...material, ...row })
+      continue
     }
-    return { values: await tx.insert(val).values(candidates).returning() }
-  }, { isolationLevel: 'repeatable read' })
+    const operands = await tx.select({ value: val }).from(ad).innerJoin(val, eq(val.id, ad.valueId))
+      .where(and(eq(ad.enterpriseId, input.enterpriseId), eq(ad.year, input.year), eq(ad.basis, input.basis),
+        eq(ad.isCurrent, true), inArray(ad.metric, ['rdExpense', 'revenue'])))
+    const find = (metric: IndicatorScope['metric']) => operands.find(v => v.value.metric === metric)?.value
+    const n = find('rdExpense')
+    const d = find('revenue')
+    candidates.push({ ...material, metric: 'rdRatio', formula: ratioFormula, locator: '按已采用值计算', unit: '%',
+      numeratorId: n?.id, denominatorId: d?.id, ...percentage(n, d) })
+  }
+  return { values: await tx.insert(val).values(candidates).returning() }
 }

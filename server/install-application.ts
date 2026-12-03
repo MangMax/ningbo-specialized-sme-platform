@@ -13,9 +13,11 @@ import type { JobSpec } from '../layers/core/server/utils/job-contract'
 import * as leadListSpecs from '../layers/lead-lists/server/utils/export-job'
 import { leadListFileServerCategory } from '../layers/lead-lists/server/utils/file-category'
 
+import { indicatorWorkbookFileCategory } from '../layers/economic-indicators/server/utils/indicator-workbook-file-category'
+
 export function installApplicationServer(): void {
   installAppModules(appManifests)
-  configurePostgresFileCategories([libraryFileServerCategory, rosterFileServerCategory, leadListFileServerCategory])
+  configurePostgresFileCategories([libraryFileServerCategory, rosterFileServerCategory, leadListFileServerCategory, indicatorWorkbookFileCategory])
   installTaskCenter(rosterPostgresTaskListOptions)
   installJobSpecs(new Map<string, Readonly<Record<string, JobSpec>>>([
     ['core', coreSpecs],

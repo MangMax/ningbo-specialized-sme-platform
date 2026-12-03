@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import TableColumnSettings from '../TableColumnSettings.vue'
 import TableSortSettings from '../TableSortSettings.vue'
 import { useTableColumns } from '../../composables/useTableColumns'
-import { describeTableSort, encodeTableSort, type TableSort } from '../../../lib/table-sort'
+import { describeTableSort, encodeTableSort, readTableSort, primaryAriaSort, toggleTableSort, type TableSort } from '../../../lib/table-sort'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { computed, ref, watch, type Component } from 'vue'
 import { useMediaQuery, watchDebounced } from '@vueuse/core'
@@ -76,7 +78,7 @@ const { user, order, hidden, visible, configure, selectUser, reset } = useTableC
 const sortLabels = props.category?.sortLabels ?? labels
 const sorts = ref<TableSort[]>([])
 const columnCount = computed(() => visible.value.length + 1 + Number(expandedPanels.length > 0))
-const widths: Record<string, number> = { name: 176, bytes: 70, ...Object.fromEntries(columns.map(c => [c.key, c.width])) }
+const widths: Record<string, number> = { name: 176, bytes: 90, ...Object.fromEntries(columns.map(c => [c.key, sortLabels[headerField(c.key)] ? Math.max(c.width, c.label.length * 14 + 49) : c.width])) }
 const tableWidth = computed(() => 56 + (expandedPanels.length ? 32 : 0) + visible.value.reduce((n, key) => n + widths[key]!, 0))
 
 const apiGet = $fetch as unknown as <T>(
@@ -137,6 +139,10 @@ const {
   paginationDisabled,
   failureDescription,
 } = useRetainedQuerySnapshot<FilesQueryParams, FilesQueryResult>(data, isLoading, error, activeRequest)
+const displayedSorts = computed(() => readTableSort(displayedResult.value?.request.params.sort, Object.keys(sortLabels)))
+function headerField(field: string) {
+  return props.category?.columnSortFields?.[field] ?? field
+}
 const rows = computed<ListedFile[]>(() => displayedResult.value?.rows ?? [])
 const displayedHasFilters = computed(() => {
   const displayed = displayedResult.value?.request.params
@@ -403,6 +409,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
           />
         </div>
 
+        <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
         <ActiveFilterBar
           :items="activeFilters.map(({ key, label }) => ({ key, label }))"
           clear-label="清除全部"
@@ -432,8 +439,13 @@ watch([selections, q, page, pageSize], async (values, previous) => {
               <TableHead v-if="expandedPanels.length" scope="col" class="w-8">
                 <span class="sr-only">展开明细</span>
               </TableHead>
-              <TableHead v-for="field in visible" :key="field" scope="col" :style="{ width: widths[field] + 'px' }"
-                :title="columns.find(column => column.key === field)?.tooltip">{{ labels[field] }}</TableHead>
+              <TableHead v-for="field in visible" :key="field" scope="col" :style="{ width: field === 'name' ? undefined : widths[field] + 'px' }"
+                :class="{ 'text-right': field === 'bytes' || columns.find(column => column.key === field)?.align === 'right' }"
+                :aria-sort="primaryAriaSort(displayedSorts, headerField(field))" :title="columns.find(column => column.key === field)?.tooltip">
+                <TableSortHeading v-if="sortLabels[headerField(field)]" :field="headerField(field)" :label="labels[field]!" :rules="displayedSorts"
+                  @sort="setSorts(toggleTableSort(sorts, headerField(field)))" />
+                <template v-else>{{ labels[field] }}</template>
+              </TableHead>
               <TableHead scope="col" :class="ACTION_TH">操作</TableHead>
             </TableRow>
           </TableHeader>

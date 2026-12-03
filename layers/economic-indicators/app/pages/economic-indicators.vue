@@ -95,6 +95,7 @@ onMounted(refresh)
           <div class="flex flex-wrap gap-2"><AdoptedIndicatorFilters :filters="filters" @apply="filters = $event" />
             <TableSortSettings v-model="sorts" :labels="columnLabels" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
+            <Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
             <Button size="sm" @click="selecting = true">管理指标材料</Button>
           </div>
         </div>
