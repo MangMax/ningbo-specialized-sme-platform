@@ -1,16 +1,14 @@
-<script setup lang="ts">
-import { computed, nextTick } from 'vue'
+<script setup lang="ts" generic="Field extends string">
+import { computed, nextTick, useId } from 'vue'
 import { ArrowDown, ArrowUp, Plus, X } from '@lucide/vue'
 import { Button } from '#core/app/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
-import {
-  enterpriseLibraryColumnLabels, enterpriseLibrarySortFields,
-  type EnterpriseLibrarySort, type EnterpriseLibrarySortField,
-} from '#core/lib/core/enterprise-library'
-
-const rules = defineModel<EnterpriseLibrarySort[]>({ required: true })
-const unused = computed(() => enterpriseLibrarySortFields.filter(field => rules.value.every(item => item.field !== field)))
-const fieldId = (field: EnterpriseLibrarySortField) => `enterprise-sort-${field}`
+const props = defineProps<{ fields: readonly Field[], labels: Record<Field, string> }>()
+const rules = defineModel<{ field: Field, direction: 'asc' | 'desc' }[]>({ required: true })
+const prefix = useId()
+const unused = computed(() => props.fields.filter(field => rules.value.every(item => item.field !== field)))
+const addId = prefix + '-add'
+const fieldId = (field: Field) => `${prefix}-sort-${field}`
 
 function focus(id: string) {
   void nextTick(() => document.getElementById(id)?.focus())
@@ -24,8 +22,8 @@ function add() {
 }
 
 function setField(index: number, value: unknown) {
-  if (typeof value !== 'string' || !unused.value.includes(value as EnterpriseLibrarySortField)) return
-  const field = value as EnterpriseLibrarySortField
+  if (typeof value !== 'string' || !unused.value.includes(value as Field)) return
+  const field = value as Field
   rules.value = rules.value.map((item, i) => i === index ? { ...item, field } : item)
   focus(fieldId(field))
 }
@@ -50,15 +48,15 @@ function move(index: number, step: -1 | 1) {
 function remove(index: number) {
   rules.value = rules.value.filter((_, i) => i !== index)
   const next = rules.value[Math.min(index, rules.value.length - 1)]
-  focus(next ? fieldId(next.field) : 'add-enterprise-sort-rule')
+  focus(next ? fieldId(next.field) : addId)
 }
 </script>
 
 <template>
-  <div class="flex max-w-3xl flex-col gap-3">
+  <div class="@container/sort-rules flex max-w-3xl flex-col gap-3">
     <ol v-if="rules.length" aria-label="排序优先级" class="flex flex-col gap-3">
-      <li v-for="(rule, index) in rules" :key="rule.field" class="min-w-0 rounded-md border p-3 @min-[42rem]/enterprise-filters:grid @min-[42rem]/enterprise-filters:grid-cols-[10rem_minmax(0,1fr)] @min-[42rem]/enterprise-filters:items-center @min-[42rem]/enterprise-filters:gap-3 @min-[42rem]/enterprise-filters:py-2">
-        <div class="mb-2 flex items-center justify-between gap-2 @min-[42rem]/enterprise-filters:mb-0">
+      <li v-for="(rule, index) in rules" :key="rule.field" class="min-w-0 rounded-md border p-3 @min-[42rem]/sort-rules:grid @min-[42rem]/sort-rules:grid-cols-[10rem_minmax(0,1fr)] @min-[42rem]/sort-rules:items-center @min-[42rem]/sort-rules:gap-3 @min-[42rem]/sort-rules:py-2">
+        <div class="mb-2 flex items-center justify-between gap-2 @min-[42rem]/sort-rules:mb-0">
           <span class="text-sm font-medium">第 {{ index + 1 }} 级</span>
           <div class="flex items-center gap-1">
             <Button type="button" variant="ghost" size="icon-sm" :disabled="index === 0"
@@ -72,11 +70,11 @@ function remove(index: number) {
         <div class="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
           <Select :model-value="rule.field" @update:model-value="setField(index, $event)">
             <SelectTrigger :id="fieldId(rule.field)" class="w-full min-w-0" :aria-label="`第 ${index + 1} 级排序字段`">
-              <SelectValue>{{ enterpriseLibraryColumnLabels[rule.field] }}</SelectValue>
+              <SelectValue>{{ labels[rule.field] }}</SelectValue>
             </SelectTrigger>
             <SelectContent class="max-w-(--reka-select-content-available-width)">
-              <SelectItem v-for="field in enterpriseLibrarySortFields" :key="field" :value="field"
-                :disabled="field !== rule.field && !unused.includes(field)">{{ enterpriseLibraryColumnLabels[field] }}</SelectItem>
+              <SelectItem v-for="field in fields" :key="field" :value="field"
+                :disabled="field !== rule.field && !unused.includes(field)">{{ labels[field] }}</SelectItem>
             </SelectContent>
           </Select>
           <Select :model-value="rule.direction" @update:model-value="setDirection(index, $event)">
@@ -91,7 +89,7 @@ function remove(index: number) {
         </div>
       </li>
     </ol>
-    <Button id="add-enterprise-sort-rule" type="button" variant="outline" class="self-start" :disabled="!unused.length" @click="add">
+    <Button :id="addId" type="button" variant="outline" class="self-start" :disabled="!unused.length" @click="add">
       <Plus aria-hidden="true" />添加排序字段
     </Button>
   </div>

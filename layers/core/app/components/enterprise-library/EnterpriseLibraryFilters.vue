@@ -7,11 +7,11 @@ import { Input } from '#core/app/components/ui/input'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '#core/app/components/ui/collapsible'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#core/app/components/ui/tabs'
 import EnterpriseDictionaryCascade from './EnterpriseDictionaryCascade.vue'
-import EnterpriseLibrarySortRules from './EnterpriseLibrarySortRules.vue'
+import TableSortRules from '../TableSortRules.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import { normalizeReviewedUscc } from '#core/lib/enterprise-uscc'
 import {
-  enterpriseLibraryColumnLabels, type EnterpriseLibraryFilters, type EnterpriseLibrarySort,
+  enterpriseLibraryColumnLabels, enterpriseLibrarySortFields, type EnterpriseLibraryFilters, type EnterpriseLibrarySort,
 } from '#core/lib/core/enterprise-library'
 import type { DictionaryEntry } from '#core/lib/dictionaries'
 
@@ -93,6 +93,7 @@ function apply() {
           <ChevronDown aria-hidden="true" class="motion-safe:transition-transform ease-snap group-data-[state=open]:rotate-180" />
         </Button>
       </CollapsibleTrigger>
+      <slot name="columns" />
     </div>
     <CollapsibleContent>
       <form aria-label="企业筛选与排序" class="mt-3 min-w-0 overflow-hidden rounded-md border bg-card" @submit.prevent="apply">
@@ -134,7 +135,7 @@ function apply() {
             </FieldGroup>
           </TabsContent>
           <TabsContent value="sort" class="max-h-[min(38dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain p-3">
-            <EnterpriseLibrarySortRules v-model="sorts" />
+            <TableSortRules v-model="sorts" :fields="enterpriseLibrarySortFields" :labels="enterpriseLibraryColumnLabels" />
           </TabsContent>
         </Tabs>
         <div class="flex items-center justify-end gap-2 border-t px-3 py-2">
