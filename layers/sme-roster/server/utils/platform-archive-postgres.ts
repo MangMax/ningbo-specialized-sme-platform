@@ -15,6 +15,7 @@ import { platformSourceCellValue, type PlatformSourceCell, type PlatformSourceVa
 import { platformQueryTitleScope as titleScope } from '../../../../db/postgresql/platform-query-scope-tables'
 import { enterprise } from '../../../../db/postgresql/enterprise-tables'
 import { alias } from 'drizzle-orm/pg-core'
+import { parseArchiveSort, type ArchiveSort } from '../../lib/platform/archive-columns'
 import { normalizeName, normalizeUscc } from '../../lib/domain'
 import { BUSINESS_PROCESS_OBSERVATION_LIMIT, type BusinessProcessFilter } from '../../lib/platform/business-processes'
 import { DECLARATION_OBSERVATION_LIMIT, type DeclarationFilter } from '../../lib/platform/declarations'
@@ -63,7 +64,7 @@ const catalogs = {
     interface: 'recognized_list',
     fields: { ...commonVersionFields, validityDateRaw: 'validity_date_raw', maintenanceYear: 'maintenance_year', maintenanceBatch: 'maintenance_batch', district: 'district', awardNote: 'award_note' },
     exact: { titleRaw: 'titleRaw' },
-    options: { titles: 'title_raw', batches: 'maintenance_batch', districts: 'district', validityDates: 'validity_date_raw' },
+    options: { titles: 'title_raw', years: 'maintenance_year', batches: 'maintenance_batch', districts: 'district', validityDates: 'validity_date_raw' },
     exactOptions: { titles: 'titleRaw' },
     limits: { observations: RECOGNIZED_DIRECTORY_OBSERVATION_LIMIT },
     idCode: 'invalid_recognized_record_id', notFoundCode: 'recognized_record_not_found', notFoundMessage: 'Recognized directory record not found',
@@ -117,6 +118,11 @@ function sourceStorageOrder(cell: SQL<PlatformSourceCell>) {
   return sql<number | null>`CASE jsonb_typeof(${cell})
     WHEN 'number' THEN 0 WHEN 'string' THEN 1
     WHEN 'object' THEN CASE WHEN ${cell} ->> 'storage' = 'text' THEN 1 ELSE 2 END END`
+}
+
+function sourceNumeric(cell: SQL<PlatformSourceCell>) {
+  return sql<string | null>`CASE WHEN jsonb_typeof(${cell}) = 'number'
+    THEN (${cell} #>> '{}')::numeric END`
 }
 
 function sourceBytes(cell: SQL<PlatformSourceCell>) {
@@ -306,7 +312,11 @@ function currentPlatformObservations(tx: Reader, catalog: Catalog, recordId?: nu
     .orderBy(observation.recordId, desc(capturedAt), desc(collection.publicId), desc(observation.publicId))
 }
 
-async function listRecords(tx: Reader, catalog: Catalog, filter: ArchiveFilter) {
+function ordered(expression: SQLWrapper, direction: ArchiveSort['direction']) {
+  return sql`${direction === 'asc' ? asc(expression) : desc(expression)} NULLS LAST`
+}
+
+async function listRecords(tx: Reader, catalog: Catalog, filter: ArchiveFilter, sorts: ArchiveSort[]) {
   const { page, pageSize, offset } = platformBusinessPage(filter)
   const projection = alias(catalog.table, 'p')
   const current = tx.$with('current_platform_observation').as(currentPlatformObservations(tx, catalog))
@@ -316,10 +326,20 @@ async function listRecords(tx: Reader, catalog: Catalog, filter: ArchiveFilter) 
     .innerJoin(version, eq(version.id, current.versionId))
     .leftJoin(projection, eq(projection.versionId, version.id)).where(where)
   const [total] = await matching(tx.with(current).select({ total: count() }).from(current).$dynamic())
+  const owners = recordOwners(tx).as('sort_owners')
+  const enterpriseLabel = tx.select({ label: sql<string>`CASE WHEN count(${owners.name}) > 1
+    THEN count(${owners.name})::text || ' 家企业归属冲突' ELSE coalesce(min(${owners.name}), ${namedColumn(projection, 'name_raw')}) END` }).from(owners).where(ne(owners.name, ''))
+  function ordering(capturedAt: SQLWrapper) {
+    const fields: Record<string, SQLWrapper> = {
+      ...versionFields(catalog, projection), capturedAt,
+      enterprise: enterpriseLabel,
+    }
+    return [...sorts.map(rule => ordered(fields[rule.field]!, rule.direction)), desc(capturedAt), desc(record.id)]
+  }
   const pageRows = tx.$with('page').as(matching(tx.select({
     recordId: current.recordId, id: version.id, latest: current.capturedAt,
   }).from(current).$dynamic())
-    .orderBy(desc(current.capturedAt), desc(record.id)).limit(pageSize).offset(offset))
+    .orderBy(...ordering(current.capturedAt)).limit(pageSize).offset(offset))
   const summary = recordSummary(tx, catalog)
   const matched = await tx.with(current, pageRows).select({
     recordId: record.id,
@@ -338,7 +358,7 @@ async function listRecords(tx: Reader, catalog: Catalog, filter: ArchiveFilter) 
     .innerJoin(version, eq(version.id, pageRows.id))
     .leftJoin(projection, eq(projection.versionId, version.id))
     .innerJoinLateral(summary, eq(record.id, record.id))
-    .orderBy(desc(pageRows.latest), desc(record.id))
+    .orderBy(...ordering(pageRows.latest))
   return {
     view: 'records' as const, page, pageSize, total: total!.total,
     rows: matched.map(({ recordId, platformKey, versionId, projectedVersion, latestObservationAt, summary }) => ({
@@ -356,7 +376,7 @@ function isolatedObservation(obs: ObservationTable) {
   return or(ne(obs.identityState, 'resolved'), ne(obs.contentState, 'verified'), isNull(obs.versionId))
 }
 
-async function listIsolated(tx: Reader, catalog: Catalog, filter: ArchiveFilter) {
+async function listIsolated(tx: Reader, catalog: Catalog, filter: ArchiveFilter, sorts: ArchiveSort[]) {
   const { page, pageSize, offset } = platformBusinessPage(filter)
   const base = { view: 'isolated' as const, page, pageSize }
   const recognized = catalog.interface === 'recognized_list'
@@ -389,6 +409,15 @@ async function listIsolated(tx: Reader, catalog: Catalog, filter: ArchiveFilter)
     .leftJoinLateral(current, eq(obs.id, obs.id)).leftJoin(enterprise, eq(enterprise.id, current.enterpriseId))
   const [result] = await query(tx.select({ total: count() }).from(obs).$dynamic()).where(criteria)
   const cells = Object.fromEntries(Object.entries(catalog.exact).map(([key, name]) => [key, sourceCell(obs, name)]))
+  const observationFields: Record<string, SQLWrapper[]> = {
+    relationId: [obs.publicId], capturedAt: [col.queriedAt], nameRaw: [original.nameRaw],
+    reason: [obs.identityState, obs.contentState],
+  }
+  for (const [field, cell] of Object.entries(cells)) {
+    observationFields[field] = [sourceStorageOrder(cell),
+      sourceNumeric(cell), sourceBytes(cell)]
+  }
+  const ordering = sorts.flatMap(rule => observationFields[rule.field]!.map(value => ordered(value, rule.direction)))
   const observations = await query(tx.select({
     relationId: obs.publicId, queryId: col.publicId, queriedAt: col.queriedAt, queryKey: col.queryKey, queryStatus: col.status,
     sequenceNo: obs.sequenceNo, identityState: obs.identityState, contentState: obs.contentState,
@@ -399,7 +428,7 @@ async function listIsolated(tx: Reader, catalog: Catalog, filter: ArchiveFilter)
     .leftJoin(original, and(eq(original.observationId, obs.id), eq(original.revision, 1)))
     .where(criteria)
     // Drizzle 0.45 cannot express explicit bytewise collation.
-    .orderBy(desc(sql`${col.queriedAt} COLLATE "C"`), desc(obs.publicId))
+    .orderBy(...ordering, desc(sql`${col.queriedAt} COLLATE "C"`), desc(obs.publicId))
     .limit(pageSize).offset(offset)
   return {
     ...base, total: result!.total,
@@ -412,9 +441,10 @@ async function listIsolated(tx: Reader, catalog: Catalog, filter: ArchiveFilter)
 
 export function listPostgresPlatformArchive(db: NodePgDatabase, source: Source, filter: ArchiveFilter) {
   const catalog = catalogs[source]
+  const sorts = parseArchiveSort(source, filter.view, filter.sort)
   return db.transaction(async tx => {
     await captureGate(tx, catalog)
-    return filter.view === 'records' ? listRecords(tx, catalog, filter) : listIsolated(tx, catalog, filter)
+    return filter.view === 'records' ? listRecords(tx, catalog, filter, sorts) : listIsolated(tx, catalog, filter, sorts)
   }, snapshot)
 }
 
@@ -422,9 +452,7 @@ async function readIsolatedOptions(tx: Reader, catalog: Catalog, option: string,
   const cell = sourceCell(observation, name)
   const storage = sourceStorageOrder(cell).as('storage')
   const bytes = sourceBytes(cell).as('bytes')
-  // PostgreSQL numeric retains order and equality before node-postgres turns the result into a JS number.
-  const numeric = sql<string | null>`CASE WHEN jsonb_typeof(${cell}) = 'number'
-    THEN (${cell} #>> '{}')::numeric END`.as('numeric_value')
+  const numeric = sourceNumeric(cell).as('numeric_value')
   const years = option === 'years'
   // SQLite trim() casts BLOBs to text when checking for an empty option.
   const nonempty = or(eq(storage.sql, 0), sql`encode(${bytes.sql}, 'hex') !~ '^(20)*$'`)

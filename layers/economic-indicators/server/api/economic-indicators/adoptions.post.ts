@@ -5,7 +5,7 @@ defineRouteMeta({ openAPI: {
   "tags": [
     "经济指标"
   ],
-  "summary": "采用指定版本的营收材料",
+  "summary": "采用指定版本的指标材料",
   "requestBody": {
     "required": true,
     "content": {
@@ -43,7 +43,7 @@ defineRouteMeta({ openAPI: {
   "description": "自动化通过 Bearer token 提交，页面通过同源浏览器校验提交。",
   "responses": {
     "201": {
-      "description": "采用指定版本的营收材料"
+      "description": "采用指定版本的指标材料"
     },
     "409": {
       "description": "当前采用记录已变化，请重新读取。"

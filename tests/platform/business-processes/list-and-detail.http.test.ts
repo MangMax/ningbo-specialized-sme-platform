@@ -108,6 +108,10 @@ it('filters by enterprise, 办理编号, explicit title scope, 事项, year, sta
   expect(keys).toEqual(['SQ-B-A', 'SQ-B-B'])
   expect(JSON.stringify(all)).not.toContain('UNEXPOSED_BUSINESS_RAW')
 
+  const sorted = await get('/api/platform/business-processes?sort=businessYear:desc,status:asc&pageSize=1')
+  expect(sorted.rows[0].record.platformKey).toBe('SQ-B-A')
+  const next = await get('/api/platform/business-processes?sort=businessYear:desc,status:asc&pageSize=1&page=2')
+  expect(next.rows[0].record.platformKey).toBe('SQ-B-B')
   const recordA = all.rows.find((row: any) => row.record.platformKey === 'SQ-B-A')
   expect(recordA).toMatchObject({
     kind: 'record',
