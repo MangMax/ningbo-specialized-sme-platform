@@ -224,8 +224,8 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
           <div class="flex flex-col gap-3">
             <div v-if="advancedOpen" class="flex flex-wrap items-center gap-2"><ReuseFilters /></div>
             <ReuseDates v-if="advancedOpen" />
-            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
-              @configure="configure" @reset="reset" @select-user="selectUser" />
+            <div class="self-start"><TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+              @configure="configure" @reset="reset" @select-user="selectUser" /></div>
             <RosterCurrentRosterExportEntry :title-code="title" />
           </div>
         </DisclosurePanel>
@@ -235,28 +235,20 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
 
       <p v-if="displayed?.uncertainTotal && displayed.request.params.recognitionFrom" class="text-muted-foreground border-b px-3 py-2 text-sm sm:px-4">另有 {{ displayed.uncertainTotal }} 家仅有年份精度，与所选时间部分重叠或缺少日期事实，未计入确定结果。</p>
       <TableLoadingStatus kind="ledger" :loading="isLoading" label="正在查询企业资格…" />
-      <div v-if="error && displayed && isNarrow" role="status" data-testid="table-failure-state" data-compact="true" class="flex items-start justify-between gap-2 border-b bg-muted/20 px-3 py-2">
-        <div class="min-w-0 text-sm">
-          <p class="font-medium" data-testid="table-failure-title">企业资格查询失败</p>
-          <details class="text-muted-foreground text-xs leading-5">
-            <summary class="cursor-pointer">保留第 {{ displayed.request.page }} 页 · 查看条件</summary>
-            <p class="max-h-24 overflow-auto [overflow-wrap:anywhere]">{{ failureDescription }}</p>
-          </details>
-        </div>
-        <Button variant="outline" size="sm" data-testid="table-retry" :disabled="isLoading" @click="refetch()">重新加载</Button>
-      </div>
-      <TableFailureState v-else-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败" :compact="Boolean(displayed)" :pending="isLoading" :description="failureDescription" @retry="refetch()" />
+      <TableFailureState v-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败"
+        :compact="Boolean(displayed)" :pending="isLoading" :description="failureDescription"
+        :summary="isNarrow && displayed ? `保留第 ${displayed.request.page} 页 · 查看条件` : undefined" @retry="refetch()" />
       <div v-if="!error || displayed" class="data-table-scroll hidden sm:block">
         <Table class="data-table min-w-[850px] table-fixed" aria-label="企业资格查询结果">
           <TableHeader><TableRow class="hover:bg-transparent">
             <RosterColumnHead v-for="field in visible" :key="field" :field="field" :label="columnLabels[field]" :rules="displayedRules"
-              :sortable="field !== 'history' && field !== 'detail'" :class="{ 'w-[34%]': field === 'history', 'w-[24%]': field === 'name' }" @sort="sortColumn(field)" />
+              :sortable="field !== 'history' && field !== 'detail'" :class="{ 'w-[34%]': field === 'history', 'w-[24%]': field === 'name', 'w-44': field === 'uscc', 'w-28': field === 'district' }" @sort="sortColumn(field)" />
           </TableRow></TableHeader>
           <TableBody>
             <TableRow v-for="row in rows" :key="row.enterpriseId">
               <template v-for="field in visible" :key="field">
                 <TableCell v-if="field === 'name'" class="align-top whitespace-normal break-words [overflow-wrap:anywhere]"><NuxtLink :to="detailUrl(row.enterpriseId)" class="hover:text-primary font-medium hover:underline">{{ row.name }}</NuxtLink><span v-if="row.aliases.length" class="text-muted-foreground mt-1 block text-xs">已确认曾用名：{{ row.aliases.join('、') }}</span></TableCell>
-                <TableCell v-if="field === 'uscc'" class="align-top break-all font-mono text-xs">{{ row.uscc ?? '未记录' }}</TableCell>
+                <TableCell v-if="field === 'uscc'" class="align-top whitespace-nowrap font-mono text-xs tabular-nums">{{ row.uscc ?? '未记录' }}</TableCell>
                 <TableCell v-if="field === 'district'" class="align-top">{{ row.district || '未记录' }}</TableCell>
                 <TableCell v-if="field === 'history'" class="align-top"><RosterCurrentQualificationTimeline :source="timelineAssessment(row)?.effectiveQualification?.source" :events="timelineAssessment(row)?.evidence" :inherited-from="selectedAssessment(row)?.effectiveQualification?.supportingTitle" :enterprise-id="row.enterpriseId" /></TableCell>
                 <TableCell v-if="field === 'detail'" class="align-top text-right"><Button as-child variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground size-7"><NuxtLink :to="detailUrl(row.enterpriseId)" :aria-label="`查看 ${row.name} 详情与出处`" title="查看详情与出处"><ChevronRight class="size-4" aria-hidden="true" /><span class="sr-only">查看详情与出处</span></NuxtLink></Button></TableCell>

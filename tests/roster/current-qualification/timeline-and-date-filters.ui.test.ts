@@ -63,6 +63,10 @@ it.each([false, true])('retains new-filter source identity and detail return par
   const {wrapper,router}=await setup(source, query => query.validYear === '2028', narrow)
   await router.replace({path:'/current-enterprises',query:{titleCode:'specialized_sme',recognitionFrom:'2023-01-01',recognitionTo:'2023-12-31',validYear:'2028',maintenanceYear:'2025',maintenanceBatch:'1'}})
   await flushPromises()
+  const failure = wrapper.get('[data-testid="table-failure-state"]')
+  expect(failure.attributes('aria-live')).toBe('polite')
+  expect(failure.attributes('aria-busy')).toBe('false')
+  if (narrow) expect(failure.get('summary').text()).toContain('保留第 2 页')
   expect(wrapper.text()).toContain('当前显示：专精特新中小企业；有效企业；认定时间：2024-01-01 至 2024-12-31；有效年份：2027；维护年份：2023 第 2 批')
   expect(wrapper.text()).toContain('请求目标：专精特新中小企业；有效企业；认定时间：2023-01-01 至 2023-12-31；有效年份：2028；维护年份：2025 第 1 批')
   const href=wrapper.get('[data-testid="current-enterprise-card"] a').attributes('href')!
