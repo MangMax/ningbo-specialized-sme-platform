@@ -52,10 +52,16 @@ export async function readPanoramaInSnapshot(tx: PostgresQualificationTransactio
   const ids = (window ? matches.slice((window.page - 1) * window.limit, window.page * window.limit) : matches).map(row => row.id)
   const result: PanoramaResult = { total: matches.length, uncertain, asOf, rows: [] }
   const displayedMetrics = metrics.filter(metric => fields.includes(metric))
+  // The lowest tier's candidate reader includes sources for every tier. Only assess
+  // candidate enterprises, but keep every matched enterprise in the export.
+  const candidates = !window && !qualifications && fields.includes('titles') && ids.length
+    ? new Set(await readPostgresCurrentCandidateIds(tx, 'innovative_sme')) : undefined
+  const displayedTitles = candidates
+    ? await readPostgresEffectiveQualificationsBatch(tx, ids.filter(id => candidates.has(id)), asOf) : qualifications
   // Keep export hydration bounded as well. All batches use this caller's snapshot.
   for (let start = 0; start < ids.length; start += 500) {
     const block = ids.slice(start, start + 500)
-    const effective = qualifications ?? (fields.includes('titles') ? await readPostgresEffectiveQualificationsBatch(tx, block, asOf) : undefined)
+    const effective = displayedTitles ?? (fields.includes('titles') ? await readPostgresEffectiveQualificationsBatch(tx, block, asOf) : undefined)
     const profiles = await tx.select({ id: enterprise.id, name: enterprise.name, uscc: enterprise.usccNorm, district })
       .from(enterprise).leftJoin(enterpriseDirectory, eq(enterpriseDirectory.enterpriseId, enterprise.id))
       .leftJoin(enterpriseRegion, eq(enterpriseRegion.code, enterpriseDirectory.districtCode)).where(inArray(enterprise.id, block))

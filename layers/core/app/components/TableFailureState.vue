@@ -3,6 +3,8 @@ import { CircleAlert, RefreshCw } from '@lucide/vue'
 import { Button } from '#core/app/components/ui/button'
 
 withDefaults(defineProps<{
+  retryLabel?: string
+  pendingLabel?: string
   title: string
   compact?: boolean
   pending?: boolean
@@ -44,7 +46,7 @@ defineEmits<{ retry: [] }>()
         @click="$emit('retry')"
       >
         <RefreshCw class="size-3.5" :class="pending ? 'animate-spin [animation-timing-function:var(--ease-snap)] motion-reduce:animate-none' : ''" aria-hidden="true" />
-        {{ pending ? '正在重试' : '重新加载' }}
+        {{ pending ? (pendingLabel ?? '正在重试') : (retryLabel ?? '重新加载') }}
       </Button>
     </div>
   </div>
