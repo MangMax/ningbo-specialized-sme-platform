@@ -8,7 +8,12 @@ import { requireApiToken } from '#core/server/utils/api-guard'
 const id = z.number().int().positive().safe()
 const scope = z.strictObject({ enterpriseId: id, metric: z.enum(metrics), year: z.number().int().min(1000).max(9999), basis: label })
 export const scopeQuery = scope.extend({ enterpriseId: z.coerce.number().pipe(id), year: z.coerce.number().pipe(scope.shape.year) })
-export const paging = scopeQuery.partial().extend({ page: z.coerce.number().int().min(1).max(10000000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) })
+const decimalBound = z.string().trim().max(100).regex(/^-?\d+(\.\d+)?$/).optional()
+export const paging = scopeQuery.partial().extend({
+  name: label.optional(), kind: z.enum(['exact', 'interval', 'missing', 'unavailable']).optional(),
+  min: decimalBound, max: decimalBound, sort: z.string().max(200).optional(),
+  page: z.coerce.number().int().min(1).max(10000000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25),
+}).refine(q => q.metric || (q.min === undefined && q.max === undefined), '按数值筛选须先选择指标。')
 export const adoptionInput = z.strictObject({ valueId: id, predecessorId: id.nullable(), actor: label, reason: label })
 export const valueInput = numericFields.safeExtend({ ...scope.shape, metric: z.literal('revenue'), material: label })
 const calculated = z.strictObject({ metric: z.literal('rdRatio'), calculate: z.literal(true) })

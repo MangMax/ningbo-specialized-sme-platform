@@ -114,6 +114,7 @@ layers/core/server/utils/task-center-events.ts	Lagd6BSSVubIkv-zSxzdXpjlRp6bEHLP4
 layers/core/server/utils/task-center-events.ts	I30TKLnONzsBKhsE4UEz9vr5yBwA3vtBQn_uPardjyCc	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	C95VW2bZjCNwzbOXz1g0pNVJROWwf16ytRwhoS2HhNv4	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
+layers/economic-indicators/server/utils/adopted-list.ts	T4S7AfAN15EDSlLx5VonePk2xSncq3B4AZvCC8YJnFRg,T-0O7LyFP3ccy0uxzNsUkcSAXiuY7BHl9u43JlayVVqw,TDiFGQy-kLyK7Kv-9urTM4pwIaeWuqTd5h0vUW1NOU2U,T_HuqQZVsO13JQo7iVCOH712bovOHw9bkmBu6LoyhUjk	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
 layers/economic-indicators/server/utils/indicator-store.ts	TI2jBAWtKk2I0XISZs-J2IW_k3WNChCsRDW27oVBVF4U	Drizzle 无事务级范围 advisory lock 构造器，首次采用时没有可锁定的决定行。
 layers/lead-lists/server/utils/postgres-version-reads.ts	TcY-9LkSmGJlX3doJI-Uar9iGrxg5YWgYi8Yd8jTLhiQ	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/lead-lists/server/utils/postgres-version-reads.ts	Tm1V0jrH7pbhIH6hwKZamRYkaVYQzYGNLu6AyWoAq1nU	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
