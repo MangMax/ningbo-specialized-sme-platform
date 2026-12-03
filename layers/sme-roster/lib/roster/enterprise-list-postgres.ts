@@ -7,6 +7,7 @@ import { differenceReason, rosterAnnouncementIntake, rosterAnnouncementMember, r
 import type { FormalValidity } from '../../../../db/record-event-formal-validity'
 import { normalizeName, normalizeUscc } from '../domain'
 import { DIFFERENCE_STATUS_ORDER, TITLE_ORDER } from '../labels'
+import { readOrder, ledgerOrderFields, type OrderRule } from './table-order'
 import { compareEnterpriseSelection, type EnterpriseSelection } from './enterprise-selection'
 import { isPageCapable } from './evidence-page'
 import { projectRosterEnterprisePage, rosterPageOf, type RosterCounts, type RosterEnterpriseFilter, type RosterEnterprisesResult } from './enterprise-roster-projection'
@@ -76,14 +77,15 @@ export async function formerPlatformMembers(db: Reader) {
   return historical.difference(latest)
 }
 
-async function readCandidates(db: Reader, filter: RosterEnterpriseFilter) {
+async function readCandidates(db: Reader, filter: RosterEnterpriseFilter, order?: OrderRule<typeof ledgerOrderFields[number]>[]) {
   const searchIds = await searchEnterpriseIds(db, filter.q)
   const districtFallback = db.select({ district: record.district }).from(record)
     .where(and(eq(record.enterpriseId, enterprise.id), isNotNull(record.district), ne(record.district, '')))
     .orderBy(record.id).limit(1)
+  const effectiveDistrict = coalesce<string | null>(sql`nullif(${enterprise.district}, '')`, districtFallback)
   const district = filter.district
   const districtMatch = district ? (district.includes('\0') || !district.isWellFormed()
-    ? inArray(enterprise.district, []) : eq(coalesce<string>(sql`nullif(${enterprise.district}, '')`, districtFallback), district)) : undefined
+    ? inArray(enterprise.district, []) : eq(effectiveDistrict, district)) : undefined
   const scope = db.$with('scope').as(db.select({ id: enterprise.id }).from(enterprise).where(and(
     currentIdentity(db),
     or(
@@ -193,6 +195,8 @@ async function readCandidates(db: Reader, filter: RosterEnterpriseFilter) {
   const statuses = (filter.diffStatus ?? []).filter(status => status !== 'none' && !status.includes('\0'))
   const rows = await db.with(scope, facts, history, explanations, derived, coordinates, ranked, explained).select({
     id: enterprise.id, name: enterprise.name, year: history.firstYear,
+    district: order?.some(rule => rule.field === 'district') ? effectiveDistrict : enterprise.district,
+    uscc: enterprise.usccNorm,
     rank: coalesce<number>(history.titleRank, TITLE_ORDER.length).mapWith(Number),
     titles: coalesce<string[]>(history.titles, sql.param([])),
     recognitionPairs: coalesce<number>(history.recognitionPairs, 0).mapWith(Number),
@@ -235,7 +239,8 @@ function readPostgresRosterRows(db: NodePgDatabase, filter: RosterEnterpriseFilt
   return db.transaction(async tx => {
     const counts: RosterCounts = { total: 0, titlePairs: 0, recognitionPairs: 0, differences: 0,
       titles: Object.fromEntries(TITLE_ORDER.map(title => [title, 0])) }
-    const candidates = await readCandidates(tx, filter)
+    const order = readOrder(filter.sorts, ledgerOrderFields)
+    const candidates = await readCandidates(tx, filter, order)
     const former = candidates.some(candidate => candidate.recordCount && !candidate.official) ? await formerPlatformMembers(tx) : new Set<number>()
     const selected: EnterpriseSelection[] = []
     for (const candidate of candidates) {
@@ -250,7 +255,7 @@ function readPostgresRosterRows(db: NodePgDatabase, filter: RosterEnterpriseFilt
       }
       selected.push({ ...candidate, state })
     }
-    selected.sort((a,b) => compareEnterpriseSelection(filter.sort, a, b))
+    selected.sort((a,b) => compareEnterpriseSelection(filter.sort, a, b, order))
     const current = paging ? selected.slice((paging.page - 1) * paging.pageSize, paging.page * paging.pageSize) : selected
     if (!current.length) return { rows: [], counts }
     const ids = current.map(row => row.id)

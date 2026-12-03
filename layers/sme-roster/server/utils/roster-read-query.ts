@@ -31,6 +31,7 @@ import {
   ROSTER_DIFFERENCE_FILTER_VALUES,
   ROSTER_ENTERPRISE_SORTS,
 } from '../../lib/roster/ledger-contract'
+import { readOrder, ledgerOrderFields } from '../../lib/roster/table-order'
 import type { RosterEnterpriseSort } from '../../lib/roster/ledger-contract'
 
 /** 取单值字符串参数(数组取第一个),空串当「没给」。 */
@@ -123,6 +124,7 @@ export function parseRecordQuery(query: Record<string, unknown>): RecordQuery {
 /** §7.1 总表的筛选参数。 */
 export function parseRosterEnterpriseQuery(query: Record<string, unknown>): RosterEnterpriseFilter {
   const title = knownOrThrow(parseCsvQuery(query.title), TITLE_ORDER, 'title')
+  if (query.sorts !== undefined && !readOrder(query.sorts, ledgerOrderFields)) throw createError({ statusCode: 400, statusMessage: 'Invalid roster sorts' })
   const rosterState = strParam(query.rosterState)
   if (rosterState != null && !(ROSTER_STATE_VALUES as readonly string[]).includes(rosterState)) {
     throw createError({
@@ -152,6 +154,7 @@ export function parseRosterEnterpriseQuery(query: Record<string, unknown>): Rost
       'firstStatus',
     ),
     diffStatus,
+    ...(query.sorts ? { sorts: String(query.sorts) } : {}),
     sort: sortParam(query.sort),
     page: intParam(query.page, 1),
     pageSize: intParam(query.pageSize, 50),

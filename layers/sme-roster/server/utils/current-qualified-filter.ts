@@ -1,3 +1,4 @@
+import { currentOrderFields, readOrder } from '../../lib/roster/table-order'
 import { z } from 'zod'
 import { CURRENT_TITLES } from '../../lib/roster/current-titles'
 
@@ -11,6 +12,7 @@ export const currentQualifiedFilterSchema = z.strictObject({
   validYear: z.number().int().min(1000).max(9999).optional(),
   maintenanceYear: z.number().int().min(1000).max(9999).optional(),
   maintenanceBatch: z.number().int().min(1).max(15).optional(),
+  sorts: z.string().refine(value => !!readOrder(value, currentOrderFields)).optional(),
   sort: z.enum(['id_asc', 'name_asc', 'name_desc']).optional(),
   page: z.number().int().min(1).max(1_000_000).optional(),
   pageSize: z.number().int().min(1).max(200).optional(),

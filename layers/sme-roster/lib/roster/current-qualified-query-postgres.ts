@@ -10,7 +10,7 @@ export function listPostgresCurrentQualified(db: NodePgDatabase, filter: Current
     const title = filter.titleCode
     const readPlatform = createPostgresPlatformQualificationReader(tx)
     const page = createCurrentQualifiedPage(filter, new Date(asOf).toISOString())
-    const ids = await readPostgresCurrentCandidateIds(tx, title, filter.sort)
+    const ids = await readPostgresCurrentCandidateIds(tx, title, filter.sort, filter.sorts)
     for (const block of currentCandidateIdBlocks(ids)) {
       const results = await readPostgresCurrentFilterBatch(tx, block, title, asOf, readPlatform)
       for (const id of block) {

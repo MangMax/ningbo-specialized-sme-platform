@@ -157,6 +157,7 @@ export interface RosterEnterpriseFilter {
   /** 差异状态或可见差异原因(多值);`none` 表示没有差异记录。 */
   diffStatus?: string[]
   /** 总表排序(RL-20)。 */
+  sorts?: string
   sort?: RosterEnterpriseSort
   page?: number
   pageSize?: number
