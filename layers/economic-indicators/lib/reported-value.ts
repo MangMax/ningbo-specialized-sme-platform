@@ -3,7 +3,7 @@ import { metrics, unitsFor } from './metrics'
 
 export const label = z.string().trim().min(1).max(500)
 const decimal = /^-?\d+(\.\d+)?$/
-const amount = z.string().max(100).regex(decimal, '请输入十进制金额').nullish()
+const amount = z.string().trim().max(100).regex(decimal, '请输入十进制金额').nullish()
 const valueFields = { locator: label, unit: label, originalValue: z.string().max(2000).nullish(), amount, lower: amount, upper: amount }
 export const numericFields = z.strictObject(valueFields)
   .refine(v => v.amount == null || (v.lower == null && v.upper == null),
