@@ -139,6 +139,22 @@ describe('申报记录页面', () => {
     } finally { returned.unmount(); history.replaceState(null, '') }
   })
 
+  it('clears an unsuccessful search from the empty result and restores records', async () => {
+    fetch.mockImplementation(async (_url, { query }) => query.q
+      ? { ...response, rows: [], total: 0 } : response)
+    const view = mountPage()
+    try {
+      await flushPromises()
+      await view.get('input[aria-label="企业名称或信用代码"]').setValue('无匹配企业')
+      await vi.advanceTimersByTimeAsync(300)
+      await flushPromises()
+      await view.get('[data-slot="empty"] button').trigger('click')
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query.q).toBeUndefined()
+      expect(view.find('tr[data-record-id]').exists()).toBe(true)
+    } finally { view.unmount() }
+  })
+
   it('shows a distinct empty state without inventing records', async () => {
     fetch.mockResolvedValue({ ...response, rows: [], total: 0 })
     const view = mountPage()
