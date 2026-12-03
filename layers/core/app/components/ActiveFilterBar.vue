@@ -13,6 +13,7 @@ import FilterChip from './FilterChip.vue'
 const props = withDefaults(
   defineProps<{
     items: readonly { key: string; label: string; removeLabel?: string }[]
+    compact?: boolean
     clearLabel?: string
     /** 生效条件达到这个数量才出现整体清除按钮。 */
     showClearMin?: number
@@ -36,10 +37,12 @@ const showClear = computed(() => props.items.length >= props.showClearMin)
     role="group"
     :aria-label="ariaLabel"
     class="flex min-w-0 flex-wrap items-center gap-1.5"
+    :class="compact && 'max-sm:flex-nowrap max-sm:overflow-x-auto'"
   >
     <TransitionGroup
       tag="div"
       class="flex min-w-0 flex-wrap items-center gap-1.5"
+      :class="compact && 'max-sm:shrink-0 max-sm:flex-nowrap'"
       enter-active-class="transition duration-150 ease-snap motion-reduce:transition-none"
       enter-from-class="scale-90 opacity-0"
       leave-active-class="transition duration-100 ease-snap motion-reduce:transition-none"
