@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { parseSort, rowSortFields } from './table-sort'
+
 const text = (max: number) => z.string().trim().min(1).max(max).refine(value => value.isWellFormed() && !value.includes('\0'))
 export const leadListId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 const sourceRow = z.strictObject({
@@ -32,6 +34,12 @@ export const versionInput = z.strictObject({
 })
 export const appendInput = z.strictObject({ sources: z.array(source).min(1).max(50).superRefine(validateBatch) })
 export const detailQuery = z.strictObject({
+  sort: z.string().transform((raw, ctx) => {
+    const rules = parseSort(raw, rowSortFields)
+    if (rules) return rules
+    ctx.addIssue({ code: 'custom', message: '名单行排序无效' })
+    return z.NEVER
+  }).optional(),
   page: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(25),
   sourceId: z.coerce.number().pipe(leadListId).optional(),
