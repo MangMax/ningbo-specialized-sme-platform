@@ -209,7 +209,7 @@ function restoreSourceFocus() {
   <WorkspacePage title="企业基础库">
     <DataTableCard
       toolbar-label="企业列表筛选与操作"
-      toolbar-class="@container/enterprise-filters flex flex-col gap-3"
+      toolbar-class="@container/enterprise-filters flex flex-col gap-1.5 px-2 py-2 sm:gap-2 sm:px-4"
       :body-busy="isLoading"
     >
       <template #toolbar>
@@ -219,9 +219,9 @@ function restoreSourceFocus() {
           @apply="applyFilters" @retry-regions="retryRegions()" @retry-industries="retryIndustries()"
         >
           <template #quick-search>
-            <form aria-label="快速查询企业" class="flex min-w-0 flex-1 grow basis-60 items-center gap-2 @min-[36rem]/enterprise-filters:max-w-96" @submit.prevent="applySearch">
+            <form aria-label="快速查询企业" class="flex min-w-0 flex-1 items-center gap-2 @min-[36rem]/enterprise-filters:max-w-96" @submit.prevent="applySearch">
               <Input id="enterprise-library-search" v-model="draft" size="sm" maxlength="500" class="min-w-0" aria-label="企业名称或统一社会信用代码" placeholder="企业名称或完整信用代码" />
-              <Button type="submit" size="sm"><Search class="size-4" aria-hidden="true" />查询</Button>
+              <Button type="submit" size="sm" aria-label="查询" title="查询"><Search class="size-4" aria-hidden="true" /><span class="hidden sm:inline">查询</span></Button>
             </form>
           </template>
           <template #columns>
@@ -229,8 +229,8 @@ function restoreSourceFocus() {
               :required-fields="['name']" @select-user="selectUser" @configure="configure" @reset="resetColumns" />
           </template>
         </EnterpriseLibraryFiltersPanel>
-        <ActiveFilterBar :items="filterChips" :show-clear-min="2" @remove="key => removeFilter(key as keyof EnterpriseLibraryFilters)" @clear="reset" />
-        <ActiveFilterBar :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
+        <ActiveFilterBar compact :items="filterChips" :show-clear-min="2" @remove="key => removeFilter(key as keyof EnterpriseLibraryFilters)" @clear="reset" />
+        <ActiveFilterBar compact :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
           @remove="key => removeSort(key as EnterpriseLibrarySortField)" @clear="clearSort" />
       </template>
 

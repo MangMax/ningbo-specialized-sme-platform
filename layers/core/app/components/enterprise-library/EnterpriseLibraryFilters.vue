@@ -96,16 +96,20 @@ function apply() {
       <slot name="columns" />
     </div>
     <CollapsibleContent>
-      <form aria-label="企业筛选与排序" class="mt-3 min-w-0 overflow-hidden rounded-md border bg-card" @submit.prevent="apply">
+      <form aria-label="企业筛选与排序" class="mt-1.5 min-w-0 sm:mt-3 overflow-hidden rounded-md border bg-card" @submit.prevent="apply">
         <Tabs v-model="tab" class="flex min-w-0 flex-col gap-0">
-          <div class="border-b px-3 py-2">
-            <TabsList class="grid w-full max-w-56 grid-cols-2" aria-label="企业列表设置">
+          <div class="flex flex-wrap items-center gap-2 border-b px-2 py-1.5 sm:px-3">
+            <TabsList class="grid min-w-0 grow max-w-56 grid-cols-2" aria-label="企业列表设置">
               <TabsTrigger value="filters">筛选</TabsTrigger>
               <TabsTrigger value="sort">排序</TabsTrigger>
             </TabsList>
+            <div class="ml-auto flex items-center gap-1">
+              <Button variant="ghost" size="sm" type="button" @click="reset">{{ tab === 'sort' ? '清除排序' : '清除筛选' }}</Button>
+              <Button size="sm" type="submit">应用</Button>
+            </div>
           </div>
-          <TabsContent value="filters" class="max-h-[min(38dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain p-3">
-            <FieldGroup class="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 @min-[42rem]/enterprise-filters:grid-cols-4">
+          <TabsContent value="filters" class="max-h-[min(22dvh,12rem)] sm:max-h-[min(38dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain p-3">
+            <FieldGroup class="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 @min-[42rem]/enterprise-filters:grid-cols-4">
               <Field v-for="item in textFields" :key="item.key" class="min-w-0 gap-1.5">
                 <FieldLabel :for="`enterprise-filter-${item.key}`" class="text-muted-foreground text-xs">{{ item.label }}</FieldLabel>
                 <Input
@@ -118,14 +122,14 @@ function apply() {
               </Field>
               <TableFailureState v-if="regionsError" class="col-span-full" title="区划字典暂时无法加载" compact @retry="emit('retryRegions')" />
               <TableFailureState v-if="industriesError" class="col-span-full" title="行业字典暂时无法加载" compact @retry="emit('retryIndustries')" />
-              <Field class="col-span-full min-w-0 gap-1.5 @min-[30rem]/enterprise-filters:col-span-1">
+              <Field class="min-w-0 gap-1.5">
                 <FieldLabel for="enterprise-filter-region" class="text-muted-foreground text-xs">区划</FieldLabel>
                 <EnterpriseDictionaryCascade
                   id="enterprise-filter-region" v-model="region" size="sm" label="区划" kind="region" :entries="regions"
                   empty-label="不限" parent-label="按此区县筛选"
                 />
               </Field>
-              <Field class="col-span-full min-w-0 gap-1.5 @min-[30rem]/enterprise-filters:col-span-1">
+              <Field class="min-w-0 gap-1.5">
                 <FieldLabel for="enterprise-filter-industry" class="text-muted-foreground text-xs">行业</FieldLabel>
                 <EnterpriseDictionaryCascade
                   id="enterprise-filter-industry" v-model="industry" size="sm" label="行业" kind="industry" :entries="industries"
@@ -134,14 +138,10 @@ function apply() {
               </Field>
             </FieldGroup>
           </TabsContent>
-          <TabsContent value="sort" class="max-h-[min(38dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain p-3">
+          <TabsContent value="sort" class="max-h-[min(22dvh,12rem)] sm:max-h-[min(38dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain p-3">
             <TableSortRules v-model="sorts" :fields="enterpriseLibrarySortFields" :labels="enterpriseLibraryColumnLabels" />
           </TabsContent>
         </Tabs>
-        <div class="flex items-center justify-end gap-2 border-t px-3 py-2">
-          <Button variant="ghost" size="sm" type="button" @click="reset">{{ tab === 'sort' ? '清除排序' : '清除筛选' }}</Button>
-          <Button size="sm" type="submit">应用</Button>
-        </div>
       </form>
     </CollapsibleContent>
   </Collapsible>
