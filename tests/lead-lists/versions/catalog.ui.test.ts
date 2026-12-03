@@ -275,3 +275,15 @@ it('sorts the whole filtered catalog before pagination and keeps the order on re
     expect(ids()).toEqual(['3'])
   } finally { view.unmount() }
 })
+
+it('offers only applicable columns for a single-original version', async () => {
+  const { view } = await render('/lead-lists?version=1')
+  try {
+    const toolbar = view.get('[aria-label="名单企业"]').element.closest('.paginated-table-card')!
+    toolbar.querySelector<HTMLButtonElement>('button[aria-label="配置列"]')!.click()
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[role="checkbox"][aria-label="企业名称"]')).toBeTruthy()
+    expect(dialog.querySelector('[role="checkbox"][aria-label="来源原件"]')).toBeNull()
+  } finally { view.unmount() }
+})

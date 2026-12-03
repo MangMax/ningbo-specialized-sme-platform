@@ -55,9 +55,9 @@ function choose() {
       <Button variant="outline" :disabled="busy">查询</Button>
     </form>
     <p v-if="busy" role="status">正在查询企业…</p>
-    <TableFailureState v-if="failed" compact title="企业查询失败" @retry="search" />
+    <TableFailureState v-if="failed" :compact="!!rows.length" :description="rows.length ? '已保留上次查询的企业。' : '请重新查询企业。'" title="企业查询失败" @retry="search" />
     <div class="mb-4 grid max-h-48 gap-1 overflow-auto">
-      <Button v-for="row in rows" :key="row.id" type="button" :variant="selected?.id === row.id ? 'secondary' : 'ghost'" class="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal py-2 text-left" :disabled="busy || failed" @click="selected = row"><span class="break-all">{{ row.name }}</span><span v-if="row.uscc" class="break-all text-xs text-muted-foreground">{{ row.uscc }}</span></Button>
+      <Button v-for="row in rows" :key="row.id" type="button" :aria-pressed="selected?.id === row.id" :variant="selected?.id === row.id ? 'secondary' : 'ghost'" class="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal py-2 text-left" :disabled="busy || failed" @click="selected = row"><span class="break-all">{{ row.name }}</span><span v-if="row.uscc" class="break-all text-xs text-muted-foreground">{{ row.uscc }}</span></Button>
       <p v-if="searched && !rows.length" class="text-sm text-muted-foreground">未找到匹配企业</p>
     </div>
     <form id="indicator-scope" @submit.prevent="choose">
