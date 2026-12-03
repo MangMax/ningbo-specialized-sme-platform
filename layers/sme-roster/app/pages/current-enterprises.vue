@@ -13,7 +13,7 @@ import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import RosterOrderPanel from '#sme-roster/app/components/RosterOrderPanel.vue'
 import RosterColumnHead from '#sme-roster/app/components/RosterColumnHead.vue'
-import { currentOrderFields, describeOrder, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
+import { currentOrderFields, currentTableOrder, describeOrder, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
@@ -43,7 +43,7 @@ const columns = ['name', 'uscc', 'district', 'history', 'detail'] as const
 const columnLabels = { name: '企业名称', uscc: '统一社会信用代码', district: '区县', history: '认定与复核', detail: '详情与出处' }
 const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns('current-enterprises', columns, ['name'])
 const rules = computed({
-  get: () => readOrder(route.query.sorts, currentOrderFields) ?? [],
+  get: () => currentTableOrder(route.query.sorts, route.query.sort),
   set: value => update({ sorts: writeOrder(value) || undefined, sort: undefined, page: undefined }),
 })
 function sortColumn(field: typeof columns[number]) {
@@ -86,7 +86,7 @@ const sortModel = computed({ get: () => sort.value, set: (value: string) => upda
 const validYearModel = computed({ get: () => validYear.value || 'all', set: (value: string) => update({ validYear: value === 'all' ? undefined : value, page: undefined }) })
 const maintenanceYearModel = computed({ get: () => maintenanceYear.value || 'all', set: (value: string) => update({ maintenanceYear: value === 'all' ? undefined : value, maintenanceBatch: undefined, page: undefined }) })
 const maintenanceBatchModel = computed({ get: () => maintenanceBatch.value || 'all', set: (value: string) => update({ maintenanceBatch: value === 'all' ? undefined : value, page: undefined }) })
-const params = computed(() => ({ titleCode: title.value, status: status.value, q: q.value || undefined, district: district.value || undefined, recognitionFrom: recognitionFrom.value || undefined, recognitionTo: recognitionTo.value || undefined, validYear: validYear.value || undefined, maintenanceYear: maintenanceYear.value || undefined, maintenanceBatch: maintenanceBatch.value || undefined, sort: sort.value, sorts: writeOrder(rules.value) || undefined, page: page.value, pageSize: pageSize.value }))
+const params = computed(() => ({ titleCode: title.value, status: status.value, q: q.value || undefined, district: district.value || undefined, recognitionFrom: recognitionFrom.value || undefined, recognitionTo: recognitionTo.value || undefined, validYear: validYear.value || undefined, maintenanceYear: maintenanceYear.value || undefined, maintenanceBatch: maintenanceBatch.value || undefined, sort: sort.value, sorts: readOrder(route.query.sorts, currentOrderFields) ? one(route.query.sorts) : undefined, page: page.value, pageSize: pageSize.value }))
 const activeRequest = computed(() => captureQueryRequest('current-qualified', params.value))
 // Older responses may lack the additive extension; absence is not a pending census.
 type Result = Omit<CurrentQualifiedResult, 'responseVersion' | 'publishedPending'> & Partial<Pick<CurrentQualifiedResult, 'responseVersion' | 'publishedPending'>> & { request: typeof activeRequest.value }
@@ -102,7 +102,7 @@ const { data, isLoading, error, refetch } = useQuery<Result>({
   placeholderData: previous => previous,
 })
 const { displayed, paginationDisabled } = useRetainedQuerySnapshot(data, isLoading, error, activeRequest)
-const displayedRules = computed(() => readOrder(displayed.value?.request.params.sorts, currentOrderFields) ?? [])
+const displayedRules = computed(() => currentTableOrder(displayed.value?.request.params.sorts, displayed.value?.request.params.sort))
 const rows = computed(() => displayed.value?.rows ?? [])
 const selectedAssessment = (row: CurrentRow) => row.qualificationAssessment?.titles.find(item => item.titleCode === displayed.value?.request.params.titleCode)
 const timelineAssessment = (row: CurrentRow) => {
@@ -186,7 +186,7 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
         <SelectTrigger size="sm" class="bg-card w-36 shadow-none" aria-label="按维护批次筛选"><SelectValue placeholder="全部维护批次" /></SelectTrigger>
         <SelectContent><SelectGroup><SelectItem value="all">全部维护批次</SelectItem><SelectItem v-for="batch in batchOptions" :key="batch" :value="String(batch)">第 {{ batch }} 批</SelectItem></SelectGroup></SelectContent>
       </Select>
-      <Select v-if="!rules.length" v-model="sortModel">
+      <Select v-if="!readOrder(route.query.sorts, currentOrderFields)" v-model="sortModel">
         <SelectTrigger size="sm" class="bg-card w-48 shadow-none" aria-label="排序方式"><SelectValue>排序：{{ sortLabels[sort] }}</SelectValue></SelectTrigger>
         <SelectContent><SelectGroup><SelectItem value="id_asc">稳定企业标识</SelectItem><SelectItem value="name_asc">企业名称升序</SelectItem><SelectItem value="name_desc">企业名称降序</SelectItem></SelectGroup></SelectContent>
       </Select>

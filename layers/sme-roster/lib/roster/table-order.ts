@@ -28,3 +28,13 @@ export function toggleOrder<Field extends string>(rules: OrderRule<Field>[], fie
     ? rules.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
     : [...rules, { field, direction: 'asc' }]
 }
+
+export function currentTableOrder(sorts: unknown, preset: unknown): OrderRule<typeof currentOrderFields[number]>[] {
+  return readOrder(sorts, currentOrderFields) ?? (preset === 'name_asc' || preset === 'name_desc'
+    ? [{ field: 'name', direction: preset === 'name_desc' ? 'desc' : 'asc' }] : [])
+}
+
+export function ledgerTableOrder(sorts: unknown, preset: unknown): OrderRule<typeof ledgerOrderFields[number]>[] {
+  return readOrder(sorts, ledgerOrderFields) ?? (preset === 'name' || preset === 'title'
+    ? [{ field: preset, direction: 'asc' }] : [])
+}

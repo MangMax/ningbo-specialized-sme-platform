@@ -18,6 +18,6 @@ const items = computed(() => rules.value.map((rule, index) => ({
   <DisclosurePanel compact :heading-level="2" title="多级排序">
     <TableSortRules v-model="rules" :fields="fields" :labels="orderLabels" />
   </DisclosurePanel>
-  <ActiveFilterBar :items="items" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
+  <ActiveFilterBar compact :items="items" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
     @remove="field => rules = rules.filter(rule => rule.field !== field)" @clear="rules = []" />
 </template>

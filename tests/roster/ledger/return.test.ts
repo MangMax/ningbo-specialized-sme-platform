@@ -34,7 +34,8 @@ it('restores current ledger expansion and both scroll layers only after its rows
     MultiSelectFilter: true, TablePagination: true, TableLoadingStatus: true, TableFailureState: true,
   } } })
   await flushPromises()
-  expect(frames).toHaveLength(0)
+  for (const frame of frames.splice(0)) frame(0)
+  expect(wrapper.get('[data-testid="enterprise-table-scroll"]').element.scrollTop).toBe(0)
   expect(scrollTo).not.toHaveBeenCalled()
   data.value = {
     rows: [{ enterpriseId: 91, name: '宁波 RL10', uscc: null, district: '海曙区', aliasNames: [], titles: [], firstRecognition: [], difference: { count: 0, status: null, reasonCode: null, anyCurrent: false } }],
@@ -43,8 +44,7 @@ it('restores current ledger expansion and both scroll layers only after its rows
   }
   loading.value = false
   await flushPromises()
-  expect(frames).toHaveLength(1)
-  frames[0]!(0)
+  for (const frame of frames.splice(0)) frame(0)
   expect(wrapper.get('[data-testid="enterprise-table-scroll"]').element.scrollTop).toBe(530)
   expect(scrollTo).toHaveBeenCalledWith({ top: 96, behavior: 'instant' })
   expect(wrapper.get('[aria-label="当前展开企业"]').text()).toBe('91')

@@ -40,7 +40,7 @@ import RosterEnterpriseListTable, {
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import RosterOrderPanel from '#sme-roster/app/components/RosterOrderPanel.vue'
-import { ledgerOrderFields, orderLabels, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
+import { ledgerOrderFields, ledgerTableOrder, orderLabels, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
@@ -94,7 +94,7 @@ const columns = ['name', 'title', 'uscc', 'district'] as const
 const columnLabels = { ...orderLabels, title: '称号 · 年份批次' }
 const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns('roster', columns, ['name'])
 const rules = computed({
-  get: () => readOrder(state.value.sorts, ledgerOrderFields) ?? [],
+  get: () => ledgerTableOrder(state.value.sorts, state.value.sort),
   set: value => { state.value = { ...state.value, sort: DEFAULT_SORT, sorts: writeOrder(value) || undefined } },
 })
 function sortColumn(field: typeof columns[number]) { rules.value = toggleOrder(rules.value, field) }
@@ -190,7 +190,7 @@ const listQuery = computed(() => ({
   page: page.value,
   pageSize: pageSize.value,
 }))
-type LedgerListQueryParams = typeof listQuery.value & { sorts?: string }
+type LedgerListQueryParams = typeof listQuery.value & { sorts?: string; sort?: string }
 type LedgerListQueryResult = {
   rows: EnterpriseListRow[]
   counts: Counts
@@ -221,7 +221,7 @@ const {
   paginationDisabled,
   failureDescription,
 } = useRetainedQuerySnapshot<LedgerListQueryParams, LedgerListQueryResult>(data, isLoading, error, activeRequest)
-const displayedRules = computed(() => readOrder(displayedResult.value?.request.params.sorts, ledgerOrderFields) ?? [])
+const displayedRules = computed(() => ledgerTableOrder(displayedResult.value?.request.params.sorts, displayedResult.value?.request.params.sort))
 const rows = computed<EnterpriseListRow[]>(() => displayedResult.value?.rows ?? [])
 const returnRowsReady = computed(() => !isLoading.value && (displayedResult.value?.request.key === activeRequestKey.value || error.value != null))
 useEvidencePreviewScrollRestore(returnRowsReady)
@@ -444,7 +444,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
         summary-prefix="首次认定"
         class="w-32 shadow-none"
       />
-      <Select v-if="!rules.length" v-model="sortModel">
+      <Select v-if="!state.sorts" v-model="sortModel">
         <SelectTrigger
           size="sm"
           class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-32 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
