@@ -30,7 +30,7 @@ layers/sme-roster/server/utils/platform-archive-postgres.ts	TaUTFvnZ4CzF8QefBoya
 layers/sme-roster/server/utils/task-center-route.ts	T_SE9ykJYL-Uo1edm9UbBDVe0mXi58Jktfkz9dbo0BUA
 layers/sme-roster/server/utils/title-cycle-disposition-postgres.ts	TO6xZrN6KhNwpjxMxcc5m7CETyiGh8c8_SgPNy5Sg6Iw
 # Justified exceptions: the optional third column records the reviewed reason.
-db/postgresql/bootstrap.sql	FUyVC4d1ZdhrzwryWUtpAOSJ5iUXd6mW1G3Pz9A2jm5c	Install the PostgreSQL schema and shared catalog comments.
+db/postgresql/bootstrap.sql	FuiSAxpbM_53jCpBfnsgnEndLpBzx4YaH5X6ay1IpYVE	Install the PostgreSQL schema and shared catalog comments.
 db/postgresql/business-catalog-comments.sql	FCIYc-x52t_0jiNrLJGZpZlOUOc2-1VqBw5z7RpTCfqc	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
@@ -480,3 +480,5 @@ upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparis
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
 upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyYvmvPcigBnEOeg	已有 PostgreSQL 库须在事务内引入同一份指标 DDL。
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
+db/postgresql/indicator-calculation.sql	F629JPCFlDS_7TUrH-SmQiSHLUXbey_EoyOzaQbf3zL4	计算指标通过外键保存当次采用的分子、分母。
+upgrade/pg/2026-12-indicator-calculation/apply.sql	F3J3avhW6DzmTufgWwaI8wg1-Zqhdzeu7_5fy12-ujVM	已有库在事务中应用计算指标的列及外键。
