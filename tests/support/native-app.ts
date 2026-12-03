@@ -15,6 +15,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
   let pool: pg.Pool | undefined
   let db: NodePgDatabase | undefined
   let baseUrl = ''
+  let caseDatabase: string | undefined
   let postgresUrl: string | undefined
   let processId: number | undefined
   let output = ''
@@ -25,14 +26,20 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
   const request = (path: string, init?: RequestInit) => fetch(url(path), { headers, ...init })
 
   async function prepare() {
-    if (postgres) return
-    postgres = await postgresRuntimeFixture({ dir })
-    postgresUrl = postgres.url
-    pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+    if (pool) return
+    postgres ??= await postgresRuntimeFixture({ dir })
+    const connection = new URL(postgres.url)
+    if (generation > 0) {
+      caseDatabase = 'app_case_' + generation
+      postgres.psql(['-c', 'CREATE DATABASE ' + caseDatabase + ' TEMPLATE postgres'])
+      connection.pathname = '/' + caseDatabase
+    }
+    postgresUrl = connection.href
+    pool = new pg.Pool({ connectionString: postgresUrl, options: '-c search_path=business,public' })
     db = drizzle(pool)
   }
 
-  async function stopRuntime() {
+  async function stopRuntime(keepTemplate = false) {
     try {
       await stop?.()
     } finally {
@@ -40,8 +47,13 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       await pool?.end()
       pool = undefined
       db = undefined
-      postgres?.close()
-      postgres = undefined
+      if (keepTemplate && caseDatabase) {
+        postgres?.psql(['-c', 'DROP DATABASE ' + caseDatabase])
+      } else {
+        postgres?.close()
+        postgres = undefined
+      }
+      caseDatabase = undefined
       postgresUrl = undefined
     }
   }
@@ -64,7 +76,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
           NUXT_ROSTER_EXPORT_DIR: exportsDir(),
           NUXT_API_TOKEN: token, NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'),
           ...command.env,
-          ...(!externalUrl && postgres ? postgres.env : {
+          ...(!externalUrl && postgres ? { ...postgres.env, NUXT_POSTGRES_DIRECTORY_URL: postgresUrl, NUXT_POSTGRES_LOG_URL: postgresUrl } : {
             NUXT_POSTGRES_DIRECTORY_URL: externalUrl,
             NUXT_POSTGRES_LOG_URL: command.env?.NUXT_POSTGRES_LOG_URL || externalUrl,
             NUXT_POSTGRES_LOG_SCHEMA: command.env?.NUXT_POSTGRES_LOG_SCHEMA || 'runtime_logs',
@@ -76,7 +88,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       baseUrl = `http://127.0.0.1:${port}`
       stop = () => stopOwnedChild(child)
       await waitForHttp(url(externalUrl ? '/api/jobs/kinds' : '/api/health'), { timeoutMs: 60000, child })
-      postgresUrl = externalUrl ?? postgres?.url
+      if (externalUrl) postgresUrl = externalUrl
     } catch (error) {
       await stopRuntime()
       throw new Error(String(error) + '\n' + output, { cause: error })
@@ -111,14 +123,14 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
     get postgresUrl() { return postgresUrl },
     psql(args: string[]) {
       if (!postgres) throw new Error('Prepare the native app fixture before running psql')
-      return postgres.psql(args)
+      return postgres.psql(caseDatabase ? ['-d', caseDatabase, ...args] : args)
     },
     get exportsDir() { return exportsDir() },
     headers, url, request, prepare, start, terminal, download,
     async resetBusiness() {
-      await stopRuntime()
+      await stopRuntime(true)
       generation++
     },
-    close: stopRuntime,
+    close: () => stopRuntime(),
   }
 }
