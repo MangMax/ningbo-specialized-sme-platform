@@ -6,21 +6,20 @@ export type ArchiveSort = { field: string; direction: 'asc' | 'desc' }
 
 const declaration = { titleRaw: '称号', declareKind: '事项', declarationYear: '年度', status: '状态', appliedAt: '申报时间', capturedAt: '最近采集' }
 const process = { titleRaw: '称号', declareKind: '事项', businessYear: '业务年', status: '状态', batch: '批次', appliedAt: '办理时间' }
-const observation = { relationId: '原行 / 查询', nameRaw: '企业原值' }
-const reason = { reason: '隔离原因' }
+const observation = { relationId: '原行 / 查询', nameRaw: '企业原值', reason: '隔离原因' }
 
 const columns = {
   declarations: {
     records: { enterprise: '企业', ...declaration },
-    isolated: { ...observation, ...declaration, capturedAt: '采集', ...reason },
+    isolated: { ...observation, ...declaration, capturedAt: '采集' },
   },
   'business-processes': {
     records: { enterprise: '企业', ...process },
-    isolated: { ...observation, ...process, capturedAt: '采集', ...reason },
+    isolated: { ...observation, ...process, capturedAt: '采集' },
   },
   'recognized-directory': {
     records: { enterprise: '企业', validityDateRaw: '有效期', maintenanceBatch: '维护批次', district: '属地', titleRaw: '称号' },
-    isolated: { ...observation, titleRaw: '称号', capturedAt: '采集时间', ...reason },
+    isolated: { ...observation, titleRaw: '称号', capturedAt: '采集时间' },
   },
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownUp, ArrowUp, ArrowDown } from '@lucide/vue'
+import { ArrowDownUp, ArrowUp, ArrowDown, FileDown } from '@lucide/vue'
 import { encodeTableSort, describeTableSort } from '#core/lib/table-sort'
 import { computed, ref, shallowRef, watch } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
@@ -9,6 +9,7 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '#core/app/components/ui/empty'
 import { Button } from '#core/app/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
@@ -43,6 +44,25 @@ async function load() {
   finally { if (generation === request) loading.value = false }
 }
 watch(target, load, { immediate: true })
+const exporting = ref(false)
+const exportFailed = ref(false)
+async function download() {
+  if (!displayed.value || exporting.value) return
+  const { page: _page, limit: _limit, ...filters } = displayed.value.query
+  const query = { ...filters, asOf: displayed.value.result.asOf, columns: visible.value.join(',') }
+  exporting.value = true
+  exportFailed.value = false
+  try {
+    const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0 })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = '企业综合查询-' + query.year + '.xlsx'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch { exportFailed.value = true }
+  finally { exporting.value = false }
+}
 function apply(next: PanoramaConditions) {
   conditions.value = next
   page.value = 1
@@ -91,13 +111,16 @@ function clearFilters() {
       <template #toolbar>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="text-sm font-medium">{{ conditions.year }} 年 · {{ conditions.basis }}</p>
-          <div class="flex gap-2"><PanoramaFilters :conditions="conditions" @apply="apply" />
-            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" /></div>
+          <div class="flex flex-wrap gap-2"><PanoramaFilters :conditions="conditions" @apply="apply" />
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
+            <Button size="sm" variant="outline" :disabled="!displayed || exporting" @click="download"><FileDown />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+          </div>
         </div>
         <ActiveFilterBar compact :items="chips" @remove="apply({ ...conditions, [$event]: undefined })" @clear="clearFilters" />
         <ActiveFilterBar compact aria-label="已应用排序" clear-label="清除排序" :items="sortChips" @remove="apply({ ...conditions, sorts: conditions.sorts.filter(s => s.field !== $event) })" @clear="apply({ ...conditions, sorts: [] })" />
       </template>
       <template #status>
+        <TableFailureState v-if="exportFailed" title="导出失败" compact @retry="download" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
         <p v-if="displayed" class="border-b px-4 py-2 text-sm text-muted-foreground">{{ displayed.query.year }} 年 · {{ displayed.query.basis }} · 命中 {{ displayed.result.total }} 家<span v-if="displayed.query.revenueMin !== undefined"> · 营收区间无法确定 {{ displayed.result.uncertain }} 家</span></p>
@@ -107,20 +130,29 @@ function clearFilters() {
           <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" class="whitespace-nowrap" :aria-sort="resultSorts.get(field)?.priority === 1 ? resultSorts.get(field)?.direction === 'asc' ? 'ascending' : 'descending' : undefined">
             <template v-if="field === 'titles'">{{ labels[field] }}</template>
             <Button v-else variant="ghost" size="sm" class="px-1" :aria-label="'按' + labels[field] + '排序'" @click="sortColumn(field)">
-              {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" />
+              {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" aria-hidden="true" />
               <span v-if="resultSorts.size > 1 && resultSorts.has(field)">{{ resultSorts.get(field)?.priority }}</span>
             </Button>
           </TableHead></TableRow></TableHeader>
           <TableBody><TableRow v-for="row in displayed.result.rows" :key="row.id">
             <TableCell v-for="field in visible" :key="field" class="whitespace-nowrap">
               <template v-if="field === 'name' || field === 'uscc' || field === 'district'">{{ row[field] ?? '—' }}</template>
-              <template v-else-if="field === 'titles'">{{ row.titles.map(t => titleLabels[t]).join('、') || '暂无' }}</template>
+              <template v-else-if="field === 'titles'">
+                <div v-if="row.titles.length" class="flex flex-wrap gap-1"><RosterTitleBadge v-for="title in row.titles" :key="title" :code="title" /></div>
+                <span v-else>暂无</span>
+              </template>
               <Button v-else-if="row.indicators[field]" size="sm" variant="link" class="h-auto px-0" :aria-label="row.name + '，' + labels[field] + '，查看出处'" @click="trace(row, field)">{{ displayRevenue(row.indicators[field]!) }}</Button>
               <span v-else>未提供</span>
             </TableCell>
           </TableRow></TableBody>
         </Table>
-        <p v-else-if="displayed" class="p-6 text-center text-sm text-muted-foreground">没有符合条件的企业</p>
+        <Empty v-else-if="displayed && !loading && !error">
+          <EmptyHeader>
+            <EmptyTitle>{{ chips.length ? '没有符合条件的企业' : '暂无可查询的企业' }}</EmptyTitle>
+            <EmptyDescription>{{ chips.length ? '可调整查询条件，或清除筛选查看全部企业。' : '请先在企业基础库登记企业。' }}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent v-if="chips.length"><Button size="sm" variant="outline" @click="clearFilters">清除筛选</Button></EmptyContent>
+        </Empty>
       </div>
       <template #footer><TablePagination v-if="displayed?.result.total" in-card unit="家" :page="displayed.query.page" :total="displayed.result.total" :page-size="displayed.query.limit" :max-page-size="100" :loading="loading || error" @update:page="page = $event" @update:page-size="limit = $event; page = 1" /></template>
     </DataTableCard>

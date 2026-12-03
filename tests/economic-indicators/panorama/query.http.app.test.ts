@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { qualificationExportFixture } from '../../roster/current-export/fixtures/qualification-export'
 
@@ -42,6 +43,27 @@ it('filters current qualifications and annual revenue across the entire district
   expect(await read()).toMatchObject({ total: 3, uncertain: 1, rows: [{ id: b }] })
   expect(await read({ page: '2' })).toMatchObject({ rows: [{ id: d }] })
   expect(await read({ page: '3' })).toMatchObject({ rows: [{ id: a, indicators: { revenue: { valueId: initial.valueId } } }] })
+  // Mixed-unit R&D ties put the one-sided revenue interval ahead of the closed interval.
+  const sort = 'rdExpense:desc,revenue:desc'
+  const pages = await Promise.all([1, 2, 3].map(page => read({ sort, page: String(page) })))
+  expect(pages.map(result => result.rows[0].id)).toEqual([d, b, a])
+  const { limit: _limit, ...applied } = filter
+  const params = new URLSearchParams({ year: '2024', basis: scope.basis, ...applied, sort,
+    asOf: String(pages[0].asOf), columns: 'revenue,name' })
+  const exportUrl = () => app.url(endpoint + '-export?' + params)
+  const response = await fetch(exportUrl())
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-disposition')).toContain('attachment')
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(await response.arrayBuffer())
+  const rows = book.worksheets[0]!.getSheetValues().slice(1).map(row => (row as string[]).slice(1))
+  expect(rows).toEqual([['营业收入', '企业名称'], ['≥ 11000 万元', '丁厂'],
+    ['10000 至 12000 万元', '乙厂'], ['1 亿元', '甲厂']])
+  expect(rows.slice(1).map(row => row[1])).toEqual(pages.map(result => result.rows[0].name))
+  for (const invalid of ['name,name', 'unknown', '']) {
+    params.set('columns', invalid)
+    expect((await fetch(exportUrl())).status).toBe(400)
+  }
   expect(await read({ district: '海曙区' })).toMatchObject({ total: 0, uncertain: 0 })
   expect(await read({ basis: '快报' })).toMatchObject({ total: 0 })
   expect(await read({ year: '2023' })).toMatchObject({ total: 0 })
@@ -53,4 +75,54 @@ it('filters current qualifications and annual revenue across the entire district
   const trace = await (await fetch(app.url('/api/economic-indicators/provenance?' + new URLSearchParams({
     year: '2024', basis: scope.basis, metric: 'revenue', enterpriseId: String(a) })))).json()
   expect(trace.history.map((h: {valueId: number}) => h.valueId)).toEqual([changed.valueId, initial.valueId])
+})
+
+it('orders all matches by descending expense, ascending revenue and stable enterprise ID before paging', async () => {
+  const ids: number[] = []
+  for (const [name, expense, revenue] of [
+    ['同费高营收', '5', '40'], ['同费低营收甲', '5', '20'], ['低费企业', '1', '10'], ['同费低营收乙', '5', '20'],
+  ] as const) {
+    const { enterprise } = await app.candidate(name)
+    ids.push(enterprise.id)
+    const material = await post('materials', { ...scope, enterpriseId: enterprise.id, basis: '排序核对', material: '审计附表', values: [
+      { metric: 'rdExpense', locator: 'C5', unit: '万元', amount: expense },
+      { metric: 'revenue', locator: 'C6', unit: '万元', amount: revenue },
+    ] })
+    for (const value of material.values) await post('adoptions', { valueId: value.id, predecessorId: null, actor: '甲', reason: '核实' })
+  }
+  for (const [page, expected] of [[1, [ids[1], ids[3]]], [2, [ids[0], ids[2]]]] as const) {
+    const response = await query({ basis: '排序核对', sort: 'rdExpense:desc,revenue:asc', revenueMin: '0', page: String(page), limit: '2' })
+    expect(response.status).toBe(200)
+    const result = await response.json()
+    expect(result.total).toBe(4)
+    expect(result.rows.map((r: { id: number }) => r.id)).toEqual(expected)
+  }
+})
+
+it('distinguishes an upper-only interval ending below the threshold from one touching it', async () => {
+  const { enterprise } = await app.candidate('上界核对企业')
+  const material = await post('materials', { ...scope, enterpriseId: enterprise.id, basis: '上界核对', material: '收入说明',
+    values: [{ metric: 'revenue', upper: '10000', unit: '元', locator: '第3页' }] })
+  await post('adoptions', { valueId: material.values[0].id, predecessorId: null, actor: '乙', reason: '核实' })
+  for (const [min, uncertain] of [['0.99', 1], ['1', 1], ['1.01', 0]] as const) {
+    const response = await query({ basis: '上界核对', revenueMin: min })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ total: 0, uncertain, rows: [] })
+  }
+})
+
+it.each(['unknown:asc', 'rdExpense:sideways', 'revenue:asc,revenue:desc', 'rdExpense:desc,wrong:asc'])(
+  'rejects the entire invalid sort specification %s', async sort => {
+    expect((await query({ sort })).status).toBe(400)
+  })
+
+it('returns one row with all effective titles for the same enterprise', async () => {
+  const { enterprise } = await app.candidate('多称号企业', undefined, 'little_giant')
+  await app.addRecord(enterprise.id, enterprise.name, undefined, 'specialized_sme')
+  const response = await query({ title: 'little_giant' })
+  expect(response.status).toBe(200)
+  const result = await response.json()
+  expect(result.total).toBe(1)
+  expect(result.rows.map((r: { id: number }) => r.id)).toEqual([enterprise.id])
+  expect(result.rows[0].titles.toSorted()).toEqual(['innovative_sme', 'little_giant', 'specialized_sme'])
 })

@@ -170,7 +170,7 @@ const identity = (row: PlatformQueriesResult['rows'][number]) => JSON.stringify(
       </template>
       <RosterPlatformQueryEvidence :query-id="row.query.id" />
     </SectionCard>
-    <footer v-if="queryId === undefined && rows.length" ref="footer" class="bg-card rounded-lg border" aria-label="查询历史翻页">
+    <footer v-if="queryId === undefined && rows.length" ref="footer" class="bg-card rounded-lg border p-3 sm:px-4" aria-label="查询历史翻页">
       <TableFailureState v-if="error && paging" compact :title="`查询摘要第 ${page} 页加载失败`"
         :description="`保留第 ${sourcePage} 页结果，共 ${data?.total} 次查询。`" :pending="isLoading" @retry="load" />
       <TablePagination :page="sourcePage" :page-size="sourcePageSize" :total="data?.total ?? 0" :loading="isLoading" unit="次查询" @update:page="changePage" @update:page-size="changeSize" />

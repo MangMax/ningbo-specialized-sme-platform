@@ -3,10 +3,10 @@ import { ChevronDown, ChevronUp } from '@lucide/vue'
 import { Button } from '#core/app/components/ui/button'
 import { computed, ref, useId } from 'vue'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
-import type { SortRule } from '../../lib/table-sort'
+import type { TableSort } from '../../lib/table-sort'
 
 const props = defineProps<{ labels: Record<Field, string> }>()
-const rules = defineModel<SortRule<Field>[]>({ required: true })
+const rules = defineModel<TableSort<Field>[]>({ required: true })
 const expanded = ref(false)
 const stripId = useId()
 const chips = computed(() => rules.value.map((rule, index) => {

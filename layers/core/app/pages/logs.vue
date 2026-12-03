@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import { primaryAriaSort, toggleTableSort } from '#core/lib/table-sort'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import { describeTableSort, encodeTableSort, type TableSort } from '../../lib/table-sort'
+import { describeTableSort, encodeTableSort, readTableSort, type TableSort } from '../../lib/table-sort'
 import { logSortLabels } from '../../lib/logging/list-sort'
 import TableSortSettings from '../components/TableSortSettings.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -313,7 +316,7 @@ const columnLabels: Record<string, string> = {
 const columnWidths: Record<string, string> = {
   timestamp: 'w-[12%]',
   level: 'w-[8%]',
-  source: 'w-[9%]',
+  source: 'w-[12%]',
   operation: 'w-[13%]',
   target: 'w-[15%]',
   outcome: 'w-[9.5%]',
@@ -321,6 +324,7 @@ const columnWidths: Record<string, string> = {
   duration: 'w-[8%]',
   http: 'w-[6.5%] whitespace-normal leading-4',
 }
+const displayedSorts = computed(() => readTableSort(source.value?.sort, Object.keys(logSortLabels)))
 const fields = Object.keys(columnLabels)
 const { visible, user, order, hidden, configure, selectUser, reset } = useTableColumns('logs', fields)
 const customColumns = computed(() => visible.value.join() !== fields.join())
@@ -352,6 +356,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
               <Button v-if="activeTab === 'logs'" type="button" variant="outline" size="sm" :disabled="loading" @click="fresh">刷新最新日志</Button>
             </template>
           </LogFilters>
+          <TableActiveSorts v-model="sorts" :labels="logSortLabels" />
           <ActiveFilterBar
             aria-label="已应用筛选"
             :items="chips.map(({ key, label }) => ({ key, label }))"
@@ -401,7 +406,10 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
             >
               <Table class="data-table w-full table-fixed" :style="{ minWidth: Math.min(940, 100 * visible.length + 72) + 'px' }">
                 <TableHeader><TableRow class="hover:bg-transparent">
-                  <TableHead v-for="(field, index) in visible" :key="field" :class="index > 0 ? columnWidths[field] : undefined">{{ columnLabels[field] }}</TableHead>
+                  <TableHead v-for="(field, index) in visible" :key="field" :class="index > 0 ? columnWidths[field] : undefined" :aria-sort="primaryAriaSort(displayedSorts, field)">
+                    <TableSortHeading v-if="field in logSortLabels" :field="field" :label="columnLabels[field]!" :rules="displayedSorts" @sort="sorts = toggleTableSort(sorts, field)" />
+                    <template v-else>{{ columnLabels[field] }}</template>
+                  </TableHead>
                   <TableHead class="table-sticky-action-head w-[76px]">详情</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
@@ -433,7 +441,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
                       </TableCell>
                       <TableCell v-else-if="field === 'source'" class="overflow-hidden">
                         <div class="flex min-w-0 flex-col leading-4">
-                          <span class="truncate text-table" :title="item.view.sourceLabel">{{
+                          <span class="whitespace-normal wrap-anywhere text-table" :title="item.view.sourceLabel">{{
                             item.view.sourceLabel
                           }}</span>
                           <span data-log-field="module" class="text-muted-foreground text-xs">

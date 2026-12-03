@@ -162,29 +162,29 @@ const isolatedDescription = '缺编号、编号冲突或原文无法核实的办
     <DataTableCard toolbar-label="关联办理筛选与操作" :body-busy="loading">
       <template #toolbar>
         <div class="flex flex-wrap items-center gap-2">
-          <div class="relative w-full min-w-0 sm:w-52">
+          <div class="relative w-full min-w-0 sm:w-44">
             <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
             <Input v-model="enterpriseQuery" size="sm" class="bg-card pl-8 pointer-coarse:min-h-11" placeholder="搜索企业名称或信用代码" aria-label="企业名称或信用代码" />
           </div>
           <Select :model-value="view" @update:model-value="view = $event as 'records' | 'isolated'">
-            <SelectTrigger size="sm" class="bg-card w-26 pointer-coarse:min-h-11 sm:w-32" aria-label="关联办理视图"><SelectValue>{{ view === 'records' ? '业务记录' : '隔离观察' }}</SelectValue></SelectTrigger>
+            <SelectTrigger size="sm" class="bg-card w-26 pointer-coarse:min-h-11 sm:w-26" aria-label="关联办理视图"><SelectValue>{{ view === 'records' ? '业务记录' : '隔离观察' }}</SelectValue></SelectTrigger>
             <SelectContent>
               <SelectItem value="records">业务记录</SelectItem>
               <SelectItem value="isolated">隔离观察</SelectItem>
             </SelectContent>
           </Select>
-          <div class="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button v-if="Object.values(filterOptions).some(values => values.length)" size="sm" variant="outline" class="sm:hidden"
-              aria-controls="archive-source-filters" :aria-expanded="mobileFiltersOpen" @click="mobileFiltersOpen = !mobileFiltersOpen">筛选</Button>
-            <PlatformArchiveControls v-model="sorts" :table="table" />
-          </div>
-          <div id="archive-source-filters" class="w-full grid-cols-2 gap-2 empty:hidden max-sm:[&>:last-child:nth-child(odd)]:col-span-2 sm:flex sm:flex-wrap"
+          <div id="archive-source-filters" class="order-2 w-full grid-cols-2 gap-2 empty:hidden max-sm:[&>:last-child:nth-child(odd)]:col-span-2 sm:contents"
             :class="mobileFiltersOpen ? 'grid' : 'hidden'">
-            <RosterPlatformFilterSelect v-if="filterOptions.titles.length || titleRaw" v-model="titleRaw" :options="filterOptions.titles" label="称号" placeholder="全部称号" :disabled="optionsLoading || optionsError" :format-label="titleLabel" class="w-full pointer-coarse:min-h-11 sm:w-48" />
-            <RosterPlatformFilterSelect v-if="filterOptions.declareKinds.length || declareKind" v-model="declareKind" :options="filterOptions.declareKinds" label="事项" placeholder="全部事项" :disabled="optionsLoading || optionsError" :format-label="declareKindLabel" class="w-full pointer-coarse:min-h-11 sm:w-28" />
+            <RosterPlatformFilterSelect v-if="filterOptions.titles.length || titleRaw" v-model="titleRaw" :options="filterOptions.titles" label="称号" placeholder="全部称号" :disabled="optionsLoading || optionsError" :format-label="titleLabel" class="w-full pointer-coarse:min-h-11 sm:w-32" />
+            <RosterPlatformFilterSelect v-if="filterOptions.declareKinds.length || declareKind" v-model="declareKind" :options="filterOptions.declareKinds" label="事项" placeholder="全部事项" :disabled="optionsLoading || optionsError" :format-label="declareKindLabel" class="w-full pointer-coarse:min-h-11 sm:w-24" />
             <RosterPlatformFilterSelect v-if="filterOptions.years.length || yearInput" v-model="yearInput" :options="filterOptions.years" label="业务年" placeholder="全部业务年" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.statuses.length || status" v-model="status" :options="filterOptions.statuses" label="办理状态" placeholder="全部状态" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.batches.length || batch" v-model="batch" :options="filterOptions.batches" label="维护批次" placeholder="全部批次" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
+          </div>
+          <div class="order-1 ml-auto flex sm:order-none shrink-0 items-center gap-1.5">
+            <Button v-if="Object.values(filterOptions).some(values => values.length)" size="sm" variant="outline" class="sm:hidden"
+              aria-controls="archive-source-filters" :aria-expanded="mobileFiltersOpen" @click="mobileFiltersOpen = !mobileFiltersOpen">筛选</Button>
+            <PlatformArchiveControls v-model="sorts" :table="table" />
           </div>
           <span v-if="data && !rows.length" class="text-muted-foreground text-table tabular-nums" aria-live="polite">共 {{ total.toLocaleString('zh-CN') }} {{ resultUnit }}</span>
         </div>
@@ -206,6 +206,7 @@ const isolatedDescription = '缺编号、编号冲突或原文无法核实的办
           <EmptyTitle>{{ emptyTitle }}</EmptyTitle>
           <EmptyDescription v-if="resultView === 'isolated'">{{ isolatedDescription }}</EmptyDescription>
         </EmptyHeader>
+        <Button v-if="activeFilters.length" variant="outline" size="sm" @click="clearFilters">清除筛选</Button>
       </Empty>
       <RosterPlatformBusinessProcessTable class="flex min-h-0 flex-col" v-if="rows.length" :view="resultView" :rows="rows" :columns="tables[resultView].visible.value" :sorts="appliedSorts" :disable-sort="view !== resultView" @sort="toggleSort" :loading="loading" @open-record="openRecord" />
 

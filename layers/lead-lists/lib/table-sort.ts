@@ -17,7 +17,4 @@ export function parseSort<F extends string>(value: string, fields: readonly F[])
 export function encodeSort<F extends string>(rules: SortRule<F>[]) {
   return rules.map(rule => rule.field + ':' + rule.direction).join(',') || undefined
 }
-export function toggleSort<F extends string>(rules: SortRule<F>[], field: F): SortRule<F>[] {
-  if (!rules.some(rule => rule.field === field)) return [...rules, { field, direction: 'asc' }]
-  return rules.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
-}
+export { toggleTableSort as toggleSort } from '../../core/lib/table-sort'

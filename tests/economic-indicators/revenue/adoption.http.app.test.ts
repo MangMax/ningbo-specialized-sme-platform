@@ -139,3 +139,26 @@ it('freezes the adopted operands, mixed-unit percentage and unavailable reasons 
   expect(trace.operands).toEqual(expect.arrayContaining([expect.objectContaining({ id: d.id, locator: 'C6', amount: '80' }),
     expect.objectContaining({ id: n.id, locator: 'B5', unit: '元' })]))
 })
+
+it('filters only adopted values in comparable units and orders the entire result before paging', async () => {
+  const basis = '跨页排序'
+  const material = async (year: number, value: object, adopt = true) => {
+    const saved = await post('values', { enterpriseId, metric: 'revenue', year, basis, unit: '万元', material: '年报', locator: 'C4', ...value })
+    if (adopt) await post('adoptions', { valueId: saved.id, predecessorId: null, actor: '审核', reason: '已核对' })
+  }
+  await material(2010, { unit: '元', amount: '10000' })
+  await material(2011, { amount: '1' })
+  await material(2012, { amount: '8' })
+  await material(2013, { lower: '3', upper: '6' })
+  await material(2014, {})
+  await material(2015, { amount: '9' }, false)
+  const list = async (query: string) => (await app.request(base + 'values?metric=revenue&basis=' + encodeURIComponent(basis) + '&' + query)).json()
+  const sorted = 'name=' + encodeURIComponent('营收核对') + '&sort=amount:desc,year:desc&limit=2'
+  expect(await list(sorted)).toMatchObject({ total: 5, rows: [{ year: 2012 }, { year: 2013 }] })
+  expect(await list(sorted + '&page=2')).toMatchObject({ rows: [{ year: 2011 }, { year: 2010 }] })
+  expect(await list('sort=amount:asc&limit=1&page=5')).toMatchObject({ rows: [{ year: 2014 }] })
+  expect(await list('min=1&max=1&sort=year:asc')).toMatchObject({ total: 2, rows: [{ year: 2010 }, { year: 2011 }] })
+  expect(await list('kind=interval&min=2&max=6')).toMatchObject({ total: 1, rows: [{ year: 2013 }] })
+  expect(await list('min=4&max=6')).toMatchObject({ total: 0 })
+  expect(await list('kind=missing')).toMatchObject({ total: 1, rows: [{ year: 2014 }] })
+})
