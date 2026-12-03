@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { mount } from '@vue/test-utils'
-import { defineComponent, nextTick } from 'vue'
+import { defineComponent, nextTick, ref } from 'vue'
 import { expect, it } from 'vitest'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
@@ -31,6 +31,22 @@ it('restores visible column order independently for each local user and table', 
   reopened.vm.reset()
   expect(reopened.vm.visible).toEqual(fields)
   reopened.unmount()
+})
+
+it('switches column preferences when the dictionary changes on the same page', async () => {
+  const kind = ref('regions')
+  const view = mount(defineComponent({
+    setup: () => useTableColumns(() => kind.value, () => kind.value === 'regions' ? ['name', 'parent'] : ['name', 'code']),
+    template: '<div />',
+  }))
+  view.vm.configure(['parent', 'name'], ['name'])
+  kind.value = 'titles'
+  await nextTick()
+  expect(view.vm.visible).toEqual(['name', 'code'])
+  kind.value = 'regions'
+  await nextTick()
+  expect(view.vm.visible).toEqual(['parent'])
+  view.unmount()
 })
 
 it('keeps keyboard focus on the moved column at an edge and commits a pending user on completion', async () => {
