@@ -44,7 +44,7 @@ function toggle(field: Field, checked: boolean) {
 </script>
 
 <template>
-  <Button type="button" variant="outline" size="sm" aria-label="配置列" title="配置列" @click="open = true"><Columns3 aria-hidden="true" /><span class="hidden sm:inline">配置列</span></Button>
+  <Button type="button" variant="outline" size="sm" aria-label="配置列" title="配置列" @click="open = true"><Columns3 aria-hidden="true" /><span class="sm:hidden">列</span><span class="hidden sm:inline">配置列</span></Button>
   <ModalDialog v-model:open="open" title="配置列" size="sm">
     <form class="mb-3 flex flex-wrap items-center gap-2" @submit.prevent="emit('selectUser', profile)">
       <label class="text-table" :for="profileId">本机使用者</label>
@@ -57,8 +57,8 @@ function toggle(field: Field, checked: boolean) {
           <Checkbox :aria-label="labels[field]" :model-value="!hidden.includes(field)" :disabled="switching || requiredFields?.includes(field) || (!hidden.includes(field) && order.length - hidden.length === 1)"
             @update:model-value="toggle(field, $event === true)" />{{ labels[field] }}
         </label>
-        <Button variant="ghost" size="icon" class="size-9" data-move :aria-label="`上移${labels[field]}`" :disabled="switching || index === 0" @click="move(index, -1, $event)"><ArrowUp /></Button>
-        <Button variant="ghost" size="icon" class="size-9" data-move :aria-label="`下移${labels[field]}`" :disabled="switching || index === order.length - 1" @click="move(index, 1, $event)"><ArrowDown /></Button>
+        <Button variant="ghost" size="icon" class="size-9" data-move :aria-label="`上移${labels[field]}`" :disabled="switching || index === 0" @click="move(index, -1, $event)"><ArrowUp aria-hidden="true" /></Button>
+        <Button variant="ghost" size="icon" class="size-9" data-move :aria-label="`下移${labels[field]}`" :disabled="switching || index === order.length - 1" @click="move(index, 1, $event)"><ArrowDown aria-hidden="true" /></Button>
       </li>
     </ul>
     <template #footer>
