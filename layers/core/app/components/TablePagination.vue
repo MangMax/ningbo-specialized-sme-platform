@@ -25,8 +25,9 @@ const emit = defineEmits<{
   'update:page': [value: number]
   'update:pageSize': [value: number]
 }>()
-const container = ref<HTMLElement | null>(null)
-const { width } = useElementSize(container)
+// Measure only the available width. Switching page controls can reflow the footer's height.
+const widthProbe = ref<HTMLElement | null>(null)
+const { width } = useElementSize(widthProbe)
 const narrow = computed(() => width.value > 0 && width.value < 768)
 const compact = computed(() => props.compact || width.value < 768)
 const maximum = computed(() => props.maxPageSize ?? 200)
@@ -63,8 +64,9 @@ function onSizeInput(event: Event) {
 </script>
 
 <template>
-  <div ref="container" data-table-pagination data-testid="table-pagination" class="@container/pager w-full min-w-0 text-table leading-5"
+  <div data-table-pagination data-testid="table-pagination" class="@container/pager w-full min-w-0 text-table leading-5"
     :class="inCard && 'shrink-0 border-t px-3 py-3 sm:px-4'">
+    <div ref="widthProbe" aria-hidden="true" class="h-0 w-full" />
     <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 @max-[24rem]/pager:gap-x-1">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 @max-[26rem]/pager:gap-x-2 @max-[24rem]/pager:gap-x-1.5">
         <div class="flex flex-wrap items-center gap-2 whitespace-nowrap @max-[26rem]/pager:gap-x-1.5 @max-[24rem]/pager:gap-x-1">
