@@ -15,12 +15,13 @@ import { indicatorAdoption as ad, indicatorValue as val } from '../../../../db/p
 import { metrics } from '../../lib/metrics'
 import { label, reported } from '../../lib/reported-value'
 import type { WorkbookItem, WorkbookReceipt } from '../../lib/workbook'
+import { workbookAmounts, differsFromAdopted } from '../../lib/workbook-amounts'
 import { workbookRows } from './indicator-workbook'
 import { recordMaterialIn } from './indicator-store'
 
 const id = z.number().int().positive().safe()
 export const workbookInput = z.strictObject({
-  fileId: id, basis: label, sheet: label.optional(), headerRow: id.optional(),
+  fileId: id, basis: label, sheet: label.optional(), headerRow: id.max(1048576, '表头行号超出 XLSX 范围。').optional(),
   nameColumn: z.string().regex(/^[A-Z]{1,3}$/).optional(), usccColumn: z.string().regex(/^[A-Z]{1,3}$/).optional(),
   columns: z.record(z.string().regex(/^[A-Z]{1,3}$/), z.strictObject({
     metric: z.enum([...metrics, 'skip']).optional(), year: z.number().int().min(1000).max(9999).optional(), unit: label.optional(),
@@ -31,14 +32,6 @@ export const workbookInput = z.strictObject({
 })
 const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 const fail = (statusCode: number, message: string) => createError({ statusCode, message })
-function amounts(raw: string, unit: string) {
-  const value = raw.trim().normalize('NFKC')
-  const interval = /^(-?\d+(?:\.\d+)?)\s*(?:至|~|–|—|-)\s*(-?\d+(?:\.\d+)?)$/.exec(value)
-  if (interval) return { lower: interval[1], upper: interval[2] }
-  if (value.startsWith('≥')) return { lower: value.slice(1).trim() }
-  if (value.startsWith('≤')) return { upper: value.slice(1).trim() }
-  return { amount: unit === '%' ? value.replace(/%$/, '') : value }
-}
 async function evaluate(db: NodePgDatabase, workbook: Awaited<ReturnType<typeof workbookRows>>, input: z.infer<typeof workbookInput>) {
   const sources = [...new Map(workbook.cells.map(cell => [cell.row, { key: cell.row, name: input.reviewedNames?.[cell.row] ?? cell.name, uscc: cell.uscc }])).values()]
   const matches = new Map<number, Awaited<ReturnType<typeof matchPostgresDirectoryCandidates>>['rows'][number]>()
@@ -59,10 +52,12 @@ async function evaluate(db: NodePgDatabase, workbook: Awaited<ReturnType<typeof 
     const selected = explicit ? candidates.find(c => c.id === explicit) : match.status === 'matched' && (!cell.uscc || match.candidates[0]?.matchReasons.includes('uscc')) ? candidates[0] : undefined
     const enterpriseId = selected?.id ?? null
     const { metric, unit, year } = columns.get(cell.column)!
-    const data = { locator: cell.locator, originalValue: cell.originalValue, metric, unit, ...amounts(cell.originalValue, unit) }
+    const data = { locator: cell.locator, originalValue: cell.originalValue, metric, unit, ...workbookAmounts(cell.originalValue, unit) }
     const parsed = reported.safeParse(data)
     const issue = !enterpriseId ? '请核对企业身份' : !metric ? '请选择指标或跳过此列' : !year ? '请确认数据年度' : !unit ? '请确认单位' : parsed.error?.issues[0]?.message ?? ''
-    const item: WorkbookItem = { ...cell, candidates, enterpriseName: selected?.name ?? null, enterpriseId, metric, year, unit, issue, current: adopted.get(key(enterpriseId, metric, year)) ?? null }
+    const currentValue = adopted.get(key(enterpriseId, metric, year)) ?? null
+    const conflict = !!(parsed.data && currentValue && differsFromAdopted(parsed.data, currentValue))
+    const item: WorkbookItem = { ...cell, candidates, enterpriseName: selected?.name ?? null, enterpriseId, metric, year, unit, issue, conflict, current: currentValue }
     return { item, value: parsed.data, name: selected?.name ?? cell.name }
   })
 }

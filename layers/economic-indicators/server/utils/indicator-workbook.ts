@@ -32,6 +32,10 @@ export async function workbookRows(input: Uint8Array, mapping: WorkbookMapping) 
   const sheetName = Worksheet.getName(sheet)
   const headerRow = mapping.headerRow ?? 1
   const headers = Array.from({ length: Worksheet.columnCount(sheet) }, (_, i) => Cell.getText(sheet, headerRow, i + 1).trim())
+  if (!headers.some(Boolean)) {
+    return { sheets: sheets.map(Worksheet.getName), sheet: sheetName, headings: [], columns: [], cells: [],
+      identityIssue: sheetName + '第 ' + headerRow + ' 行没有表头，请核对工作表或表头行号。' }
+  }
   let identityIssue = ''
   const identityColumn = (labels: string[], chosen?: string) => {
     if (chosen && Address.decodeCol(chosen) < headers.length) return Address.decodeCol(chosen) + 1
