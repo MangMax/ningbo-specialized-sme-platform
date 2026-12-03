@@ -8,6 +8,7 @@ defineRouteMeta({
     summary: '列出文件库',
     description: '只读文件列表。多值参数用逗号分隔。',
     parameters: [
+      { name: 'sort', in: 'query', schema: { type: 'string' }, description: '字段:asc 或 字段:desc，多级排序用逗号分隔。' },
       {
         name: 'q',
         in: 'query',

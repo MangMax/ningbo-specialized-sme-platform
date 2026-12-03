@@ -39,6 +39,12 @@ export const rosterFileMembership = exists(query.select({ value: sql`1` }).from(
 
 const sourceRank = sql`CASE ${classification.source} ${sql.join(SOURCE_ORDER.map((source, index) => sql`WHEN ${source} THEN ${index}`), sql` `)}
   ELSE ${SOURCE_ORDER.length} END`
+export const rosterFileSortColumns = Object.fromEntries(
+  (['source', 'kind', 'year', 'batch', 'categoryState', 'parseState'] as const).map(key => {
+    const column = classification[key]
+    return [key, query.select({ value: column }).from(classification).where(fileJoin)]
+  }),
+)
 export const rosterFilePostgresOrder = [
   sql`(${query.select({ value: sourceRank }).from(classification).where(fileJoin)}) ASC NULLS FIRST`,
   sql`(${query.select({ value: classification.year }).from(classification).where(fileJoin)}) DESC NULLS LAST`,

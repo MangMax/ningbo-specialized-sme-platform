@@ -1,3 +1,4 @@
+import { tableOrderBy } from './table-sort'
 import { and, asc, count, eq, inArray, isNull, like, ne, or, sql, type SQL } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { createError } from 'h3'
@@ -116,6 +117,11 @@ export function listPostgresFiles(
   }
   const where = and(...conditions)
   const order = [
+    ...tableOrderBy(params.sort, {
+      name: sql`COALESCE(${storedFile.displayName}, ${storedFile.filename}) COLLATE "C"`,
+      bytes: storedFile.bytes,
+      ...Object.assign({}, ...view?.categories.map(category => category.postgres?.sortColumns) ?? []),
+    }),
     ...(view?.categories.flatMap(category => category.postgres?.orderBy ?? []) ?? []),
     sql`${storedFile.filename} COLLATE "C"`, asc(storedFile.id),
   ]

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import { describeTableSort, encodeTableSort, type TableSort } from '../../lib/table-sort'
+import { logSortLabels } from '../../lib/logging/list-sort'
+import TableSortSettings from '../components/TableSortSettings.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LogFilter, LogSummary } from '#core/lib/logging/contract'
@@ -62,12 +67,13 @@ const filter = computed<LogFilter>((previous) => {
   )
   return previous && JSON.stringify(previous) === JSON.stringify(current) ? previous : current
 })
+const sorts = ref<TableSort[]>([])
 const limit = ref(25),
   cursors = ref<(string | undefined)[]>([undefined]),
   page = ref(1),
   selected = ref('')
 watch(
-  filter,
+  [filter, sorts],
   () => {
     cursors.value = [undefined]
     page.value = 1
@@ -77,6 +83,7 @@ watch(
 )
 const key = computed(() =>
   JSON.stringify({
+    sort: encodeTableSort(sorts.value),
     filter: filter.value,
     limit: limit.value,
     cursor: cursors.value[page.value - 1],
@@ -94,13 +101,13 @@ const { data, sourceKey, loading, error, refresh } = useLogRead(key, (target, si
   return $fetch<ListView>('/api/logs', {
     headers: logBrowserHeaders,
     retry: 0,
-    query: { ...request.filter, limit: request.limit, cursor: request.cursor },
+    query: { ...request.filter, sort: request.sort, limit: request.limit, cursor: request.cursor },
     signal
   })
 })
 const source = computed(() =>
   sourceKey.value
-    ? (JSON.parse(sourceKey.value) as { filter: LogFilter; page: number; limit: number })
+    ? (JSON.parse(sourceKey.value) as { filter: LogFilter; sort?: string; page: number; limit: number })
     : null
 )
 const stale = computed(() => sourceKey.value !== key.value)
@@ -171,7 +178,9 @@ const failureDescription = computed(() => {
   const asked = filterSummary(filter.value)
   if (!data.value || !source.value)
     return `筛选已保留（${asked}），可以重新加载。`
-  return `${retainedSummary.value}；当前筛选（${asked}）未能读取。`
+  const targetSort = encodeTableSort(sorts.value)
+  const order = source.value.sort === targetSort ? '' : `上次排序：${describeTableSort(source.value.sort, logSortLabels)}；请求排序：${describeTableSort(targetSort, logSortLabels)}。`
+  return `${retainedSummary.value}；当前筛选（${asked}）未能读取。${order}`
 })
 const storageWarning = computed(() => {
   const status = data.value?.status
@@ -290,6 +299,31 @@ function restoreFocus(event: Event) {
     .find((b) => b.dataset.logDetail === anchor.value && b.getClientRects().length)
     ?.focus({ preventScroll: true })
 }
+const columnLabels: Record<string, string> = {
+  timestamp: '时间',
+  level: '级别',
+  source: '来源与模块',
+  operation: '操作',
+  target: '目标',
+  outcome: '结果',
+  code: '失败码',
+  duration: '耗时',
+  http: 'HTTP 状态',
+}
+const columnWidths: Record<string, string> = {
+  timestamp: 'w-[12%]',
+  level: 'w-[8%]',
+  source: 'w-[9%]',
+  operation: 'w-[13%]',
+  target: 'w-[15%]',
+  outcome: 'w-[9.5%]',
+  code: 'w-[11%]',
+  duration: 'w-[8%]',
+  http: 'w-[6.5%] whitespace-normal leading-4',
+}
+const fields = Object.keys(columnLabels)
+const { visible, user, order, hidden, configure, selectUser, reset } = useTableColumns('logs', fields)
+const customColumns = computed(() => visible.value.join() !== fields.join())
 </script>
 <template>
   <WorkspacePage title="日志" class="gap-2 sm:gap-3">
@@ -313,6 +347,8 @@ function restoreFocus(event: Event) {
         <template #toolbar>
           <LogFilters :filter="filter" @apply="apply">
             <template #actions>
+              <TableSortSettings v-model="sorts" :labels="logSortLabels" />
+              <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
               <Button v-if="activeTab === 'logs'" type="button" variant="outline" size="sm" :disabled="loading" @click="fresh">刷新最新日志</Button>
             </template>
           </LogFilters>
@@ -360,21 +396,13 @@ function restoreFocus(event: Event) {
             <div
               ref="tableScrollRef"
               data-testid="log-table-scroll"
-              class="data-table-scroll hidden min-h-0 flex-1 sm:block"
+              class="data-table-scroll min-h-0 flex-1" :class="customColumns ? 'block' : 'hidden sm:block'"
               @scroll.passive="onTableScroll"
             >
-              <Table class="data-table w-full min-w-[940px] table-fixed">
+              <Table class="data-table w-full table-fixed" :style="{ minWidth: Math.min(940, 100 * visible.length + 72) + 'px' }">
                 <TableHeader><TableRow class="hover:bg-transparent">
-                  <TableHead class="w-[12%]">时间</TableHead>
-                  <TableHead class="w-[8%]">级别</TableHead>
-                  <TableHead class="w-[9%]">来源与模块</TableHead>
-                  <TableHead class="w-[13%]">操作</TableHead>
-                  <TableHead class="w-[15%]">目标</TableHead>
-                  <TableHead class="w-[9.5%]">结果</TableHead>
-                  <TableHead class="w-[11%]">失败码</TableHead>
-                  <TableHead class="w-[8%]">耗时</TableHead>
-                  <TableHead class="w-[6.5%] whitespace-normal leading-4">HTTP 状态</TableHead>
-                  <TableHead class="w-[8%]">详情</TableHead>
+                  <TableHead v-for="(field, index) in visible" :key="field" :class="index > 0 ? columnWidths[field] : undefined">{{ columnLabels[field] }}</TableHead>
+                  <TableHead class="table-sticky-action-head w-[76px]">详情</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
                   <TableRow
@@ -383,109 +411,95 @@ function restoreFocus(event: Event) {
                     data-testid="log-row-skeleton"
                     aria-hidden="true"
                   >
-                    <TableCell><Skeleton class="h-4 w-28" /></TableCell>
-                    <TableCell><Skeleton class="h-5 w-12" /></TableCell>
-                    <TableCell>
-                      <div class="flex flex-col gap-1">
-                        <Skeleton class="h-3 w-16" /><Skeleton class="h-3 w-10" />
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div class="flex flex-col gap-1">
-                        <Skeleton class="h-3 w-24" /><Skeleton class="h-3 w-20" />
-                      </div>
-                    </TableCell>
-                    <TableCell><Skeleton class="h-4 w-40" /></TableCell>
-                    <TableCell><Skeleton class="h-5 w-12" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-24" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-16" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-12" /></TableCell>
+                    <TableCell v-for="field in visible" :key="field"><Skeleton class="h-4 w-3/4" /></TableCell>
                     <TableCell><Skeleton class="h-8 w-14" /></TableCell>
                   </TableRow>
                   <TableRow v-for="item in described" :key="item.row.id">
-                    <TableCell class="overflow-hidden">
-                      <time
-                        :datetime="item.row.timestamp"
-                        :title="item.row.timestamp"
-                        class="block text-table tabular-nums whitespace-normal"
-                        >{{ dated(item.row.timestamp) }}</time
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <Badge
-                        :variant="item.view.levelVariant"
-                        class="w-12 shrink-0 justify-center"
-                        >{{ item.row.level }}</Badge
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <div class="flex min-w-0 flex-col leading-4">
-                        <span class="truncate text-table" :title="item.view.sourceLabel">{{
-                          item.view.sourceLabel
-                        }}</span>
-                        <span data-log-field="module" class="text-muted-foreground text-xs">
-                          {{ logModuleLabel(item.row.module) }}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <div class="flex min-w-0 flex-col leading-4">
-                        <span
-                          class="truncate text-table"
-                          :title="item.view.operationLabel ?? item.view.operationCode"
-                          >{{ item.view.operationLabel ?? item.view.operationCode }}</span
+                    <template v-for="field in visible" :key="field">
+                      <TableCell v-if="field === 'timestamp'" class="overflow-hidden">
+                        <time
+                          :datetime="item.row.timestamp"
+                          :title="item.row.timestamp"
+                          class="block text-table tabular-nums whitespace-normal"
+                          >{{ dated(item.row.timestamp) }}</time
                         >
-                      </div>
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <span
-                        class="block min-w-0 truncate text-table"
-                        :class="item.view.target.missing ? 'text-muted-foreground' : ''"
-                        :title="item.targetLabel"
-                        >{{ item.targetLabel }}</span
-                      >
-                      <span
-                        v-if="item.view.target.untrusted"
-                        class="text-muted-foreground block truncate text-xs"
-                        >UNTRUSTED</span
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <Badge
-                        :variant="item.view.outcomeVariant"
-                        :title="item.view.outcomeCode"
-                        >{{ item.view.outcomeLabel }}</Badge
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <span
-                        class="block truncate font-mono text-xs"
-                        :class="item.view.errorCodePresent ? '' : 'font-sans text-muted-foreground'"
-                        :title="item.view.errorCodeText"
-                        >{{ item.view.errorCodeText }}</span
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <span
-                        class="block truncate text-table tabular-nums"
-                        :class="item.view.durationMissing ? 'text-muted-foreground' : ''"
-                        :title="item.view.durationText"
-                        >{{ item.view.durationText }}</span
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
-                      <span
-                        class="block truncate text-table tabular-nums"
-                        :class="
-                          item.view.statusMissing || !item.view.statusApplicable
-                            ? 'text-muted-foreground'
-                            : ''
-                        "
-                        :title="item.view.statusText"
-                        >{{ item.view.statusText }}</span
-                      >
-                    </TableCell>
-                    <TableCell class="overflow-hidden">
+                      </TableCell>
+                      <TableCell v-else-if="field === 'level'" class="overflow-hidden">
+                        <Badge
+                          :variant="item.view.levelVariant"
+                          class="w-12 shrink-0 justify-center"
+                          >{{ item.row.level }}</Badge
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'source'" class="overflow-hidden">
+                        <div class="flex min-w-0 flex-col leading-4">
+                          <span class="truncate text-table" :title="item.view.sourceLabel">{{
+                            item.view.sourceLabel
+                          }}</span>
+                          <span data-log-field="module" class="text-muted-foreground text-xs">
+                            {{ logModuleLabel(item.row.module) }}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell v-else-if="field === 'operation'" class="overflow-hidden">
+                        <div class="flex min-w-0 flex-col leading-4">
+                          <span
+                            class="truncate text-table"
+                            :title="item.view.operationLabel ?? item.view.operationCode"
+                            >{{ item.view.operationLabel ?? item.view.operationCode }}</span
+                          >
+                        </div>
+                      </TableCell>
+                      <TableCell v-else-if="field === 'target'" class="overflow-hidden">
+                        <span
+                          class="block min-w-0 truncate text-table"
+                          :class="item.view.target.missing ? 'text-muted-foreground' : ''"
+                          :title="item.targetLabel"
+                          >{{ item.targetLabel }}</span
+                        >
+                        <span
+                          v-if="item.view.target.untrusted"
+                          class="text-muted-foreground block truncate text-xs"
+                          >UNTRUSTED</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'outcome'" class="overflow-hidden">
+                        <Badge
+                          :variant="item.view.outcomeVariant"
+                          :title="item.view.outcomeCode"
+                          >{{ item.view.outcomeLabel }}</Badge
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'code'" class="overflow-hidden">
+                        <span
+                          class="block truncate font-mono text-xs"
+                          :class="item.view.errorCodePresent ? '' : 'font-sans text-muted-foreground'"
+                          :title="item.view.errorCodeText"
+                          >{{ item.view.errorCodeText }}</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'duration'" class="overflow-hidden">
+                        <span
+                          class="block truncate text-table tabular-nums"
+                          :class="item.view.durationMissing ? 'text-muted-foreground' : ''"
+                          :title="item.view.durationText"
+                          >{{ item.view.durationText }}</span
+                        >
+                      </TableCell>
+                      <TableCell v-else-if="field === 'http'" class="overflow-hidden">
+                        <span
+                          class="block truncate text-table tabular-nums"
+                          :class="
+                            item.view.statusMissing || !item.view.statusApplicable
+                              ? 'text-muted-foreground'
+                              : ''
+                          "
+                          :title="item.view.statusText"
+                          >{{ item.view.statusText }}</span
+                        >
+                      </TableCell>
+                    </template>
+                    <TableCell class="table-sticky-action-cell overflow-hidden">
                       <Button
                         variant="outline"
                         size="sm"
@@ -509,7 +523,7 @@ function restoreFocus(event: Event) {
             </div>
             <!-- 窄屏用同一份数据的摘要：来源与操作各自带词，不必横向滚动。 -->
             <ul
-              v-if="rows.length || firstLoad"
+              v-if="(rows.length || firstLoad) && !customColumns"
               ref="cardListRef"
               data-testid="log-card-list"
               class="data-table-scroll flex min-h-0 min-w-0 flex-1 flex-col divide-y sm:hidden"
