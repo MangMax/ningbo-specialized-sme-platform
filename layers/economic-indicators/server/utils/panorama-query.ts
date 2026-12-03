@@ -45,13 +45,19 @@ export async function readPanoramaInSnapshot(tx: PostgresQualificationTransactio
     threshold ? inArray(threshold.outcome, ['match', 'uncertain']) : undefined,
     isNull(enterpriseMerge.fromEnterpriseId), isNull(enterpriseDirectory.removedReason), query.district ? eq(district, query.district) : undefined))
     .orderBy(...sorts, enterprise.id)
-  const qualifications = query.title ? await readPostgresEffectiveQualificationsBatch(tx, possible.map(row => row.id), asOf) : undefined
+  let qualifications = query.title ? await readPostgresEffectiveQualificationsBatch(tx, possible.map(row => row.id), asOf) : undefined
   const eligible = qualifications ? possible.filter(row => qualifications.get(row.id)?.some(item => item.titleCode === query.title)) : possible
   const matches = !threshold ? eligible : eligible.filter(row => row.outcome === 'match')
   const uncertain = eligible.length - matches.length
   const ids = (window ? matches.slice((window.page - 1) * window.limit, window.page * window.limit) : matches).map(row => row.id)
   const result: PanoramaResult = { total: matches.length, uncertain, asOf, rows: [] }
   const displayedMetrics = metrics.filter(metric => fields.includes(metric))
+  // The lowest tier's candidate reader includes sources for every tier. Only assess
+  // candidate enterprises, but keep every matched enterprise in the export.
+  if (!window && !qualifications && fields.includes('titles') && ids.length) {
+    const candidates = new Set(await readPostgresCurrentCandidateIds(tx, 'innovative_sme'))
+    qualifications = await readPostgresEffectiveQualificationsBatch(tx, ids.filter(id => candidates.has(id)), asOf)
+  }
   // Keep export hydration bounded as well. All batches use this caller's snapshot.
   for (let start = 0; start < ids.length; start += 500) {
     const block = ids.slice(start, start + 500)
