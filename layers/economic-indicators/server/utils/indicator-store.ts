@@ -1,6 +1,6 @@
 import { ratioFormula } from '../../lib/metrics'
 import { percentage } from './indicator-calculation'
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { z } from 'zod'
 import { usePostgresDirectoryDb } from '../../../../db/postgresql/client'
@@ -43,22 +43,6 @@ export function provenance(scope: IndicatorScope) {
     const ids = values.flatMap(v => [v.numeratorId, v.denominatorId]).filter((id): id is number => id !== null)
     const history = await tx.select().from(ad).where(inScope(ad, scope)).orderBy(desc(ad.id))
     return { values, history, ...(ids.length ? { operands: await tx.select().from(val).where(inArray(val.id, ids)) } : {}) }
-  }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
-}
-
-export function adoptedValues(page: number, limit: number, scope: Partial<IndicatorScope>) {
-  const filter = and(eq(ad.isCurrent, true),
-    scope.enterpriseId === undefined ? undefined : eq(ad.enterpriseId, scope.enterpriseId),
-    scope.metric === undefined ? undefined : eq(ad.metric, scope.metric),
-    scope.year === undefined ? undefined : eq(ad.year, scope.year),
-    scope.basis === undefined ? undefined : eq(ad.basis, scope.basis))
-  return usePostgresDirectoryDb().transaction(async tx => {
-    const [summary] = await tx.select({ total: count() }).from(ad).where(filter)
-    const rows = await tx.select({ enterpriseId: ad.enterpriseId, name: enterprise.name, metric: ad.metric, year: ad.year,
-      basis: ad.basis, unavailableReason: val.unavailableReason, valueId: ad.valueId, amount: val.amount, lower: val.lower, upper: val.upper, unit: val.unit })
-      .from(ad).innerJoin(val, eq(val.id, ad.valueId)).innerJoin(enterprise, eq(enterprise.id, ad.enterpriseId))
-      .where(filter).orderBy(ad.enterpriseId, ad.metric, ad.year, ad.basis).limit(limit).offset((page - 1) * limit)
-    return { rows, total: summary!.total }
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
 }
 
