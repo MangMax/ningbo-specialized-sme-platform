@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ArrowDownUp, ArrowUp, ArrowDown, FileDown } from '@lucide/vue'
-import { encodeTableSort, describeTableSort } from '#core/lib/table-sort'
+import { FileDown } from '@lucide/vue'
+import { encodeTableSort, describeTableSort, primaryAriaSort, readTableSort, toggleTableSort } from '#core/lib/table-sort'
 import { computed, ref, shallowRef, watch } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import TablePagination from '#core/app/components/TablePagination.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
@@ -14,7 +16,7 @@ import { Button } from '#core/app/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { displayRevenue, type IndicatorScope } from '../../lib/contracts'
-import { labels, panoramaFields, titleLabels, type PanoramaConditions, type PanoramaResult, type PanoramaRow, type PanoramaSort } from '../../lib/panorama'
+import { labels, panoramaFields, sortFields, titleLabels, type PanoramaConditions, type PanoramaResult, type PanoramaRow, type PanoramaSort } from '../../lib/panorama'
 import type { Metric } from '../../lib/metrics'
 import PanoramaFilters from '../components/PanoramaFilters.vue'
 import PanoramaProvenance from '../components/PanoramaProvenance.vue'
@@ -75,24 +77,17 @@ const chips = computed(() => {
     ...(revenueMin !== undefined ? [{ key: 'revenueMin', label: '营收 ≥ ' + revenueMin + ' 万元' }] : []),
   ]
 })
-const sortChips = computed(() => conditions.value.sorts.map((s, i) => ({ key: s.field, label: (i + 1) + '. ' + labels[s.field] + (s.direction === 'asc' ? '升序' : '降序') })))
+const sorts = computed({
+  get: () => conditions.value.sorts,
+  set: (sorts: PanoramaSort[]) => apply({ ...conditions.value, sorts }),
+})
 const selection = ref<{ name: string; scope: IndicatorScope; valueId: number }>()
 function trace(row: PanoramaRow, metric: Metric) {
   const value = row.indicators[metric]
   const query = displayed.value?.query
   if (value && query) selection.value = { name: row.name, valueId: value.valueId, scope: { enterpriseId: row.id, metric, year: query.year, basis: query.basis } }
 }
-function sortColumn(field: PanoramaSort['field']) {
-  const sorts = conditions.value.sorts
-  const existing = sorts.some(s => s.field === field)
-  apply({ ...conditions.value, sorts: existing
-    ? sorts.map(s => s.field !== field ? s : { field, direction: s.direction === 'asc' ? 'desc' : 'asc' })
-    : [...sorts, { field, direction: 'asc' }] })
-}
-const resultSorts = computed(() => new Map(displayed.value?.query.sort?.split(',').map((s, i) => {
-  const [field, direction] = s.split(':')
-  return [field, { direction, priority: i + 1 }] as const
-})))
+const resultSorts = computed(() => readTableSort(displayed.value?.query.sort, sortFields))
 const previousDescription = computed(() => {
   if (!displayed.value) return undefined
   const { query, result } = displayed.value
@@ -112,10 +107,10 @@ function clearFilters() {
         <div class="flex flex-wrap items-center gap-2">
             <PanoramaFilters :conditions="conditions" @apply="apply" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
-            <Button size="sm" variant="outline" :disabled="!displayed || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" class="sm:ml-auto" :disabled="!displayed || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
         </div>
         <ActiveFilterBar compact :items="chips" @remove="apply({ ...conditions, [$event]: undefined })" @clear="clearFilters" />
-        <ActiveFilterBar compact aria-label="已应用排序" clear-label="清除排序" :items="sortChips" @remove="apply({ ...conditions, sorts: conditions.sorts.filter(s => s.field !== $event) })" @clear="apply({ ...conditions, sorts: [] })" />
+        <TableActiveSorts v-model="sorts" :labels="labels" />
       </template>
       <template #status>
         <TableFailureState v-if="exportFailed" title="导出失败" compact @retry="download" />
@@ -125,20 +120,21 @@ function clearFilters() {
       </template>
       <div class="data-table-scroll max-sm:scroll-ps-28">
         <Table v-if="displayed?.result.rows.length" class="data-table w-max min-w-full">
-          <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" class="whitespace-nowrap" :class="field === 'name' && 'max-sm:sticky max-sm:inset-x-0 max-sm:z-(--z-sticky-head) max-sm:bg-surface-sunken'" :aria-sort="resultSorts.get(field)?.priority === 1 ? resultSorts.get(field)?.direction === 'asc' ? 'ascending' : 'descending' : undefined">
-            <template v-if="field === 'titles'">{{ labels[field] }}</template>
-            <Button v-else variant="ghost" size="sm" class="px-1" :aria-label="'按' + labels[field] + '排序'" @click="sortColumn(field)">
-              {{ labels[field] }}<component :is="resultSorts.get(field)?.direction === 'asc' ? ArrowUp : resultSorts.has(field) ? ArrowDown : ArrowDownUp" class="size-3" aria-hidden="true" />
-              <span v-if="resultSorts.size > 1 && resultSorts.has(field)">{{ resultSorts.get(field)?.priority }}</span>
-            </Button>
-          </TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow>
+            <TableHead v-for="field in visible" :key="field" :data-column="field" :aria-sort="primaryAriaSort(resultSorts, field)">
+              <template v-if="field === 'titles'">{{ labels[field] }}</template>
+              <TableSortHeading v-else :field="field" :label="labels[field]" :rules="resultSorts" @sort="sorts = toggleTableSort(sorts, field)" />
+            </TableHead>
+          </TableRow></TableHeader>
           <TableBody><TableRow v-for="row in displayed.result.rows" :key="row.id">
-            <TableCell v-for="field in visible" :key="field" class="whitespace-nowrap"
-              :class="field === 'name' && 'max-sm:sticky max-sm:inset-x-0 max-sm:z-(--z-sticky-cell) max-sm:border-r max-sm:bg-card'">
-              <span v-if="field === 'name'" class="block max-sm:w-20 max-sm:wrap-anywhere max-sm:whitespace-normal">{{ row.name }}</span>
+            <TableCell v-for="field in visible" :key="field" :data-column="field">
+              <template v-if="field === 'name'">
+                <span class="block max-sm:max-w-24 max-sm:text-balance max-sm:whitespace-normal max-sm:break-words">{{ row.name }}</span>
+                <span v-if="visible.includes('uscc') && row.uscc" class="mt-1 block max-w-[10ch] break-all whitespace-normal font-mono text-xs text-muted-foreground sm:hidden" :aria-label="'统一社会信用代码 ' + row.uscc">{{ row.uscc }}</span>
+              </template>
               <template v-else-if="field === 'uscc' || field === 'district'">{{ row[field] ?? '—' }}</template>
               <template v-else-if="field === 'titles'">
-                <div v-if="row.titles.length" class="flex flex-wrap gap-1"><RosterTitleBadge v-for="title in row.titles" :key="title" :code="title" /></div>
+                <div v-if="row.titles.length" class="flex flex-wrap gap-1 max-sm:w-min"><RosterTitleBadge v-for="title in row.titles" :key="title" :code="title" /></div>
                 <span v-else>暂无</span>
               </template>
               <Button v-else-if="row.indicators[field]" size="sm" variant="link" class="h-auto px-0" :aria-label="row.name + '，' + labels[field] + '，查看出处'" @click="trace(row, field)">{{ displayRevenue(row.indicators[field]!) }}</Button>
@@ -159,3 +155,22 @@ function clearFilters() {
     <PanoramaProvenance v-if="selection" v-bind="selection" @close="selection = undefined" @refresh="selection = undefined; load()" />
   </WorkspacePage>
 </template>
+
+<style scoped>
+@media (width < 40rem) {
+  [data-column="uscc"] { display: none; }
+  [data-column="name"] {
+    position: sticky;
+    left: 0;
+    box-shadow: inset -1px 0 var(--border-secondary);
+  }
+  th[data-column="name"] { z-index: var(--z-sticky-head); }
+  td[data-column="name"] {
+    z-index: var(--z-sticky-cell);
+    background: var(--card);
+  }
+  tbody tr:hover > td {
+    background: color-mix(in oklch, var(--accent) 52%, var(--card));
+  }
+}
+</style>
