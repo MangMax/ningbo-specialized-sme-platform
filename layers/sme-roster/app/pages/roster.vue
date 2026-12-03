@@ -9,9 +9,6 @@ import {
 } from '@lucide/vue'
 import {
   ENTERPRISE_LIST_TITLE,
-  ENTERPRISE_SORT_HINTS,
-  ENTERPRISE_SORT_LABELS,
-  ENTERPRISE_SORT_ORDER,
   EVENTS,
   FIRST_RECOGNITION_STATUSES,
   FIRST_RECOGNITION_STATUS_ORDER,
@@ -306,14 +303,6 @@ const districtModel = computed({
   },
 })
 
-const sortOptions = computed(() =>
-  ENTERPRISE_SORT_ORDER.map((code) => ({
-    value: code,
-    label: code === 'recognition' ? '认定年排序' : (ENTERPRISE_SORT_LABELS[code] ?? code),
-    hint: ENTERPRISE_SORT_HINTS[code] ?? '',
-  })),
-)
-
 interface ActiveFilter {
   key: string
   label: string
@@ -341,7 +330,7 @@ const activeFilters = computed<ActiveFilter[]>(() => {
       clear: () => without('title', v),
     })),
     ...(s.district
-      ? [{ key: 'district', label: `属地：${s.district}`, clear: () => patch('district', '') }]
+      ? [{ key: 'district', label: `区县：${s.district}`, clear: () => patch('district', '') }]
       : []),
     ...s.source.map((v) => ({
       key: `source:${v}`,
@@ -405,13 +394,6 @@ function clearFilters() {
 const exportUrl = computed(() => ledgerExportUrl(state.value))
 
 // —— 排序 / 每页条数(都是显示偏好,不是筛选)——
-const sortModel = computed({
-  get: () => state.value.sort,
-  set: (v: string) => {
-    state.value = { ...state.value, sort: v as LedgerState['sort'] }
-  },
-})
-
 function setPageSize(n: number) {
   pageSize.value = clampSize(Math.trunc(n) || DEFAULT_PAGE_SIZE)
   page.value = 1
@@ -444,21 +426,6 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
         summary-prefix="首次认定"
         class="w-32 shadow-none"
       />
-      <Select v-if="!state.sorts" v-model="sortModel">
-        <SelectTrigger
-          size="sm"
-          class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-32 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
-          :data-active="state.sort !== DEFAULT_SORT"
-          aria-label="排序方式"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent class="shadow-none">
-          <SelectItem v-for="opt in sortOptions" :key="opt.value" :value="opt.value" :title="opt.hint">
-            {{ opt.label }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
     </DefineAdvancedFilters>
 
     <DataTableCard filter-scroll toolbar-label="企业列表筛选">
@@ -490,12 +457,12 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
                 size="sm"
                 class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-28 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
                 :data-active="state.district !== ''"
-                aria-label="按属地筛选"
+                aria-label="按区县筛选"
               >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent class="shadow-none">
-                <SelectItem :value="ALL_DISTRICTS">全部属地</SelectItem>
+                <SelectItem :value="ALL_DISTRICTS">全部区县</SelectItem>
                 <SelectItem v-for="d in districtOptions" :key="d" :value="d">{{ d }}</SelectItem>
               </SelectContent>
             </Select>
@@ -509,7 +476,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
             </Button>
           </div>
         </div>
-        <DisclosurePanel v-if="isNarrow" compact :heading-level="2" title="更多筛选与排序">
+        <DisclosurePanel v-if="isNarrow" compact :heading-level="2" title="更多筛选">
           <div class="flex flex-wrap items-center gap-2"><ReuseAdvancedFilters /></div>
         </DisclosurePanel>
 

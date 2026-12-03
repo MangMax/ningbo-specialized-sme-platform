@@ -58,6 +58,8 @@ function selectRow(id: number, currentTarget: EventTarget | null) {
 }
 
 const visible = computed(() => props.columns ?? defaultColumns)
+const minWidths: Record<Column, number> = { name: 160, title: 176, uscc: 180, district: 96 }
+const tableWidth = computed(() => visible.value.reduce((width, field) => width + minWidths[field], 0))
 const visibleAliasesByEnterpriseId = computed(() => new Map(
   props.rows.map((row) => [
     row.enterpriseId,
@@ -77,8 +79,12 @@ const visibleAliasesByEnterpriseId = computed(() => new Map(
     data-testid="enterprise-table-scroll"
     data-evidence-return-scroll-container
     class="data-table-scroll"
+    :style="{ '--ledger-min-width': tableWidth + 'px' }"
   >
-    <Table :style="{ minWidth: visible.length > 2 ? (visible.length * 9) + 'rem' : undefined }" class="data-table w-full min-w-0 table-fixed lg:min-w-[980px]">
+    <Table class="data-table w-full min-w-(--ledger-min-width) table-fixed">
+      <colgroup>
+        <col v-for="field in visible" :key="field" :style="{ width: minWidths[field] / tableWidth * 100 + '%' }">
+      </colgroup>
       <TableHeader>
         <TableRow class="hover:bg-transparent">
           <RosterColumnHead v-for="field in visible" :key="field" :field="field" :label="labels[field]" :rules="rules ?? []"
@@ -123,11 +129,11 @@ const visibleAliasesByEnterpriseId = computed(() => new Map(
               <RosterEnterpriseTitleSummary :titles="row.titles" :first-recognition="row.firstRecognition" :awards="row.awards" />
             </TableCell>
 
-            <TableCell v-if="field === 'uscc'" class="text-muted-foreground break-all font-mono text-xs tabular-nums">
+            <TableCell v-if="field === 'uscc'" class="text-muted-foreground whitespace-nowrap font-mono text-xs tabular-nums">
               {{ row.uscc ?? '无统一社会信用代码' }}
             </TableCell>
 
-            <TableCell v-if="field === 'district'" class="text-table">{{ row.district ?? '属地未知' }}</TableCell>
+            <TableCell v-if="field === 'district'" class="text-table">{{ row.district || '区县未记录' }}</TableCell>
           </template>
         </TableRow>
 

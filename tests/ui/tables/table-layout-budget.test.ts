@@ -75,10 +75,9 @@ describe('列表页 min-w 收敛为推导值', () => {
     expect(current).toContain('min-w-[850px]')
   })
 
-  it('index（EnterpriseListTable）的最小宽度挂在响应式断点上，窄屏 min-w-0', () => {
+  it('历年名单按可见列求和计算最小宽度', () => {
     const table = readPage('layers/sme-roster/app/components/EnterpriseListTable.vue')
-    // 窄屏按内容铺开(min-w-0),lg 起才有列宽下限 980px。
-    expect(table).toContain('min-w-0')
-    expect(table).toMatch(/lg:min-w-\[980px\]/)
+    expect(table).toContain('min-w-(--ledger-min-width)')
+    expect(table).toContain('visible.value.reduce')
   })
 })

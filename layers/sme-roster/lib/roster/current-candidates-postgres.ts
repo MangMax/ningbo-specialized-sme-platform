@@ -66,7 +66,7 @@ export async function readPostgresCurrentCandidateIds(db: Reader, title: Current
   // Drizzle has no scalar = ANY with one array bind or a collated lower expression.
   // Keep the global DB sort and avoid the protocol's parameter limit on large rosters.
   const sortName = sql`lower(${enterprise.name} COLLATE "C")`
-  const fields = { name: sortName, district: enterprise.district, uscc: enterprise.usccNorm }
+  const fields = { name: sortName, district: sql<string | null>`nullif(${enterprise.district}, '')`, uscc: enterprise.usccNorm }
   const order = rules?.flatMap(({ field, direction }) => [
     asc(isNull(fields[field])),
     direction === 'desc' ? desc(fields[field]) : asc(fields[field]),

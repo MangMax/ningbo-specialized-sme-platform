@@ -73,8 +73,8 @@ it.each([1280, 390])('keeps ledger export and filters available at %ipx', async 
   expect(exportLink.searchParams.get('q')).toBe('精密')
   expect(exportLink.searchParams.get('district')).toBe('鄞州区')
   expect(actions.find('button[aria-label="配置列"]').exists()).toBe(true)
-  expect(view.find('[aria-label="按属地筛选"]').exists()).toBe(true)
-  expect(view.text().includes('更多筛选与排序')).toBe(width <= 639)
+  expect(view.find('[aria-label="按区县筛选"]').exists()).toBe(true)
+  expect(view.text().includes('更多筛选')).toBe(width <= 639)
 })
 
 it('opens the drawer in history and returns to the filtered ledger before leaving it', async () => {

@@ -70,3 +70,14 @@ it('orders every qualifying member by district and descending name before paging
   }
   expect(ids).toEqual([owners[2], owners[1], owners[0], owners[3]])
 })
+
+it('groups empty and NULL districts last and applies the secondary rule inside that group', async () => {
+  for (const [name, district] of [['A', ''], ['B', null], ['C', '海曙区']] as const) {
+    const { enterprise } = await f.candidate(name)
+    await f.db.update(s.enterprise).set({ district }).where(eq(s.enterprise.id, enterprise.id))
+  }
+  for (const direction of ['asc', 'desc']) {
+    const result = await query({ titleCode: 'specialized_sme', sorts: 'district:' + direction + ',name:desc' })
+    expect(result.body.rows.map(row => row.name)).toEqual(['C', 'B', 'A'])
+  }
+})

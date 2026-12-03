@@ -1,6 +1,6 @@
 export const currentOrderFields = ['name', 'district', 'uscc'] as const
 export const ledgerOrderFields = [...currentOrderFields, 'title', 'recognition'] as const
-export const orderLabels = { name: '企业名称', district: '属地', uscc: '统一社会信用代码', title: '称号', recognition: '首次认定年份' }
+export const orderLabels = { name: '企业名称', district: '区县', uscc: '统一社会信用代码', title: '称号', recognition: '首次认定年份' }
 export type OrderRule<Field extends string> = { field: Field; direction: 'asc' | 'desc' }
 
 export function readOrder<Field extends string>(value: unknown, fields: readonly Field[]): OrderRule<Field>[] | undefined {

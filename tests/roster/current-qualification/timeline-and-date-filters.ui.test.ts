@@ -131,8 +131,8 @@ it('keeps current eligibility distinct from unverified validity and maintenance 
 })
 
 it('discloses mobile filters, applies date and option URLs, keeps chips on collapse and restores route before reset', async () => {
-  const { wrapper, router, calls } = await setup({}, undefined, true)
-  const advanced = () => wrapper.findAll('button').find(button => button.text().startsWith('高级筛选与排序'))!
+  const { wrapper, router, calls } = await setup({ sort: 'name_asc' }, undefined, true)
+  const advanced = () => wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!
   expect(advanced().attributes('aria-expanded')).toBe('false')
   expect(advanced().text()).toContain('已选 0 项')
   expect(wrapper.find('[aria-label="按有效年份筛选"]').exists()).toBe(false)
@@ -143,14 +143,13 @@ it('discloses mobile filters, applies date and option URLs, keeps chips on colla
   await advanced().trigger('click'); await flushPromises()
   expect(advanced().attributes('aria-expanded')).toBe('true')
   expect(wrapper.findAll('[aria-label^="按"]').length).toBe(4)
-  expect(wrapper.get('[aria-label="排序方式"]').text()).toBe('排序：稳定企业标识')
+  expect(wrapper.find('[aria-label="排序方式"]').exists()).toBe(false)
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按有效年份筛选"]').exists())!.vm.$emit('update:modelValue', '2027')
   await flushPromises()
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护年份筛选"]').exists())!.vm.$emit('update:modelValue', '2023')
   await flushPromises()
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护批次筛选"]').exists())!.vm.$emit('update:modelValue', '2')
   await flushPromises()
-  wrapper.findAllComponents(Select).find(select => select.find('[aria-label="排序方式"]').exists())!.vm.$emit('update:modelValue', 'name_asc')
   const pickers = wrapper.findAllComponents(DatePicker)
   pickers[0]!.vm.$emit('update:modelValue', '2024-01-01')
   pickers[1]!.vm.$emit('update:modelValue', '2024-12-31')
@@ -211,7 +210,7 @@ it.each([['little_giant', '小巨人', false], ['specialized_sme', '专精特新
 it.each([false, true])('hides empty year and batch filters and redundant success descriptions (narrow=%s)', async narrow => {
   const { wrapper } = await setup({}, undefined, narrow, false)
   if (narrow) {
-    await wrapper.findAll('button').find(button => button.text().startsWith('高级筛选与排序'))!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!.trigger('click')
     await flushPromises()
   }
   for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(wrapper.find(`[aria-label="${label}"]`).exists()).toBe(false)

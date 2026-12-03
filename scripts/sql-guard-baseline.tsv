@@ -133,6 +133,7 @@ layers/sme-roster/lib/query-postgres.ts	TaRMyfJZfsONncbTA8CvktXRLLzO2Dp_UBcsqrsw
 layers/sme-roster/lib/query-postgres.ts	TazxwWlYT0Xw3FEQb0BCmlJjwRbKkjASuxcZQvQOHLb4	Drizzle 0.45.4 inArray 按值扩展参数，单个绑定数组的 = ANY 保持不设上限的导出 ID 输入。
 layers/sme-roster/lib/query-postgres.ts	TEXwVHkQsnDDZjI8ooN5tnFtVrc8ljSq5-6BvwFJLtVI	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
 layers/sme-roster/lib/query-postgres.ts	TVISm6UnagLByzZJ6WEmL1sU8IY4CLk3Y6Tj4VfRAOms	Drizzle 0.45.4 LIKE 无 ESCAPE 参数和通用表达式 CAST，保持空转义约定和文本参数推断。
+layers/sme-roster/lib/roster/current-candidates-postgres.ts	T1OrmlF2L2pG6Fn589JOd4SKP3ACucw1H06HJMIwYoAA	Drizzle 无 NULLIF 构造器，空区县与 NULL 一同排在末尾。
 layers/sme-roster/lib/roster/current-candidates-postgres.ts	TAidNmMLOrVB6CtsX9pVLhB4HrxSOlfR6y9lvwW8R5Nk	Drizzle 0.45.4 无定型 NULL、CASE、LOWER/COLLATE 构造器；保留 UNION 类型、分配优先和姓名排序。
 layers/sme-roster/lib/roster/current-candidates-postgres.ts	TC7pioeUSUHqKTb3NY76gPbX4wLTBLpq96LYPZrCDh_Q	Drizzle 0.45.4 无定型 NULL、CASE、LOWER/COLLATE 构造器；保留 UNION 类型、分配优先和姓名排序。
 layers/sme-roster/lib/roster/current-candidates-postgres.ts	Tfo-uRhg1PRAMbPwMZyIhMMyjMeJl_kiqp5l7ZMygblQ	Drizzle 0.45.4 无定型 NULL、CASE、LOWER/COLLATE 构造器；保留 UNION 类型、分配优先和姓名排序。
