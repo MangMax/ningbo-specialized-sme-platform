@@ -28,7 +28,7 @@ const params = panoramaInput.extend({
 export default defineEventHandler(async event => {
   const { columns, asOf, sort, ...conditions } = indicatorInput(params, getQuery(event))
   const { rows } = await usePostgresDirectoryDb().transaction(tx =>
-    readPanoramaInSnapshot(tx, { ...conditions, sorts: sort ?? [] }, asOf),
+    readPanoramaInSnapshot(tx, { ...conditions, sorts: sort ?? [] }, asOf, undefined, columns),
   { isolationLevel: 'repeatable read', accessMode: 'read only' })
 
   const book = Workbook.create()

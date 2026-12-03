@@ -2,14 +2,15 @@ import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { enterprise, enterpriseDirectory, enterpriseMerge, enterpriseRegion } from '../../../../db/postgresql/enterprise-tables'
 import { indicatorAdoption as ad, indicatorValue as val } from '../../../../db/postgresql/indicator-tables'
 import { readPostgresCurrentCandidateIds, readPostgresEffectiveQualificationsBatch, type PostgresQualificationTransaction } from '../../../sme-roster/public'
-import type { PanoramaConditions, PanoramaResult, PanoramaRow } from '../../lib/panorama'
-import type { Metric } from '../../lib/metrics'
+import { panoramaFields, type PanoramaConditions, type PanoramaResult, type PanoramaRow } from '../../lib/panorama'
+import { metrics, type Metric } from '../../lib/metrics'
 
 // Drizzle has no COALESCE/NULLIF builder for the shared directory display order.
 const district = sql<string | null>`coalesce(${enterpriseRegion.name}, nullif(${enterprise.district}, ''), ${enterpriseDirectory.districtCode})`
 
 export async function readPanoramaInSnapshot(tx: PostgresQualificationTransaction, query: PanoramaConditions,
-  asOf: number, window?: { page: number; limit: number }): Promise<PanoramaResult> {
+  asOf: number, window?: { page: number; limit: number },
+  fields: readonly (typeof panoramaFields[number])[] = panoramaFields): Promise<PanoramaResult> {
   const scope = and(eq(ad.isCurrent, true), eq(ad.year, query.year), eq(ad.basis, query.basis))
   const owner = eq(ad.enterpriseId, enterprise.id)
   const adopted = (metric: Metric, expression: SQL | typeof val.amount) => tx.select({ value: expression }).from(ad)
@@ -50,18 +51,22 @@ export async function readPanoramaInSnapshot(tx: PostgresQualificationTransactio
   const uncertain = eligible.length - matches.length
   const ids = (window ? matches.slice((window.page - 1) * window.limit, window.page * window.limit) : matches).map(row => row.id)
   const result: PanoramaResult = { total: matches.length, uncertain, asOf, rows: [] }
+  const displayedMetrics = metrics.filter(metric => fields.includes(metric))
   // Keep export hydration bounded as well. All batches use this caller's snapshot.
   for (let start = 0; start < ids.length; start += 500) {
     const block = ids.slice(start, start + 500)
-    const effective = qualifications ?? await readPostgresEffectiveQualificationsBatch(tx, block, asOf)
+    const effective = qualifications ?? (fields.includes('titles') ? await readPostgresEffectiveQualificationsBatch(tx, block, asOf) : undefined)
     const profiles = await tx.select({ id: enterprise.id, name: enterprise.name, uscc: enterprise.usccNorm, district })
       .from(enterprise).leftJoin(enterpriseDirectory, eq(enterpriseDirectory.enterpriseId, enterprise.id))
       .leftJoin(enterpriseRegion, eq(enterpriseRegion.code, enterpriseDirectory.districtCode)).where(inArray(enterprise.id, block))
-    const rows = new Map<number, PanoramaRow>(profiles.map(p => [p.id, { ...p, titles: effective.get(p.id)?.map(t => t.titleCode) ?? [], indicators: {} }]))
-    const values = await tx.select({ enterpriseId: ad.enterpriseId, metric: ad.metric, valueId: ad.valueId,
-      amount: val.amount, lower: val.lower, upper: val.upper, unit: val.unit, unavailableReason: val.unavailableReason })
-      .from(ad).innerJoin(val, eq(val.id, ad.valueId)).where(and(scope, inArray(ad.enterpriseId, block)))
-    for (const { enterpriseId, metric, ...value } of values) rows.get(enterpriseId)!.indicators[metric] = value
+    const rows = new Map<number, PanoramaRow>(profiles.map(p => [p.id, { ...p, titles: effective?.get(p.id)?.map(t => t.titleCode) ?? [], indicators: {} }]))
+    if (displayedMetrics.length) {
+      const values = await tx.select({ enterpriseId: ad.enterpriseId, metric: ad.metric, valueId: ad.valueId,
+        amount: val.amount, lower: val.lower, upper: val.upper, unit: val.unit, unavailableReason: val.unavailableReason })
+        .from(ad).innerJoin(val, eq(val.id, ad.valueId)).where(and(scope, inArray(ad.enterpriseId, block),
+          displayedMetrics.length < metrics.length ? inArray(ad.metric, displayedMetrics) : undefined))
+      for (const { enterpriseId, metric, ...value } of values) rows.get(enterpriseId)!.indicators[metric] = value
+    }
     result.rows.push(...block.map(id => rows.get(id)!))
   }
   return result
