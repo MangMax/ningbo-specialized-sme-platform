@@ -256,7 +256,7 @@ useHead({ title: '线索名单' })
       @register="registration = true" @retry="catalog.refetch()"
     />
     <DataTableCard v-if="activeVersion" filter-scroll toolbar-label="名单版本工具栏"
-      toolbar-class="gap-1.5 max-sm:max-h-[36dvh] max-sm:p-2 sm:max-h-none sm:overflow-visible sm:gap-2">
+      :toolbar-class="['gap-1.5 max-sm:p-2 sm:max-h-none sm:overflow-visible sm:gap-2', selectedRows.length ? 'max-sm:max-h-[30dvh]' : 'max-sm:max-h-[36dvh]']">
       <template #status>
         <TableLoadingStatus kind="ledger" :loading="detail.isLoading.value" label="正在读取名单…" />
       </template>
@@ -422,31 +422,30 @@ useHead({ title: '线索名单' })
               </Button>
             </div>
           </template>
+          <Button v-else-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" class="ml-auto" :disabled="!canSupplement" @click="selectVersion">
+            {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+          </Button>
         </div>
         <TableActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
         <ActiveFilterBar v-if="displayed" compact :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
 
-        <div v-if="displayed && selectedRows.length" role="group" aria-label="已选行操作"
-          class="flex min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-primary/20 bg-accent/70 px-2 py-1">
-          <span role="status" class="text-xs font-medium text-foreground tabular-nums">
-            已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit" class="font-normal text-muted-foreground"> · 每批最多 {{ batchLimit }} 行</span>
-          </span>
-          <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
-          <div class="ml-auto flex flex-wrap items-center gap-2">
-            <Button v-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-              {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-            </Button>
-            <Button size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
-              批量补充到基础库（{{ selectedRows.length }}）
-            </Button>
-          </div>
-        </div>
         <LeadListRegistration v-if="displayed && appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
           :version="displayed" :catalog="catalog.data.value" :identity-counts="identityCounts" @registered="appended" />
       </template>
 
+      <div v-if="displayed && selectedRows.length" role="group" aria-label="已选行操作"
+        class="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-accent/70 px-2 py-1.5 sm:px-4">
+        <span role="status" class="text-xs font-medium tabular-nums">
+          已选 {{ selectedRows.length }} 行
+          <span v-if="unlinkedCount > batchLimit" class="block font-normal text-muted-foreground sm:inline">每批最多 {{ batchLimit }} 行</span>
+        </span>
+        <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
+        <Button class="ml-auto" size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
+          批量补充到基础库（{{ selectedRows.length }}）
+        </Button>
+      </div>
       <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
-      <TableFailureState v-if="detail.error.value" :class="{ 'lead-retained-failure': displayed }" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
       <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
       <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
 
@@ -472,7 +471,7 @@ useHead({ title: '线索名单' })
               <TableHead scope="col" class="table-sticky-action-head px-2 text-center">操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              <TableRow v-for="item in visibleRows" :key="item.id">
+              <TableRow v-for="item in visibleRows" :key="item.id" :data-state="selection.has(item.id) ? 'selected' : undefined">
                 <TableCell class="px-2 text-center sm:px-3">
                   <Checkbox :aria-label="`选择第 ${item.rowNumber} 行：${item.name}`" :model-value="selection.has(item.id)"
                     :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
@@ -526,29 +525,7 @@ useHead({ title: '线索名单' })
 </template>
 
 <style scoped>
-@media (width < 40rem) {
-  .lead-retained-failure {
-    padding: 0.375rem 0.5rem;
-  }
-  .lead-retained-failure :deep(> div) {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 0.125rem 0.5rem;
-  }
-  .lead-retained-failure :deep(> div > svg) {
-    display: none;
-  }
-  .lead-retained-failure :deep(> div > div) {
-    display: contents;
-  }
-  .lead-retained-failure :deep(p + p) {
-    grid-column: 1 / -1;
-    margin: 0;
-    line-height: 1rem;
-  }
-  .lead-retained-failure :deep(button) {
-    grid-area: 1 / 2;
-  }
+tr[data-state='selected'] > .table-sticky-action-cell {
+  background-color: color-mix(in oklch, var(--primary) 6%, var(--card));
 }
 </style>
