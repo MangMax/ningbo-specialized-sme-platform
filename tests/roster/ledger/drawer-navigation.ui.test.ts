@@ -72,7 +72,7 @@ it.each([1280, 390])('keeps ledger export and filters available at %ipx', async 
   expect(exportLink.pathname).toBe('/api/roster/export')
   expect(exportLink.searchParams.get('q')).toBe('精密')
   expect(exportLink.searchParams.get('district')).toBe('鄞州区')
-  expect(actions.find('button').exists()).toBe(false)
+  expect(actions.findAll('button').map(button => button.text())).toEqual(['配置列'])
   expect(view.find('[aria-label="按属地筛选"]').exists()).toBe(true)
   expect(view.text().includes('更多筛选与排序')).toBe(width <= 639)
 })
@@ -123,4 +123,13 @@ it('shows a zero count only after a confirmed empty result and retains it across
   expect(view.getComponent(TablePagination).text()).toContain('共 0 家')
   expect(view.getComponent(TablePagination).props('loading')).toBe(true)
   expect(view.text()).toContain('没有匹配的企业')
+})
+
+it('opens a retained enterprise in the successful source and sort context after a failed search', async () => {
+  const { view, router } = await openLedger('/roster?source=jxj&sorts=district:asc,name:desc')
+  await view.get('input').setValue('断开')
+  await vi.waitFor(() => expect(view.findComponent(TableFailureState).exists()).toBe(true))
+  await view.get('[data-testid="enterprise-name-trigger"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ source: 'jxj', sorts: 'district:asc,name:desc', expand: '13' })
 })

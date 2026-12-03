@@ -72,6 +72,7 @@ defineRouteMeta({
         schema: { type: 'string' },
         description: `差异状态,多值(RL-20):六个差异状态、伪状态 \`${DIFF_STATUS_NONE}\`(**一条差异记录都没有**)及已展示原因代码。状态匹配企业任一差异记录,原因匹配企业当前摘要原因；同参数多值取或。`,
       },
+      { name: 'sorts', in: 'query', description: '按优先级列出字段和方向，如 district:asc,name:desc。空值最后，同值按企业 ID。', schema: { type: 'string' } },
       {
         name: 'sort',
         in: 'query',
