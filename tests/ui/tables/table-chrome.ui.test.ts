@@ -153,6 +153,22 @@ describe('表格内失败态', () => {
     await view.get('[data-testid="table-retry"]').trigger('click')
     expect(view.emitted('retry')).toEqual([[]])
   })
+  it('筛选表单内重试字典时保持草稿，等待用户明确应用', async () => {
+    const form = document.createElement('form')
+    document.body.appendChild(form)
+    let submitted = false
+    form.onsubmit = (event) => { event.preventDefault(); submitted = true }
+    const view = mount(TableFailureState, { props: { title: '区划字典暂时无法加载' }, attachTo: form })
+    try {
+      await view.get('button').trigger('click')
+      expect(view.emitted('retry')).toEqual([[]])
+      expect(submitted).toBe(false)
+    } finally {
+      view.unmount()
+      form.remove()
+    }
+  })
+
   it('已有数据刷新失败明确提示旧结果，重试中按钮禁用且区域保持', async () => {
     const view = mount(TableFailureState, { props: { title: '文件列表暂时无法加载', compact: true } })
     mounted.push(view)
