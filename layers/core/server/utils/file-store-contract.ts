@@ -19,6 +19,7 @@ export interface FileCategoryServer {
     readonly constraint?: (filters: FileQueryFilters) => SQL | undefined
     readonly countReferences?: (db: NodePgDatabase, ids: readonly number[]) => Promise<ReadonlyMap<number, number>>
     readonly readFields?: (db: NodePgDatabase, ids: readonly number[]) => Promise<ReadonlyMap<number, object>>
+    readonly sortColumns?: Readonly<Record<string, SQL>>
     readonly orderBy?: readonly SQL[]
   }
   readonly metadata?: {

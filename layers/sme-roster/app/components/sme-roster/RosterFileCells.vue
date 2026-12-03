@@ -7,8 +7,9 @@ import { CATEGORY_STATES, KINDS, PARSE_STATES, SOURCES } from '#sme-roster/lib/l
 import { joinSeries, partBatches, partYears } from '#sme-roster/lib/file-parts'
 import type { RosterFileFields } from '#sme-roster/server/modules/sme-roster/files'
 
-const { file: row, mode = 'columns' } = defineProps<{
+const { file: row, field, mode = 'columns' } = defineProps<{
   file: Partial<RosterFileFields>
+  field?: string
   mode?: 'columns' | 'summary' | 'details'
 }>()
 const isComplete = (file: Partial<RosterFileFields>) => file.source != null && file.kind != null
@@ -73,23 +74,23 @@ const details = computed(() => [
     </div>
   </dl>
   <template v-else>
-  <TableCell>
+  <TableCell v-if="!field || field === 'source'">
     <!-- 方标 = 来源语言:经信局藏青、工信部金色(与台账页同一个 SourceChip)。
          写成一个灰底 Badge 就看不出哪份是国家级名单了。 -->
     <RosterSourceChip v-if="row.source" :code="row.source" />
     <span v-else class="text-muted-foreground text-xs">—</span>
   </TableCell>
-  <TableCell class="text-muted-foreground text-xs">
+  <TableCell v-if="!field || field === 'kind'" class="text-muted-foreground text-xs">
     <!-- 类别是低信息量的属性(公布名单/导出表),写成正文色小字即可。
          一行里已经有来源方标 + 两个状态徽章,再挂一个同形的徽章只是噪音。 -->
     <span class="block truncate">{{ row.kind ? KINDS[row.kind] : '—' }}</span>
   </TableCell>
   <!-- 文件发布年份/批次:文件级单值(目录给的),退到次级色 —— 内容年份才是要读的信息。 -->
-  <TableCell class="text-muted-foreground text-xs tabular-nums">
+  <TableCell v-if="!field || field === 'published'" class="text-muted-foreground text-xs tabular-nums">
     {{ publishedYearBatch(row) }}
   </TableCell>
   <!-- 内容年份:文件**内容**含哪几年(如 2021、2024)。超过两个折成 `+N 年`。 -->
-  <TableCell
+  <TableCell v-if="!field || field === 'years'"
     class="truncate text-xs font-medium tabular-nums"
     :title="joinSeries(years) ?? undefined"
   >
@@ -104,7 +105,7 @@ const details = computed(() => [
     </template>
     <span v-else class="text-muted-foreground font-normal">{{ emptyYears }}</span>
   </TableCell>
-  <TableCell class="truncate text-xs tabular-nums" :title="joinSeries(batches) ?? undefined">
+  <TableCell v-if="!field || field === 'batches'" class="truncate text-xs tabular-nums" :title="joinSeries(batches) ?? undefined">
     <template v-if="batchSeries">
       {{ batchSeries.head
       }}<span
@@ -116,7 +117,7 @@ const details = computed(() => [
     </template>
     <span v-else class="text-muted-foreground">—</span>
   </TableCell>
-  <TableCell>
+  <TableCell v-if="!field || field === 'categoryState'">
     <!-- 分类状态:已定 / 程序推的 / 未定。三档靠**线型**分开(与事件同一套
          语言 —— `dashed` = 还没坐实),不靠颜色 —— 颜色已被称号梯度占用。 -->
     <Badge
@@ -132,7 +133,7 @@ const details = computed(() => [
     </Badge>
     <span v-else class="text-muted-foreground text-xs">—</span>
   </TableCell>
-  <TableCell>
+  <TableCell v-if="!field || field === 'parseState'">
     <!-- 解析状态:未解析 / 已解析 / 解析失败。
          与左边那列刻意用**不同**的线型:两列挨着、列宽也差不多,若默认态
          都画成同一条实线灰边(改前就是这样),扫视时这两列读成一个东西,
@@ -146,7 +147,7 @@ const details = computed(() => [
     </Badge>
     <span v-else class="text-muted-foreground text-xs">—</span>
   </TableCell>
-  <TableCell class="text-right text-xs tabular-nums">
+  <TableCell v-if="!field || field === 'referenceCount'" class="text-right text-xs tabular-nums">
     <span
       :class="
         (row.referenceCount ?? 0) > 0 ? 'text-foreground font-medium' : 'text-muted-foreground'

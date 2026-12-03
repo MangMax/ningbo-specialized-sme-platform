@@ -21,7 +21,7 @@ export interface FileCategory {
   readonly admission: FileAdmissionPolicy
   readonly filters?: readonly FileFilter[]
   readonly ocrSources?: readonly FileSourceOption[]
-  readonly columns?: readonly { label: string; width: number; tooltip?: string; align?: 'right' }[]
+  readonly columns?: readonly { key: string; label: string; width: number; tooltip?: string; align?: 'right' }[]
 }
 
 export function evaluateFileAdmission(

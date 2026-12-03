@@ -8,6 +8,7 @@ defineRouteMeta({
     tags: ['名单文件'],
     summary: '列出优质中小企业名单文件',
     parameters: [
+      { name: 'sort', in: 'query', schema: { type: 'string' }, description: '字段:asc 或 字段:desc，多级排序用逗号分隔。' },
       { name: 'q', in: 'query', schema: { type: 'string' }, description: '搜索显示名称或原始文件名。' },
       { name: 'source', in: 'query', schema: { type: 'string' }, description: '来源，多个值以逗号分隔。' },
       { name: 'categoryState', in: 'query', schema: { type: 'string' }, description: '分类状态，多个值以逗号分隔。' },
