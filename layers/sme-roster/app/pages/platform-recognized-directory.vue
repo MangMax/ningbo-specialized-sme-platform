@@ -46,7 +46,7 @@ const page = ref(1)
 const pageSize = ref(25)
 const data = shallowRef<RecognizedDirectoryListResult>()
 const loading = ref(false)
-const error = ref('')
+const error = ref(false)
 const selectedRecordId = ref<number | null>(null)
 const detailOpen = ref(false)
 let generation = 0
@@ -80,7 +80,7 @@ async function load() {
   controller?.abort()
   controller = new AbortController()
   loading.value = true
-  error.value = ''
+  error.value = false
   try {
     const result = await $fetch<RecognizedDirectoryListResult>('/api/platform/recognized-directory', { query, signal: controller.signal, retry: 0 })
     if (request === generation) {
@@ -89,13 +89,14 @@ async function load() {
       appliedSorts.value = requestedState.sorts
       appliedConditions.value = conditions
     }
-  } catch (cause) {
-    if (request === generation) error.value = cause instanceof Error ? cause.message : String(cause)
+  } catch {
+    if (request === generation) error.value = true
   } finally {
     if (request === generation) loading.value = false
   }
 }
 
+const mobileFiltersOpen = ref(false)
 const filters = [
   { key: 'q', field: enterpriseQuery, label: (value: string) => `企业：${value.trim()}` },
   { key: 'title', field: titleRaw, label: (value: string) => `称号：${titleLabel(value)}` },
@@ -174,29 +175,34 @@ const emptyTitle = computed(() => resultView.value === 'records' ? '没有匹配
             <Input v-model="enterpriseQuery" size="sm" class="bg-card pl-8 pointer-coarse:min-h-11" placeholder="搜索企业名称或信用代码" aria-label="企业名称或信用代码" />
           </div>
           <Select :model-value="view" @update:model-value="changeView($event as 'records' | 'isolated')">
-            <SelectTrigger size="sm" class="bg-card w-32 pointer-coarse:min-h-11" aria-label="目录视图"><SelectValue>{{ view === 'records' ? '目录记录' : '隔离观察' }}</SelectValue></SelectTrigger>
+            <SelectTrigger size="sm" class="bg-card w-26 pointer-coarse:min-h-11 sm:w-32" aria-label="目录视图"><SelectValue>{{ view === 'records' ? '目录记录' : '隔离观察' }}</SelectValue></SelectTrigger>
             <SelectContent>
               <SelectItem value="records">目录记录</SelectItem>
               <SelectItem value="isolated">隔离观察</SelectItem>
             </SelectContent>
           </Select>
-          <div class="grid w-full grid-cols-2 gap-2 empty:hidden sm:contents">
+          <div class="ml-auto flex shrink-0 items-center gap-1.5">
+            <Button v-if="Object.values(filterOptions).some(values => values.length)" size="sm" variant="outline" class="sm:hidden"
+              aria-controls="archive-source-filters" :aria-expanded="mobileFiltersOpen" @click="mobileFiltersOpen = !mobileFiltersOpen">筛选</Button>
+            <PlatformArchiveControls v-model="sorts" :table="table" />
+          </div>
+          <div id="archive-source-filters" class="w-full grid-cols-2 gap-2 empty:hidden max-sm:[&>:last-child:nth-child(odd)]:col-span-2 sm:flex sm:flex-wrap"
+            :class="mobileFiltersOpen ? 'grid' : 'hidden'">
             <RosterPlatformFilterSelect v-if="filterOptions.titles.length || titleRaw" v-model="titleRaw" :options="filterOptions.titles" label="称号" placeholder="全部称号" :disabled="optionsLoading || optionsError" :format-label="titleLabel" class="w-full pointer-coarse:min-h-11 sm:w-48" />
             <RosterPlatformFilterSelect v-if="filterOptions.validityDates.length || validityDateInput" v-model="validityDateInput" :options="filterOptions.validityDates" label="有效期" placeholder="全部有效期" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-48" />
             <RosterPlatformFilterSelect v-if="view === 'records' && (filterOptions.years.length || maintenanceYear)" v-model="maintenanceYear" :options="filterOptions.years" label="维护年" placeholder="全部维护年" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.batches.length || maintenanceBatch" v-model="maintenanceBatch" :options="filterOptions.batches" label="维护批次" placeholder="全部批次" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.districts.length || district" v-model="district" :options="filterOptions.districts" label="属地" placeholder="全部属地" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-36" />
           </div>
-          <PlatformArchiveControls v-model="sorts" :table="table" />
           <span v-if="data && !rows.length" class="text-muted-foreground text-table tabular-nums" aria-live="polite">共 {{ total.toLocaleString('zh-CN') }} {{ resultUnit }}</span>
         </div>
-        <ActiveFilterBar :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2" @remove="removeSort" @clear="sorts = []" />
-        <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
+        <ActiveFilterBar compact :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2" @remove="removeSort" @clear="sorts = []" />
+        <ActiveFilterBar compact :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         <p v-if="optionsError" role="alert" class="text-destructive flex items-center gap-2 text-sm">筛选选项加载失败<Button variant="ghost" size="sm" :disabled="optionsLoading" @click="reloadOptions">重试</Button></p>
       </template>
 
       <TableLoadingStatus kind="ledger" :loading="loading" label="正在加载平台认定目录…" />
-      <TableFailureState v-if="error" :compact="Boolean(data)" :title="`平台认定目录第 ${page} 页加载失败`" :description="`${error}${data ? `；保留第 ${data.page} 页结果（${resultView === 'records' ? '记录' : '隔离观察'}，${appliedConditions}，共 ${data.total} 条）。` : ''}`" :pending="loading" @retry="load" />
+      <TableFailureState v-if="error" :compact="Boolean(data)" :title="`平台认定目录第 ${page} 页加载失败`" :description="data ? `保留第 ${data.page} 页结果（${resultView === 'records' ? '记录' : '隔离观察'}，${appliedConditions}，共 ${data.total} 条）。` : '暂时无法读取数据，请重新加载。'" :pending="loading" @retry="load" />
       <div v-if="loading && !data" class="flex flex-col gap-3 p-3 pt-8" aria-hidden="true">
         <Skeleton class="h-5 w-2/3" />
         <Skeleton class="h-4 w-full" />

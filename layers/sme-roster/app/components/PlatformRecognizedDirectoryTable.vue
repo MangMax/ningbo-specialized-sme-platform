@@ -46,7 +46,7 @@ const conflictLabel: Record<string, string> = {
       <template #enterprise="{ row }">
         <NuxtLink v-if="enterpriseId(row) != null" :to="`/enterprises/${enterpriseId(row)}`" class="font-medium hover:underline">{{ enterprise(row) }}</NuxtLink>
         <span v-else class="font-medium">{{ enterprise(row) }}</span>
-        <span class="text-muted-foreground mt-1 block break-all font-mono text-xs">{{ projectionDisplay(row.matchedVersion, row.matchedVersion.usccRaw) }}</span>
+        <span class="text-muted-foreground mt-1 block break-words font-mono text-xs">{{ projectionDisplay(row.matchedVersion, row.matchedVersion.usccRaw) }}</span>
       </template>
       <template #validityDateRaw="{ row }">{{ projectionDisplay(row.matchedVersion, row.matchedVersion.validityDateRaw) }}</template>
       <template #maintenanceBatch="{ row }">{{ projectionDisplay(row.matchedVersion, row.matchedVersion.maintenanceBatch) }}</template>
@@ -72,7 +72,7 @@ const conflictLabel: Record<string, string> = {
       :row-id="row => row.relationId" label="隔离的目录观察" test-id="platform-recognized-directory-isolated"
       :columns="columns" :sorts="sorts" :disabled="disableSort" @sort="emit('sort', $event)">
       <template #relationId="{ row }">行 #{{ row.relationId }} · 查询 #{{ row.queryId }}</template>
-      <template #nameRaw="{ row }">{{ missing(row.nameRaw) }}<span class="text-muted-foreground mt-1 block break-all font-mono text-xs">{{ missing(row.usccRaw) }}</span><span v-if="row.enterpriseName" class="text-muted-foreground mt-1 block text-xs">已归属 {{ row.enterpriseName }}</span></template>
+      <template #nameRaw="{ row }">{{ missing(row.nameRaw) }}<span class="text-muted-foreground mt-1 block break-words font-mono text-xs">{{ missing(row.usccRaw) }}</span><span v-if="row.enterpriseName" class="text-muted-foreground mt-1 block text-xs">已归属 {{ row.enterpriseName }}</span></template>
       <template #titleRaw="{ row }">{{ PLATFORM_RDJBS[row.titleRaw ?? ''] ?? missing(row.titleRaw) }}</template>
       <template #capturedAt="{ row }">{{ time(row.queriedAt) }}</template>
       <template #reason="{ row }">
@@ -82,7 +82,7 @@ const conflictLabel: Record<string, string> = {
           <Badge v-if="row.contentState === 'unverifiable'" variant="warning">原文内容无法核实</Badge>
         </div>
       </template>
-      <template #action="{ row }"><NuxtLink :to="{ path: '/platform-queries', query: { queryId: row.queryId } }" class="inline-flex min-h-11 items-center sm:min-h-7 gap-1 text-xs hover:underline">查看原查询<ExternalLink class="size-3" aria-hidden="true" /></NuxtLink></template>
+      <template #action="{ row }"><NuxtLink :to="{ path: '/platform-queries', query: { queryId: row.queryId } }" class="rounded-sm focus-visible:outline-2 focus-visible:outline-ring inline-flex min-h-11 items-center sm:min-h-7 gap-1 text-xs hover:underline">查看原查询<ExternalLink class="size-3" aria-hidden="true" /></NuxtLink></template>
     </PlatformArchiveRows>
   </div>
 </template>

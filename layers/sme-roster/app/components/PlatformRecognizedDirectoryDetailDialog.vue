@@ -22,8 +22,8 @@ async function load(id: number) {
   try {
     const result = await $fetch<RecognizedDirectoryDetail>(`/api/platform/recognized-directory/${id}`, { retry: 0 })
     if (request === generation) data.value = result
-  } catch (cause) {
-    if (request === generation) error.value = cause instanceof Error ? cause.message : String(cause)
+  } catch {
+    if (request === generation) error.value = '暂时无法读取这条记录，请重新加载。'
   } finally {
     if (request === generation) loading.value = false
   }
