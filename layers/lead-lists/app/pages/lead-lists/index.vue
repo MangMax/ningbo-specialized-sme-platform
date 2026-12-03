@@ -21,6 +21,11 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Popover, PopoverContent, PopoverTrigger } from '#core/app/components/ui/popover'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import type { LeadCatalog, LeadRow, LeadVersionDetail } from '../../../lib/contracts'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import { encodeSort, parseSort, rowFields, rowLabels, rowSortFields, toggleSort, type SortRule } from '../../../lib/table-sort'
+import LeadSortSettings from '../../components/LeadSortSettings.vue'
+import LeadSortHeading from '../../components/LeadSortHeading.vue'
 import LeadListRegistration from '../../components/LeadListRegistration.vue'
 import LeadListCatalog from '../../components/LeadListCatalog.vue'
 import LeadListExport from '../../components/LeadListExport.vue'
@@ -52,12 +57,17 @@ watch(activeVersion, () => {
   appending.value = false
   selectionError.value = ''
   clearFilters()
+  sorts.value = []
   page.value = 1
   reviewing.value = null
 })
 watch(activeVersion, id => {
   if (id) detailHeader.value?.focus({ preventScroll: true })
 }, { flush: 'post' })
+type RowField = typeof rowFields[number]
+type RowSortField = typeof rowSortFields[number]
+const sorts = ref<SortRule<RowSortField>[]>([])
+const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns<RowField>('lead-version-rows', rowFields, ['name'])
 const page = ref(1)
 const pageSize = ref(25)
 const sourceFilter = ref('all')
@@ -66,9 +76,10 @@ const linkedOptions = [{ value: 'linked', label: '已关联' }, { value: 'unlink
 function clearFilters() {
   sourceFilter.value = linkedFilter.value = 'all'
 }
-watch([sourceFilter, linkedFilter, pageSize], () => { page.value = 1 }, { flush: 'sync' })
+watch([sourceFilter, linkedFilter, pageSize, sorts], () => { page.value = 1 }, { flush: 'sync' })
 const detailParams = computed(() => ({
   page: page.value, pageSize: pageSize.value, linked: linkedFilter.value,
+  ...(sorts.value.length ? { sort: encodeSort(sorts.value) } : {}),
   sourceId: sourceFilter.value === 'all' ? undefined : Number(sourceFilter.value),
 }))
 type DetailParams = typeof detailParams.value
@@ -91,6 +102,17 @@ const identities = useQuery({
   key: () => ['lead-lists', 'identities', activeVersion.value ?? 0],
   query: ({ entry }) => $fetch<[string, number][]>(`/api/lead-lists/versions/${entry.key[2]}/identities`),
   enabled: () => Boolean(activeVersion.value),
+})
+const displayedSorts = computed(() => parseSort(displayed.value?.request.params.sort ?? '', rowSortFields) ?? [])
+const rowColumns = computed(() => visible.value.filter(field => field !== 'source' || (displayed.value?.sourceCount ?? 0) > 1))
+const retainedDescription = computed(() => {
+  const result = displayed.value
+  if (!result || hasCurrentSnapshot.value) return failureDescription.value
+  const { sourceId, linked } = result.request.params
+  const source = result.sources.find(item => item.id === sourceId)
+  const status = linkedOptions.find(item => item.value === linked)?.label ?? '全部关联状态'
+  const order = displayedSorts.value.map(rule => rowLabels[rule.field] + (rule.direction === 'asc' ? '升序' : '降序')).join('、') || '原件、原行号'
+  return `仍显示「${result.series}」上次读取的第 ${result.page} 页，共 ${result.total} 行。原件：${source?.sourceLabel ?? source?.fileName ?? '全部'}；${status}；排序：${order}。`
 })
 const identityCounts = computed(() => new Map(identities.data.value))
 const sourceNames = computed(() => new Map(displayed.value?.sources.map(s => [s.id, s.sourceLabel ?? s.fileName])))
@@ -228,11 +250,11 @@ useHead({ title: '线索名单' })
       <template #toolbar>
         <div ref="detail-header" tabindex="-1" class="flex min-w-0 flex-col gap-2 outline-none sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-x-4">
           <div class="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-start sm:gap-2.5">
-            <div class="flex w-full items-center justify-between gap-2 sm:w-auto">
+            <div class="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto">
               <Button as-child variant="ghost" size="sm" class="-ml-2 h-7 shrink-0 px-2 text-muted-foreground hover:text-foreground sm:h-8">
                 <NuxtLink :to="catalogDestination" replace><ArrowLeft aria-hidden="true" />返回名单目录</NuxtLink>
               </Button>
-              <div v-if="displayed" class="flex shrink-0 items-center gap-1.5 sm:hidden">
+              <div v-if="displayed" class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:hidden">
                 <Popover v-if="displayed.sourceCount > 1">
                   <PopoverTrigger as-child>
                     <Button variant="outline" size="sm" class="h-7 px-2 text-xs">
@@ -362,6 +384,9 @@ useHead({ title: '线索名单' })
           class="flex min-w-0 flex-wrap items-center gap-2 rounded-md transition-colors duration-100 ease-snap motion-reduce:transition-none"
           :class="selectedRows.length ? 'bg-accent/70 border border-primary/20 px-2.5 py-1.5' : ''"
         >
+          <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="rowLabels" :required-fields="['name']"
+            @configure="configure" @reset="reset" @select-user="selectUser" />
+          <LeadSortSettings v-model="sorts" :fields="rowSortFields" :labels="rowLabels" />
           <template v-if="selectedRows.length">
             <span role="status" class="text-xs font-medium text-foreground tabular-nums">
               已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit" class="font-normal text-muted-foreground"> · 每批最多 {{ batchLimit }} 行</span>
@@ -412,13 +437,13 @@ useHead({ title: '线索名单' })
       </template>
 
       <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
-      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="failureDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
       <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
       <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
 
       <template v-if="displayed">
         <div v-if="visibleRows.length" ref="lead-rows" class="data-table-scroll" role="region" aria-label="名单企业" tabindex="0">
-          <Table class="data-table table-fixed sm:min-w-[760px]">
+          <Table class="data-table w-full">
             <TableHeader><TableRow>
               <TableHead scope="col" class="w-9 px-2 text-center sm:w-10 sm:px-3">
                 <Checkbox aria-label="全选本页未关联行" :model-value="pageSelection"
@@ -428,13 +453,12 @@ useHead({ title: '线索名单' })
                   <Check v-else class="size-3.5" />
                 </Checkbox>
               </TableHead>
-              <TableHead class="hidden w-14 sm:table-cell">序号</TableHead>
-              <TableHead>企业名称</TableHead>
-              <TableHead v-if="displayed.sourceCount > 1" class="hidden w-36 sm:table-cell">来源原件</TableHead>
-              <TableHead class="hidden w-44 sm:table-cell">统一社会信用代码</TableHead>
-              <TableHead class="hidden w-24 sm:table-cell">区县</TableHead>
-              <TableHead class="hidden w-36 md:table-cell">备注</TableHead>
-              <TableHead class="w-24 text-right sm:w-28">企业基础库</TableHead>
+              <TableHead v-for="field in rowColumns" :key="field" scope="col"
+                :aria-sort="displayedSorts[0]?.field === field ? (displayedSorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
+                <span v-if="field === 'source'">{{ rowLabels[field] }}</span>
+                <LeadSortHeading v-else :field="field" :label="rowLabels[field]" :rules="displayedSorts"
+                  @sort="sorts = toggleSort(sorts, field)" />
+              </TableHead>
             </TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="item in visibleRows" :key="item.id">
@@ -443,31 +467,17 @@ useHead({ title: '线索名单' })
                     :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
                     @update:model-value="selectRows([item], $event === true)" />
                 </TableCell>
-                <TableCell class="hidden tabular-nums text-muted-foreground sm:table-cell">{{ item.rowNumber }}</TableCell>
-                <TableCell class="whitespace-normal wrap-anywhere">
-                  <div class="flex flex-wrap items-center gap-1.5">
+                <TableCell v-for="field in rowColumns" :key="field" class="whitespace-normal wrap-anywhere">
+                  <div v-if="field === 'name'" class="flex min-w-32 flex-wrap items-center gap-1.5">
                     <span class="font-medium text-foreground">{{ item.name }}</span>
                     <Badge v-if="matchingLeadRows(identityCounts, item) > 1" variant="warning" class="text-foreground" title="该企业在本期多份原件或行中重复出现">本期重复</Badge>
                   </div>
-                  <div class="mt-0.5 space-y-0.5 text-xs text-muted-foreground sm:hidden">
-                    <p class="wrap-anywhere">
-                      <span class="tabular-nums">#{{ item.rowNumber }}</span>
-                      <template v-if="displayed.sourceCount > 1"> · {{ sourceNames.get(item.sourceId) }}</template>
-                      <template v-if="item.district && (displayed.sourceCount <= 1 || item.district !== sourceNames.get(item.sourceId))"> · {{ item.district }}</template>
-                    </p>
-                    <p v-if="item.uscc" class="font-mono wrap-anywhere">{{ item.uscc }}</p>
-                    <p v-if="item.note" class="wrap-anywhere">{{ item.note }}</p>
-                  </div>
-                </TableCell>
-                <TableCell v-if="displayed.sourceCount > 1" class="hidden whitespace-normal wrap-anywhere text-muted-foreground sm:table-cell">
-                  {{ sourceNames.get(item.sourceId) }}
-                </TableCell>
-                <TableCell class="hidden font-mono whitespace-normal wrap-anywhere text-muted-foreground sm:table-cell">{{ item.uscc ?? '—' }}</TableCell>
-                <TableCell class="hidden whitespace-normal sm:table-cell">{{ item.district ?? '—' }}</TableCell>
-                <TableCell class="hidden whitespace-normal wrap-anywhere text-muted-foreground md:table-cell">{{ item.note ?? '—' }}</TableCell>
-                <TableCell class="px-2 text-right sm:px-3">
-                  <Badge v-if="item.enterpriseId" variant="success"><Check aria-hidden="true" />已关联</Badge>
-                  <Button v-else variant="outline" size="sm" class="h-7 px-2 text-xs sm:px-2.5" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充入库</Button>
+                  <span v-else-if="field === 'source'">{{ sourceNames.get(item.sourceId) }}</span>
+                  <span v-else-if="field !== 'linked'" :class="{ 'font-mono': field === 'uscc' }">{{ item[field] ?? '—' }}</span>
+                  <template v-else>
+                    <Badge v-if="item.enterpriseId" variant="success"><Check aria-hidden="true" />已关联</Badge>
+                    <Button v-else variant="outline" size="sm" class="h-7 px-2 text-xs sm:px-2.5" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充入库</Button>
+                  </template>
                 </TableCell>
               </TableRow>
             </TableBody>
