@@ -8,7 +8,9 @@ import { indicatorAdoption as ad, indicatorValue as val } from '../../../../db/p
 import type { paging } from './indicator-input'
 
 // Compare decimals in 万元, 人 or %, while returning the original display unit.
-const scale = sql`case ${val.unit} when '元' then 0.0001 when '万元' then 1 when '亿元' then 10000 when '人' then 1 when '%' then 1 end`
+const scale = sql`case when ${ad.metric} = 'rdStaff' then case when ${val.unit} = '人' then 1 end
+  when ${ad.metric} = 'rdRatio' then case when ${val.unit} = '%' then 1 end
+  else case ${val.unit} when '元' then 0.0001 when '万元' then 1 when '亿元' then 10000 end end`
 const low = sql`coalesce(${val.amount}, ${val.lower}) * ${scale}`
 const high = sql`coalesce(${val.amount}, ${val.upper}) * ${scale}`
 const orderValue = sql`coalesce(${val.amount}, ${val.lower}, ${val.upper}) * ${scale}`
