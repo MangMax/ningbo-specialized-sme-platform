@@ -48,7 +48,7 @@ it('exposes source-specific filter options without inventing facts', async () =>
     expect(await readPlatformArchiveOptions({ source: 'business-processes', view: 'records' }))
       .toMatchObject({ declareKinds: ['review'], years: [2025], batches: ['原批次'] })
     expect(await readPlatformArchiveOptions({ source: 'recognized-directory', view: 'records' }))
-      .toMatchObject({ validityDates: ['非日期'], batches: ['目录批次'], districts: ['3302'] })
+      .toMatchObject({ years: [2026], validityDates: ['非日期'], batches: ['目录批次'], districts: ['3302'] })
   } finally {
     await closePostgresDirectoryDb()
     postgres?.close()

@@ -27,6 +27,7 @@ defineRouteMeta({
     description:
       '与 `GET /api/roster/enterprises` 同筛选、同口径:一行 = 一家企业,**不受分页截断**;首行写明企业数与「企业 × 称号」数。',
     parameters: [
+      { name: 'sorts', in: 'query', schema: { type: 'string' }, description: '按优先级排列的字段和方向，与企业总表相同。' },
       { name: 'q', in: 'query', schema: { type: 'string' }, description: '名称 / **已确认**曾用名关键词。' },
       { name: 'title', in: 'query', schema: { type: 'string' }, description: '称号代号,多值。' },
       { name: 'district', in: 'query', schema: { type: 'string' } },

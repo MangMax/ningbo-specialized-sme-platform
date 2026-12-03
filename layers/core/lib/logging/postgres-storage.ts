@@ -1,8 +1,9 @@
-import { and, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
+import { logSortRules, readLogCursor, type LogSortField } from './list-sort'
+import { and, asc, or, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg, { type PoolClient } from 'pg'
 import { postgresLogTables } from '../../../../db/postgresql/log-tables'
-import { LOG_DEFAULTS, UNLABELED_LOG_MODULE, type LogEvent, type LogFilter, type LogPolicyPatch } from './contract'
+import { LOG_DEFAULTS, LOG_LEVELS, UNLABELED_LOG_MODULE, type LogEvent, type LogFilter, type LogPolicyPatch } from './contract'
 import { LOG_FIELD_PROFILES, defaultFieldControls, mergeFieldControls, projectLogFields, validateCompleteFieldControls, validateFieldControlsPatch } from './field-controls'
 import { boundedLogOutput } from './output'
 import { collectionAllows, decodeStoredLogCollection, defaultLogCollection, validateCollection } from './policy'
@@ -185,20 +186,48 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             const input = data as Filter
             const filter = predicate(logEvents, input)
             if (!filter.matches) { result = { rows: [], nextSeq: null }; break }
-            const rows = await tx.select({ seq: logEvents.seq, module: logEvents.module, detail: logEvents.detail })
+            const rules = logSortRules(input.sort)
+            const cursor = input.cursor && input.sort ? readLogCursor(input.cursor, input.sort) : null
+            const order: SQL[] = []
+            const prefix: SQL[] = []
+            const after: SQL[] = []
+            for (const [index, { field, direction }] of rules.entries()) {
+              const column = logEvents[field as LogSortField]
+              if (field === 'level') {
+                const rank = direction === 'asc' ? LOG_LEVELS : [...LOG_LEVELS].reverse()
+                order.push(...rank.slice(0, -1).map(level => desc(eq(logEvents.level, level))))
+              } else order.push(asc(isNull(column)), direction === 'asc' ? asc(column) : desc(column))
+              if (!cursor) continue
+              const value = cursor.values[index]!
+              if (value !== null) {
+                const rank = LOG_LEVELS.findIndex(level => level === value)
+                const later = field === 'level'
+                  ? inArray(logEvents.level, LOG_LEVELS.filter((_, index) => direction === 'asc' ? index > rank : index < rank))
+                  : direction === 'asc' ? gt(column, value) : lt(column, value)
+                after.push(and(...prefix, or(isNull(column), later))!)
+              }
+              prefix.push(value === null ? isNull(column) : eq(column, value))
+            }
+            if (cursor) after.push(and(...prefix, lt(logEvents.seq, BigInt(cursor.seq)))!)
+            const rows = await tx.select({ seq: logEvents.seq, module: logEvents.module, timestamp: logEvents.timestamp,
+              source: logEvents.source, level: logEvents.level, detail: logEvents.detail })
               .from(logEvents).where(and(
-                filter.where,
+                filter.where, or(...after),
                 gte(logEvents.timestamp, cutoff),
                 input.beforeSeq === undefined ? undefined : lt(logEvents.seq, BigInt(input.beforeSeq)),
-              )).orderBy(desc(logEvents.seq)).limit(input.limit + 1)
+              )).orderBy(...order, desc(logEvents.seq)).limit(input.limit + 1)
             const more = rows.length > input.limit
             if (more) rows.pop()
+            const last = rows.at(-1)
+            const next = !more || !last ? null : input.sort
+              ? Buffer.from(JSON.stringify([input.sort, count(last.seq), rules.map(rule => last[rule.field as LogSortField])])).toString('base64url')
+              : count(last.seq)
             result = {
               rows: rows.map(row => {
                 const { auditId, receiptId, parentEventId, ...summary } = JSON.parse(row.detail) as LogEvent
                 return { ...summary, module: row.module }
               }),
-              nextSeq: more ? count(rows.at(-1)!.seq) : null,
+              nextSeq: next,
             }
             break
           }

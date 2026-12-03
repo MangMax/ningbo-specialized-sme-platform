@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="Field extends string">
+import { Button } from '#core/app/components/ui/button'
 import { computed } from 'vue'
 import { ArrowDown, ArrowDownUp, ArrowUp } from '@lucide/vue'
 import type { SortRule } from '../../lib/table-sort'
@@ -10,11 +11,11 @@ const direction = computed(() => props.rules[index.value]?.direction)
 </script>
 
 <template>
-  <button type="button" class="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:underline"
+  <Button type="button" variant="ghost" size="xs" class="-mx-1 h-7 gap-1 px-1 text-inherit has-[>svg]:px-1"
     :aria-label="`按${label}排序`" @click="$emit('sort')">
     {{ label }}
     <component :is="direction === 'desc' ? ArrowDown : direction === 'asc' ? ArrowUp : ArrowDownUp"
       class="size-3.5 shrink-0" aria-hidden="true" />
     <span v-if="rules.length > 1 && index >= 0" class="text-xs tabular-nums">{{ index + 1 }}</span>
-  </button>
+  </Button>
 </template>

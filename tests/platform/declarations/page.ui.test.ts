@@ -3,6 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Page from '../../../layers/sme-roster/app/pages/platform-declarations.vue'
 import PlatformFilterSelect from '../../../layers/sme-roster/app/components/PlatformFilterSelect.vue'
+import TableSortRules from '../../../layers/core/app/components/TableSortRules.vue'
+import TableColumnSettings from '../../../layers/core/app/components/TableColumnSettings.vue'
 import TablePagination from '../../../layers/core/app/components/TablePagination.vue'
 import { Select } from '../../../layers/core/app/components/ui/select'
 
@@ -85,11 +87,56 @@ describe('申报记录页面', () => {
     } finally {view.unmount()}
   })
 
+  it('keeps the displayed order and hidden-column sort after a failed header change until retry succeeds', async () => {
+    const view = mountPage()
+    try {
+      await flushPromises()
+      const header = () => view.findAll('th button').find(button => button.text().startsWith('状态'))!
+      await header().trigger('click')
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query.sort).toBe('status:asc')
+      expect(header().element.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
+      await view.findAll('button').find(button => button.text().startsWith('排序'))!.trigger('click')
+      const panel = view.findComponent(TableSortRules)
+      expect(panel.props()).toMatchObject({ modelValue: [{ field: 'status', direction: 'asc' }] })
+      fetch.mockRejectedValueOnce(new Error('unavailable'))
+      panel.vm.$emit('update:modelValue', [{ field: 'status', direction: 'desc' }, { field: 'declarationYear', direction: 'asc' }])
+      await flushPromises()
+      expect(view.text()).toContain('保留第 1 页结果（记录，1. 状态升序')
+      expect(header().element.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
+      await view.get('[data-testid=table-retry]').trigger('click')
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query.sort).toBe('status:desc,declarationYear:asc')
+      expect(header().element.closest('th')?.getAttribute('aria-sort')).toBe('descending')
+      const settings = view.findComponent(TableColumnSettings)
+      settings.vm.$emit('configure', ['enterprise', 'titleRaw', 'declareKind', 'declarationYear', 'status', 'appliedAt', 'capturedAt'], ['status'])
+      await flushPromises()
+      expect(header()).toBeUndefined()
+      expect(view.get('[aria-label="已应用的排序"]').text()).toContain('1. 状态降序')
+    } finally { view.unmount(); localStorage.clear() }
+  })
 
-
-
-
-
+  it('restores the isolated observations and their order when returning from the original query', async () => {
+    const observation = { kind: 'observation', relationId: 9, queryId: 4, identityState: 'missing_key' }
+    fetch.mockImplementation(async (_path, { query }) => query.view === 'isolated'
+      ? { ...response, view: 'isolated', rows: [observation] } : response)
+    const linkStub = { props: ['to'], template: '<a href="/platform-queries?queryId=4" @click.prevent><slot /></a>' }
+    const view = mount(Page, { global: { stubs: { NuxtLink: linkStub } } })
+    try {
+      await flushPromises()
+      view.findAllComponents(Select).find(item => item.find('[aria-label="申报记录视图"]').exists())!.vm.$emit('update:modelValue', 'isolated')
+      await flushPromises()
+      await view.findAll('th button').find(button => button.text().startsWith('原行'))!.trigger('click')
+      await flushPromises()
+      await view.get('tr[data-relation-id] a').trigger('click')
+    } finally { view.unmount() }
+    const returned = mountPage()
+    try {
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query).toMatchObject({ view: 'isolated', sort: 'relationId:asc' })
+      expect(returned.get('tr[data-relation-id]').text()).toContain('查询 #4')
+    } finally { returned.unmount(); history.replaceState(null, '') }
+  })
 
   it('shows a distinct empty state without inventing records', async () => {
     fetch.mockResolvedValue({ ...response, rows: [], total: 0 })

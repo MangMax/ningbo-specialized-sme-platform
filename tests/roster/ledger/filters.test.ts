@@ -386,3 +386,28 @@ describe('搜索口径在两种分组下一致(合并页共用一个搜索框)',
     expect((await listRecords(db, { q: '91330211AAAAAAAAAAAA', pageSize: 200 })).rows).toEqual([])
   })
 })
+
+it('orders all source-matched ledger members before paging and exports them in the same order', async () => {
+  const filter = parseRosterEnterpriseQuery({ source: 'miit', sorts: 'district:desc,name:asc', pageSize: '1' })
+  const ordered = []
+  for (const page of [1, 2]) {
+    const result = await listRosterEnterprises(db, { ...filter, page })
+    expect(result.counts.total).toBe(2)
+    ordered.push(...result.rows.map(row => row.enterpriseId))
+  }
+  expect(ordered).toEqual([ids.bing, ids.jia])
+  expect((await allRosterEnterprises(db, filter)).rows.map(row => row.enterpriseId)).toEqual(ordered)
+})
+
+it('uses the displayed source district and keeps missing titles and districts last in descending order', async () => {
+  const fromRecord = await enterprise('source-district', 'Sort row B', 'SORT-B')
+  const fromProfile = await enterprise('profile-district', 'Sort row A', 'SORT-A', 'A')
+  const missing = await enterprise('missing-district', 'Sort row C', 'SORT-C')
+  await db.insert(schema.record).values({ enterpriseId: fromRecord, source: 'jxj', titleCode: 'little_giant', district: 'Z' })
+  await record(fromProfile, 'specialized_sme', 'jxj', [])
+  const read = async (sorts: string) => (await listRosterEnterprises(db, { q: 'Sort row', sorts })).rows
+  expect((await read('district:desc,name:asc')).map(row => [row.enterpriseId, row.district])).toEqual([
+    [fromRecord, 'Z'], [fromProfile, 'A'], [missing, null],
+  ])
+  expect((await read('title:desc')).map(row => row.enterpriseId)).toEqual([fromProfile, fromRecord, missing])
+})

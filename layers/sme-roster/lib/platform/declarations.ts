@@ -20,7 +20,8 @@ export const declarationFilterSchema = z.strictObject({
   /** Explicit source year only. */
   year: z.number().int().positive().optional(),
   /** Raw cszt value preserved by the typed projection. */
-  status: z.string().trim().min(1).max(200).optional(),
+  status: z.string().min(1).max(200).optional(),
+  sort: z.string().min(1).max(400).optional(),
   page: z.number().int().positive().default(1),
   pageSize: z.number().int().min(1).max(MAX_PAGE_SIZE).default(25),
 })
@@ -44,6 +45,7 @@ export function declarationFilterFromQuery(raw: Record<string, unknown>): Declar
   const view = text(raw.view)
   try {
     return declarationFilterSchema.parse({
+      ...(raw.sort !== undefined ? { sort: raw.sort } : {}),
       ...(view ? { view } : {}),
       ...(raw.titleRaw !== undefined ? { titleRaw: raw.titleRaw } : {}),
       ...(text(raw.q) ? { q: text(raw.q) } : {}),
@@ -51,7 +53,7 @@ export function declarationFilterFromQuery(raw: Record<string, unknown>): Declar
       ...(text(raw.platformKey) ? { platformKey: text(raw.platformKey) } : {}),
       ...(text(raw.declareKind) ? { declareKind: text(raw.declareKind) } : {}),
       ...(year != null ? { year } : {}),
-      ...(text(raw.status) ? { status: text(raw.status) } : {}),
+      ...(raw.status !== undefined && raw.status !== '' ? { status: raw.status } : {}),
       ...(page != null ? { page } : {}),
       ...(pageSize != null ? { pageSize } : {}),
     })

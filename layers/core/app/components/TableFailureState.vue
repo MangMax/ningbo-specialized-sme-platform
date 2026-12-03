@@ -30,6 +30,7 @@ defineEmits<{ retry: [] }>()
         </p>
       </div>
       <Button
+        type="button"
         variant="outline"
         size="sm"
         class="bg-card min-w-24 shrink-0 self-start whitespace-nowrap text-table shadow-none"

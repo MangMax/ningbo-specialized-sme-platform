@@ -414,6 +414,8 @@ layers/sme-roster/server/utils/platform-archive-postgres.ts	Tw90BlzRkBakEOFbMN4i
 layers/sme-roster/server/utils/platform-archive-postgres.ts	TwNlPuzoU6Itknl1RHIprplSEDe45iAC-PqjbUIAKgOI	Numeric distinct options use typed PostgreSQL JSONB extraction.
 layers/sme-roster/server/utils/platform-archive-postgres.ts	Tyq-OTtbqKoKTy9nC6sXkXXOtxxRfl6KMEMEllUPaifg	Drizzle 0.45.4 无 STRPOS 和 SQL 拼接表达式构造器；按字面界定认定标题冲突。
 layers/sme-roster/server/utils/platform-archive-postgres.ts	TzA2UOGeL1JAkSvLYjv1D3aGTA5RpDRzfmr8lqaAmrgE	Drizzle 0.45.4 无 BTRIM 构造器；保留仅空白的候选标题过滤。
+layers/sme-roster/server/utils/platform-archive-postgres.ts	TeXyLloGhA91NqLzZaPA9zev7xVfblMVBpENFtK-4X8Y	Drizzle 0.45 的 asc/desc 不支持 NULLS LAST；来源空值在两种方向均排最后。
+layers/sme-roster/server/utils/platform-archive-postgres.ts	Tzk6PVH5Hx5Mpav178EqgVKsA5GJq_kxBHa02QbmGn_I	Drizzle 0.45 无 CASE 聚合构造器；分页前按实际展示的企业归属、冲突说明或原名排序。
 layers/sme-roster/server/utils/platform-batch-results-postgres.ts	To0nVuZbwUojqezJcee_6g51HNLagzz6kEtnir1EFVrU	Drizzle 0.45.4 的 ON CONFLICT set API 没有表达 EXCLUDED 列的构造器，只引用已绑定的新载荷。
 layers/sme-roster/server/utils/platform-business-detail-postgres.ts	TdDoSO93j3_LPxjST-QzFAEAHkdskyXGTGJJYLRLWMvM	Bind selected business-detail IDs in a single bigint array, which Drizzle 0.45 cannot express as ANY.
 layers/sme-roster/server/utils/platform-business-record-postgres.ts	TRlqV4us0D7uRVP_ZauIdqNhqqeN4GbAnfpryO3QvmTY	Bind variable-sized record IDs as one bigint array, which Drizzle 0.45 cannot express as ANY.
@@ -482,3 +484,4 @@ upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyY
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
 db/postgresql/indicator-calculation.sql	F629JPCFlDS_7TUrH-SmQiSHLUXbey_EoyOzaQbf3zL4	计算指标通过外键保存当次采用的分子、分母。
 upgrade/pg/2026-12-indicator-calculation/apply.sql	F3J3avhW6DzmTufgWwaI8wg1-Zqhdzeu7_5fy12-ujVM	已有库在事务中应用计算指标的列及外键。
+layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.
