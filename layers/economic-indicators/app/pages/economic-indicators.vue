@@ -49,7 +49,7 @@ onMounted(refresh)
 <template>
   <WorkspacePage title="经济指标" description="查看企业各年度、各口径的已采用指标。">
     <DataTableCard :body-busy="loading" toolbar-label="年度指标操作">
-      <template #toolbar><div class="flex w-full items-center justify-between gap-2"><h2 class="font-medium">年度指标</h2><Button size="sm" @click="selecting = true">管理指标材料</Button></div></template>
+      <template #toolbar><div class="flex w-full items-center justify-between gap-2"><h2 class="font-medium">年度指标</h2><div class="flex flex-wrap gap-2"><Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button><Button size="sm" @click="selecting = true">管理指标材料</Button></div></div></template>
       <template #status><TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在读取指标…" /><TableFailureState v-if="failed" title="指标读取失败" :compact="!!rows.length" @retry="refresh(requested.page, requested.limit)" /></template>
       <div class="data-table-scroll">
         <Empty v-if="!loading && !failed && !rows.length"><EmptyTitle>暂无已采用指标</EmptyTitle><EmptyDescription>选择企业并录入材料后，可指定采用值。</EmptyDescription></Empty>
