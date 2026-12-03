@@ -35,7 +35,7 @@ function choose() {
 </script>
 
 <template>
-  <ModalDialog open title="选择营收材料" @update:open="emit('close')">
+  <ModalDialog open title="选择指标材料" @update:open="emit('close')">
     <form class="mb-4 flex items-end gap-2" @submit.prevent="search">
       <Field><FieldLabel for="indicator-enterprise">企业名称</FieldLabel>
         <Input id="indicator-enterprise" v-model="keyword" required placeholder="输入企业名称" /></Field>
@@ -50,7 +50,7 @@ function choose() {
       <FieldGroup>
         <p v-if="selected" class="text-sm font-medium">已选企业 · {{ selected.name }}</p>
         <Field><FieldLabel for="indicator-year">数据年度</FieldLabel><Input id="indicator-year" v-model="year" type="number" min="1000" max="9999" required /></Field>
-        <Field><FieldLabel for="indicator-basis">营收口径</FieldLabel><Input id="indicator-basis" v-model="basis" required /></Field>
+        <Field><FieldLabel for="indicator-basis">指标口径</FieldLabel><Input id="indicator-basis" v-model="basis" required /></Field>
       </FieldGroup>
     </form>
     <template #footer><Button variant="outline" @click="emit('close')">取消</Button><Button form="indicator-scope" type="submit" :disabled="!selected">查看材料</Button></template>
