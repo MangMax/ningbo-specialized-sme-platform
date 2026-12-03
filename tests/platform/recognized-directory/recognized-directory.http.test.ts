@@ -121,6 +121,12 @@ afterAll(async () => {
   vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
   vi.unstubAllGlobals()
 })
+it('orders directory batches across pages within their explicit maintenance year', async () => {
+  const { body } = await get('recognized-directory?whpcyear=2090&sort=maintenanceBatch:asc&pageSize=1')
+  expect(body.rows[0].record.platformKey).toBe('EXTRA-404')
+  const isolated = await get('recognized-directory?view=isolated&sort=maintenanceBatch:asc')
+  expect(isolated.response.status).toBe(400)
+})
 it('serves recognized records and isolated filters through HTTP and MCP', async () => {
   const cases = [
     [{ view: 'isolated', titleRaw: '3' }, 1],
