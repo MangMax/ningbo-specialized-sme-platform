@@ -30,10 +30,12 @@ layers/sme-roster/server/utils/platform-archive-postgres.ts	TaUTFvnZ4CzF8QefBoya
 layers/sme-roster/server/utils/task-center-route.ts	T_SE9ykJYL-Uo1edm9UbBDVe0mXi58Jktfkz9dbo0BUA
 layers/sme-roster/server/utils/title-cycle-disposition-postgres.ts	TO6xZrN6KhNwpjxMxcc5m7CETyiGh8c8_SgPNy5Sg6Iw
 # Justified exceptions: the optional third column records the reviewed reason.
-db/postgresql/bootstrap.sql	Fya1HBcTkcBWpiO3FfCAILXh0J4dTKp26LIiandgDvnA	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	F0h_j6YICvBzHGoMajl8mpJy1dPHLTE3X_32vcFxjAgU	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/bootstrap.sql	FUyVC4d1ZdhrzwryWUtpAOSJ5iUXd6mW1G3Pz9A2jm5c	Install the PostgreSQL schema and shared catalog comments.
+db/postgresql/business-catalog-comments.sql	FCIYc-x52t_0jiNrLJGZpZlOUOc2-1VqBw5z7RpTCfqc	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
+db/postgresql/economic-indicator-comments.sql	F8w0PER7vhSVsj5OA8AXAn4n3h1jaDHCqNUoDHOz9KFM	以 PostgreSQL 目录注释描述指标及采用历史，同一份文件供新建及升级复用。
+db/postgresql/economic-indicator-schema.sql	F8AXJuVA9dn4kiB2PYEEStzCrooRKgyp4PsQ35xrgoRQ	PostgreSQL bootstrap 与已有库升级共用事务内 DDL 和中文目录注释。
 db/postgresql/enterprise-directory-indexes.sql	F0IBxoSr7tKcmEldw_rbJpySPz2wya6W-MPdPFGVVkZw	Install the shared enterprise search extension and directory indexes.
 db/postgresql/enterprise-directory-schema.sql	FYia7L4CGPFAHAqD3FREitGbBNtmzlhKPnT-vWcBTqWw	Define the shared enterprise directory, credential and file tables.
 db/postgresql/enterprise-identity-integrity.sql	FvIGnij7Pteo43H2SCkaxOHVs5COCjEBFF8hf56SMJbs	Install shared enterprise identity indexes and mutation triggers after historical import.
@@ -112,6 +114,7 @@ layers/core/server/utils/task-center-events.ts	Lagd6BSSVubIkv-zSxzdXpjlRp6bEHLP4
 layers/core/server/utils/task-center-events.ts	I30TKLnONzsBKhsE4UEz9vr5yBwA3vtBQn_uPardjyCc	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	C95VW2bZjCNwzbOXz1g0pNVJROWwf16ytRwhoS2HhNv4	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
+layers/economic-indicators/server/utils/indicator-store.ts	TI2jBAWtKk2I0XISZs-J2IW_k3WNChCsRDW27oVBVF4U	Drizzle 无事务级范围 advisory lock 构造器，首次采用时没有可锁定的决定行。
 layers/lead-lists/server/utils/postgres-version-reads.ts	TcY-9LkSmGJlX3doJI-Uar9iGrxg5YWgYi8Yd8jTLhiQ	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/lead-lists/server/utils/postgres-version-reads.ts	Tm1V0jrH7pbhIH6hwKZamRYkaVYQzYGNLu6AyWoAq1nU	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
 layers/lead-lists/server/utils/postgres-version-reads.ts	TvKCfQeUw0XjpShIPcjQ9cxmAx5mFTSno-WKdRIu4Q2k	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
@@ -475,6 +478,7 @@ upgrade/pg/2026-11-data-compaction/steps/support/read-legacy-platform-refresh.ts
 upgrade/pg/2026-11-data-compaction/steps/support/split-platform-batch-results.sql	FQm-tlE_GCWEsp8P0eJM6rZrs0bAtHbbRbK_0d3zWURM	Backfill ordered platform batch segment rows without losing original JSON escape sequences. Drizzle query builders do not express the PL/pgSQL loop and lateral JSON ordinality.
 upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparison.sql	Fwo6iTer8lZ4L310l-Z0GiJi_nxZIxzwXTKRgkBKlhT0	Offline PostgreSQL compaction DDL and audited one-time source materialization.
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
+upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyYvmvPcigBnEOeg	已有 PostgreSQL 库须在事务内引入同一份指标 DDL。
 upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
 layers/sme-roster/server/utils/platform-archive-postgres.ts	TeXyLloGhA91NqLzZaPA9zev7xVfblMVBpENFtK-4X8Y	Drizzle 0.45 的 asc/desc 不支持 NULLS LAST；来源空值在两种方向均排最后。
 layers/sme-roster/server/utils/platform-archive-postgres.ts	Tzk6PVH5Hx5Mpav178EqgVKsA5GJq_kxBHa02QbmGn_I	Drizzle 0.45 无 CASE 聚合构造器；分页前按实际展示的企业归属、冲突说明或原名排序。
