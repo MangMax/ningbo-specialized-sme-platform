@@ -3,6 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { ChevronLeft, Plus } from '@lucide/vue'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import type { TableSort } from '#core/lib/table-sort'
 import DictionaryDirectory from '../app/components/DictionaryDirectory.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
@@ -54,11 +58,23 @@ const label = computed(() => current.value.label)
 const directorySearch = ref('')
 const editable = computed(() => editableDictionaryKinds.some(kind => kind === active.value))
 const hierarchical = computed(() => active.value === 'regions' || active.value === 'industries')
-const hasCode = computed(() => hierarchical.value || active.value === 'titles')
+const hasCode = computed(() => active.value !== 'series')
+const columnLabels = computed<Record<string, string>>(() => {
+  const labels: Record<string, string> = { name: '名称' }
+  if (hasCode.value) labels.code = '编码'
+  if (hierarchical.value) labels.detail = '上级'
+  if (active.value === 'series') labels.detail = '最近获取'
+  return labels
+})
+const { visible: columns, user, order, hidden, configure, selectUser, reset } = useTableColumns(
+  () => 'dictionary-' + active.value, () => Object.keys(columnLabels.value), ['name'],
+)
+const sorts = ref<TableSort[]>([])
+const collator = new Intl.Collator('zh-CN', { numeric: true })
 const search = ref('')
 const page = ref(1)
 const pageSize = ref(25)
-watch([active, search, pageSize], () => { page.value = 1 })
+watch([active, search, pageSize, sorts], () => { page.value = 1 })
 watch([active, search, page], () => {
   if (optionScroll.value) optionScroll.value.scrollTop = 0
 }, { flush: 'post' })
@@ -87,7 +103,22 @@ const filtered = computed(() => {
     !term || [entry.name, hasCode.value ? entry.code : '', entry.detail ?? ''].some(text => text.normalize('NFKC').toLowerCase().includes(term)),
   )
 })
-const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const ordered = computed(() => {
+  if (!sorts.value.length) return filtered.value
+  return filtered.value.toSorted((a, b) => {
+    for (const rule of sorts.value) {
+      const field = rule.field as 'name' | 'code' | 'detail'
+      const left = a[field], right = b[field]
+      if (!left && !right) continue
+      if (!left) return 1
+      if (!right) return -1
+      const cmp = collator.compare(left, right)
+      if (cmp) return rule.direction === 'asc' ? cmp : -cmp
+    }
+    return a.code < b.code ? -1 : a.code > b.code ? 1 : 0
+  })
+})
+const visible = computed(() => ordered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
 const editing = ref<{ kind: EditableDictionaryKind; label: string; entry?: DictionaryEntry }>()
 const name = ref('')
@@ -95,6 +126,7 @@ const saving = ref(false)
 const error = ref('')
 const saved = ref('')
 watch(active, () => {
+  sorts.value = []
   search.value = ''
   saved.value = ''
 })
@@ -160,6 +192,9 @@ useHead({ title: '字典管理' })
           <div class="flex flex-wrap items-center gap-2">
             <Input v-model="search" type="search" size="sm" :aria-label="`搜索${label}条目`"
               :placeholder="hasCode ? '搜索条目名称或编码' : '搜索条目名称'" class="min-w-32 flex-1 sm:max-w-xs" />
+            <TableSortSettings v-model="sorts" :labels="columnLabels" />
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+              @configure="configure" @select-user="selectUser" @reset="reset" />
             <span v-if="saved" role="status" class="text-sm">{{ saved }}</span>
           </div>
         </template>
@@ -175,30 +210,29 @@ useHead({ title: '字典管理' })
             <TableCaption class="sr-only">{{ label }}</TableCaption>
             <TableHeader>
               <TableRow>
-                <TableHead scope="col">名称</TableHead>
-                <TableHead v-if="hasCode" scope="col" class="w-24 sm:w-40">编码</TableHead>
-                <TableHead v-if="hierarchical" scope="col" class="w-28 sm:w-1/3">上级</TableHead>
-                <TableHead v-if="active === 'series'" scope="col" class="w-32 sm:w-1/3">最近获取</TableHead>
+                <TableHead v-for="field in columns" :key="field" scope="col">{{ columnLabels[field] }}</TableHead>
                 <TableHead v-if="editable" scope="col" class="w-24 text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               <TableRow v-for="entry in visible" :key="entry.code">
-                <TableCell class="whitespace-normal wrap-anywhere">
+                <template v-for="field in columns" :key="field">
+                <TableCell v-if="field === 'name'" class="whitespace-normal wrap-anywhere">
                   <Button v-if="active === 'series'" as-child variant="link" class="h-auto max-w-full justify-start p-0 text-left whitespace-normal">
                     <NuxtLink :to="{ path: '/lead-lists', query: { version: entry.code } }">{{ entry.name }}</NuxtLink>
                   </Button>
                   <template v-else>{{ entry.name }}</template>
                 </TableCell>
-                <TableCell v-if="hasCode" class="font-mono whitespace-normal wrap-anywhere">{{ entry.code }}</TableCell>
-                <TableCell v-if="hierarchical || active === 'series'" class="whitespace-normal wrap-anywhere">{{ entry.detail ?? '—' }}</TableCell>
+                <TableCell v-else-if="field === 'code'" class="font-mono whitespace-normal wrap-anywhere">{{ entry.code }}</TableCell>
+                <TableCell v-else class="whitespace-normal wrap-anywhere">{{ entry.detail ?? '—' }}</TableCell>
+                </template>
                 <TableCell v-if="editable" class="text-right">
                   <Button v-if="entry.code !== 'direct'" variant="ghost" size="sm" :aria-label="`编辑${entry.name}`"
                     :disabled="saving" @click="edit(entry)">编辑</Button>
                   <span v-else class="text-muted-foreground">系统项</span>
                 </TableCell>
               </TableRow>
-              <TableEmpty v-if="!visible.length" :colspan="1 + Number(hasCode) + Number(hierarchical || active === 'series') + Number(editable)">
+              <TableEmpty v-if="!visible.length" :colspan="columns.length + Number(editable)">
                 {{ search.trim() ? '没有匹配的选项' : '暂无字典项' }}
               </TableEmpty>
             </TableBody>
