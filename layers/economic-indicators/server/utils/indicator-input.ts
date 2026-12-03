@@ -6,7 +6,7 @@ import { requireApiToken } from '#core/server/utils/api-guard'
 const id = z.number().int().positive().safe()
 const label = z.string().trim().min(1).max(500)
 const decimal = /^-?\d+(\.\d+)?$/
-const amount = z.string().max(100).regex(decimal, '请输入十进制金额').nullish()
+const amount = z.string().trim().max(100).regex(decimal, '请输入十进制金额').nullish()
 const scope = z.strictObject({ enterpriseId: id, metric: z.literal('revenue'), year: z.number().int().min(1000).max(9999), basis: label })
 export const scopeQuery = scope.extend({ enterpriseId: z.coerce.number().pipe(id), year: z.coerce.number().pipe(scope.shape.year) })
 export const paging = scopeQuery.partial().extend({ page: z.coerce.number().int().min(1).max(10000000).default(1), limit: z.coerce.number().int().min(1).max(100).default(25) })
