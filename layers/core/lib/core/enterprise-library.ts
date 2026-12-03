@@ -22,6 +22,8 @@ export type EnterpriseLibrarySortField = typeof enterpriseLibrarySortFields[numb
 export type EnterpriseLibrarySort = { field: EnterpriseLibrarySortField; direction: 'asc' | 'desc' }
 
 export interface EnterpriseLibraryFilters {
+  sourceId?: number
+  includeRemoved?: boolean
   name?: string
   uscc?: string
   districtCode?: string
