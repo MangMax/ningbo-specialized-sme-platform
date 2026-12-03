@@ -226,7 +226,7 @@ useHead({ title: '字典管理' })
             <TableHeader>
               <TableRow>
                 <TableHead v-for="field in displayed.columns" :key="field" scope="col"
-                  :class="field === 'name' ? undefined : displayed.kind === 'series' || displayed.kind === 'titles' ? 'w-[max(8rem,25%)]' : 'w-1/4'" :aria-sort="primaryAriaSort(displayed.sorts, field)">
+                  :class="field === 'name' ? undefined : displayed.kind === 'series' || displayed.kind === 'titles' ? 'w-32 sm:w-1/4' : 'w-1/4'" :aria-sort="primaryAriaSort(displayed.sorts, field)">
                   <TableSortHeading :field="field" :label="displayed.labels[field]!" :rules="displayed.sorts" :disabled="retainedOtherKind"
                     @sort="sorts = toggleTableSort(sorts, field)" />
                 </TableHead>
