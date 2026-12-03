@@ -7,6 +7,7 @@ it('lists the platform and business modules in declaration order', () => {
     { id: 'core', name: '平台底座' },
     { id: 'sme-roster', name: '优质中小企业' },
     { id: 'lead-lists', name: '线索名单' },
+    { id: 'economic-indicators', name: '经济指标' },
   ])
 })
 

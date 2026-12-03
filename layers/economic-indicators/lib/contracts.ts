@@ -19,7 +19,7 @@ export interface IndicatorValue extends IndicatorScope {
 export interface IndicatorAdoption {
   id: number
   valueId: number
-  predecessorId: number | null
+  isCurrent: boolean
   actor: string
   reason: string
   adoptedAt: string

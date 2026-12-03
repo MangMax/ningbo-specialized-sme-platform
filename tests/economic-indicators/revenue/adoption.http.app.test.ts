@@ -56,7 +56,7 @@ it('serializes competing replacements and traces the chosen material even at the
     expect.objectContaining({ id: interval.id, amount: null, lower: '100', upper: '150' }),
   ]))
   expect(provenance.history).toEqual([
-    expect.objectContaining({ ...replacement, id: switched.id, adoptedAt: expect.any(String) }),
+    expect.objectContaining({ valueId: second.id, actor: replacement.actor, reason: replacement.reason, isCurrent: true, id: switched.id, adoptedAt: expect.any(String) }),
     expect.objectContaining({ id: initial.id, valueId: first.id, actor: '甲', reason: '初次核实' }),
   ])
   const results = await Promise.all([interval.id, first.id].map(valueId => app.request(base + 'adoptions', {
@@ -67,4 +67,27 @@ it('serializes competing replacements and traces the chosen material even at the
   expect(after.history).toHaveLength(3)
   const list = await (await app.request(base + 'values')).json()
   expect(list.rows).toEqual([expect.objectContaining({ ...scope, valueId: after.history[0].valueId })])
+})
+
+it('keeps current decisions independent across enterprise, year and reporting basis and pages the filtered list', async () => {
+  const [other] = await app.db.insert(enterprise).values({ name: '独立核算企业', nameNorm: '独立核算企业' }).returning()
+  for (const [id, year, basis] of [[enterpriseId, 2022, '决算'], [other!.id, 2022, '决算'], [enterpriseId, 2023, '决算'], [enterpriseId, 2022, '快报']] as const) {
+    const source = await post('values', { enterpriseId: id, metric: 'revenue', year, basis, originalValue: '5', unit: '万元', amount: '5', material: '报告第一版', locator: '页1' })
+    await post('adoptions', { valueId: source.id, predecessorId: null, actor: '甲', reason: '独立核对' })
+  }
+  const filtered = async (query: string) => (await app.request(base + 'values?' + query)).json()
+  const prefix = 'basis=决算&year=2022&limit=1&page='
+  expect(await filtered(prefix + '1')).toMatchObject({ total: 2, rows: [{ enterpriseId, year: 2022, basis: '决算' }] })
+  expect(await filtered(prefix + '2')).toMatchObject({ total: 2, rows: [{ enterpriseId: other!.id }] })
+  expect(await filtered('enterpriseId=' + enterpriseId + '&year=2022&basis=快报')).toMatchObject({ total: 1, rows: [{ enterpriseId, basis: '快报' }] })
+})
+
+it('rejects unauthorized input and reversed high-precision intervals without recording any source', async () => {
+  const body = JSON.stringify({ enterpriseId, metric: 'revenue', year: 2018, basis: '送审', originalValue: null, unit: '元',
+    lower: '9007199254740992.01', upper: '9007199254740992.00', material: '送审稿', locator: '页1' })
+  expect((await app.request(base + 'values', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status).toBe(401)
+  expect((await app.request(base + 'values', { method: 'POST', body })).status).toBe(400)
+  expect((await app.request(base + 'values', { method: 'POST', body: JSON.stringify({ ...JSON.parse(body), lower: '待核对' }) })).status).toBe(400)
+  expect(await (await app.request(base + 'provenance?enterpriseId=' + enterpriseId + '&metric=revenue&year=2018&basis=送审')).json())
+    .toEqual({ history: [], values: [] })
 })

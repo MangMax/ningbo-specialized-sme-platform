@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
+import TablePagination from '#core/app/components/TablePagination.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import { Button } from '#core/app/components/ui/button'
 import { Empty, EmptyTitle, EmptyDescription } from '#core/app/components/ui/empty'
@@ -15,12 +16,25 @@ const detail = ref<{ scope: IndicatorScope; name: string }>()
 const rows = ref<AdoptedRevenue[]>([])
 const loading = ref(true)
 const failed = ref(false)
-async function refresh() {
+const page = ref(1)
+const limit = ref(25)
+const total = ref(0)
+let attempt = 0
+let requested = { page: 1, limit: 25 }
+async function refresh(nextPage = page.value, nextLimit = limit.value) {
+  requested = { page: nextPage, limit: nextLimit }
+  const revision = ++attempt
   loading.value = true
   failed.value = false
-  try { rows.value = (await $fetch<{ rows: AdoptedRevenue[] }>('/api/economic-indicators/values')).rows }
-  catch { failed.value = true }
-  finally { loading.value = false }
+  try {
+    const response = await $fetch<{ rows: AdoptedRevenue[]; total: number }>('/api/economic-indicators/values', { query: { page: nextPage, limit: nextLimit } })
+    if (revision !== attempt) return
+    rows.value = response.rows
+    total.value = response.total
+    page.value = nextPage
+    limit.value = nextLimit
+  } catch { if (revision === attempt) failed.value = true }
+  finally { if (revision === attempt) loading.value = false }
 }
 function open(scope: IndicatorScope, name: string) {
   selecting.value = false
@@ -33,15 +47,16 @@ onMounted(refresh)
   <WorkspacePage title="经济指标" description="查看企业各年度、各口径的已采用营收。">
     <DataTableCard toolbar-label="年度营收操作">
       <template #toolbar><div class="flex w-full items-center justify-between gap-2"><h2 class="font-medium">年度营收</h2><Button size="sm" @click="selecting = true">管理营收材料</Button></div></template>
-      <template #status><TableFailureState v-if="failed" title="营收读取失败" :compact="!!rows.length" @retry="refresh" /></template>
+      <template #status><TableFailureState v-if="failed" title="营收读取失败" :compact="!!rows.length" @retry="refresh(requested.page, requested.limit)" /></template>
       <div class="data-table-scroll">
         <p v-if="loading" class="p-4" role="status">正在读取营收…</p>
         <Empty v-if="!loading && !failed && !rows.length"><EmptyTitle>暂无已采用营收</EmptyTitle><EmptyDescription>选择企业并录入材料后，可指定采用值。</EmptyDescription></Empty>
-        <Table v-if="rows.length" class="hidden sm:table"><TableHeader><TableRow><TableHead>企业</TableHead><TableHead>年度</TableHead><TableHead>口径</TableHead><TableHead>采用营收</TableHead><TableHead>材料</TableHead></TableRow></TableHeader>
-          <TableBody><TableRow v-for="row in rows" :key="row.valueId"><TableCell>{{ row.name }}</TableCell><TableCell>{{ row.year }}</TableCell><TableCell>{{ row.basis }}</TableCell><TableCell>{{ displayRevenue(row) }}</TableCell><TableCell><Button size="sm" variant="link" @click="open(row, row.name)">查看材料</Button></TableCell></TableRow></TableBody>
+        <Table v-if="rows.length" class="hidden sm:table"><TableHeader><TableRow><TableHead>企业</TableHead><TableHead>年度</TableHead><TableHead>口径</TableHead><TableHead>采用营收</TableHead></TableRow></TableHeader>
+          <TableBody><TableRow v-for="row in rows" :key="row.valueId"><TableCell>{{ row.name }}</TableCell><TableCell>{{ row.year }}</TableCell><TableCell>{{ row.basis }}</TableCell><TableCell><Button size="sm" variant="link" @click="open(row, row.name)" :aria-label="displayRevenue(row) + '，查看材料'">{{ displayRevenue(row) }}</Button></TableCell></TableRow></TableBody>
         </Table>
-        <article v-for="row in rows" :key="row.valueId" class="space-y-1 border-b p-3 sm:hidden"><h3 class="font-medium">{{ row.name }}</h3><p>{{ row.year }} 年 · {{ row.basis }}</p><div class="flex items-center justify-between"><strong>{{ displayRevenue(row) }}</strong><Button size="sm" variant="link" @click="open(row, row.name)">查看材料</Button></div></article>
+        <article v-for="row in rows" :key="row.valueId" class="space-y-1 border-b p-3 sm:hidden"><h3 class="font-medium">{{ row.name }}</h3><p>{{ row.year }} 年 · {{ row.basis }}</p><div class="flex items-center justify-between"><Button size="sm" variant="link" @click="open(row, row.name)" :aria-label="displayRevenue(row) + '，查看材料'">{{ displayRevenue(row) }}</Button></div></article>
       </div>
+      <template #footer><TablePagination v-if="total" in-card unit="条" :page="page" :total="total" :page-size="limit" :max-page-size="100" :loading="loading" @update:page="refresh($event)" @update:page-size="refresh(1, $event)" /></template>
     </DataTableCard>
     <EconomicIndicatorScope v-if="selecting" @close="selecting = false" @select="open" />
     <EconomicIndicatorMaterials v-if="detail" :scope="detail.scope" :name="detail.name" @close="detail = undefined" @adopted="refresh" />

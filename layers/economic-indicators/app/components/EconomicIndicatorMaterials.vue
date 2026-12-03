@@ -22,7 +22,7 @@ const actor = ref('')
 const reason = ref('')
 const source = reactive({ material: '', locator: '', originalValue: '', unit: '万元', amount: '', lower: '', upper: '' })
 const fields = [
-  ['material', '材料名称或引用', true], ['locator', '页码、单元格或行列', true],
+  ['material', '材料名称及版本', true], ['locator', '页码、单元格或行列', true],
   ['originalValue', '材料原值', false], ['unit', '单位', true], ['amount', '精确金额', false],
   ['lower', '区间下限', false], ['upper', '区间上限', false],
 ] as const
@@ -57,7 +57,13 @@ async function save() {
     choosing.value = undefined
     adding.value = false
     await load()
-  } catch (cause) { error.value = describeFetchError(cause) }
+  } catch (cause) {
+    error.value = describeFetchError(cause)
+    if ((cause as { statusCode?: number }).statusCode === 409) {
+      choosing.value = undefined
+      await load()
+    }
+  }
   finally { saving.value = false }
 }
 </script>
@@ -77,6 +83,7 @@ async function save() {
           </div>
           <p>{{ value.locator }}</p><p>原值 · {{ value.originalValue ?? '未提供' }} {{ value.unit }}</p><p>金额 · {{ displayRevenue(value) }}</p>
         </article>
+        <p v-if="error && !choosing && !adding" role="alert" class="text-destructive">{{ error }}</p>
         <form v-if="adding || choosing" class="rounded-md border p-4" @submit.prevent="save">
           <FieldGroup>
             <h3 class="font-medium">{{ adding ? '录入材料' : '采用材料 · ' + result.values.find(v => v.id === choosing)?.material }}</h3>
