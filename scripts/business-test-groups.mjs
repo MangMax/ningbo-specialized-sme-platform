@@ -16,6 +16,7 @@ export const postgresTestFiles = [
   'tests/roster/enterprise-read/research-postgres.http.test.ts',
 ]
 const owners = {
+  "经济指标 · 年度营收": ["economic-indicators/revenue"],
   "线索 · 版本名单": ["lead-lists/versions"],
   "名录 · 导入与证据": [
     "roster/imports",

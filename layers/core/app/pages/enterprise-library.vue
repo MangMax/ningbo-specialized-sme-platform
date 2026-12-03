@@ -8,7 +8,6 @@ import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import FilterChip from '#core/app/components/FilterChip.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TablePagination from '#core/app/components/TablePagination.vue'
@@ -120,6 +119,9 @@ const primarySort = computed(() => displayedSorts.value[0])
 const directionsByField = computed(() => new Map(displayedSorts.value.map(({ field, direction }) => [field, direction])))
 const sortLabel = (rule: EnterpriseLibrarySort) =>
   `${enterpriseLibraryColumnLabels[rule.field]}${rule.direction === 'asc' ? '升序' : '降序'}`
+const sortChips = computed(() => sorts.value.map((rule, index) => ({
+  key: rule.field, label: `${index + 1}. ${sortLabel(rule)}`, removeLabel: `移除排序：${sortLabel(rule)}`,
+})))
 const previousDescription = computed(() => {
   const result = displayed.value
   if (!result) return undefined
@@ -228,11 +230,8 @@ function restoreSourceFocus() {
           </template>
         </EnterpriseLibraryFiltersPanel>
         <ActiveFilterBar :items="filterChips" :show-clear-min="2" @remove="key => removeFilter(key as keyof EnterpriseLibraryFilters)" @clear="reset" />
-        <div v-if="sorts.length" role="group" aria-label="已应用的排序" class="flex min-w-0 flex-wrap items-center gap-2">
-          <FilterChip v-for="(rule, index) in sorts" :key="rule.field" :label="`${index + 1}. ${sortLabel(rule)}`"
-            :remove-label="`移除排序：${sortLabel(rule)}`" @remove="removeSort(rule.field)" />
-          <Button v-if="sorts.length > 1" type="button" size="sm" variant="ghost" @click="clearSort">清除排序</Button>
-        </div>
+        <ActiveFilterBar :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
+          @remove="key => removeSort(key as EnterpriseLibrarySortField)" @clear="clearSort" />
       </template>
 
       <template #status>
@@ -264,6 +263,9 @@ function restoreSourceFocus() {
                     :is="directionsByField.has(field) ? directionsByField.get(field) === 'desc' ? ArrowDown : ArrowUp : ArrowDownUp"
                     aria-hidden="true" class="size-3.5 shrink-0" :class="!directionsByField.has(field) && 'text-muted-foreground'"
                   />
+                  <span v-if="displayedSorts.length > 1 && directionsByField.has(field)" class="text-xs tabular-nums">
+                    {{ displayedSorts.findIndex(rule => rule.field === field) + 1 }}
+                  </span>
                 </Button>
               </TableHead>
             </TableRow>
