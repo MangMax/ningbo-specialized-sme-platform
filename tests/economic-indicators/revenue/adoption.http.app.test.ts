@@ -91,3 +91,51 @@ it('rejects unauthorized input and reversed high-precision intervals without rec
   expect(await (await app.request(base + 'provenance?enterpriseId=' + enterpriseId + '&metric=revenue&year=2018&basis=送审')).json())
     .toEqual({ history: [], values: [] })
 })
+
+it('registers selected indicators together and preserves source cells and previous candidates on partial input', async () => {
+  const scope = { enterpriseId, year: 2020, basis: '年度实绩', material: '审计表 V1' }
+  const row = { metric: 'rdStaff', unit: '人', originalValue: '12人', amount: '12', locator: '人员!A8' }
+  const saved = await post('materials', { ...scope, values: [row,
+    { metric: 'mainRevenue', unit: '万元', originalValue: '85', amount: '85', locator: '损益!C4' },
+    { metric: 'assets', unit: '亿元', amount: '1.5', locator: '资产!B3' },
+    { metric: 'rdRatio', unit: '%', originalValue: '约3%', amount: '3', locator: '摘要!B5' }] })
+  expect(saved.values).toHaveLength(4)
+  await post('materials', { ...scope, material: '补充', values: [{ metric: 'assets', unit: '元', amount: '0', locator: '资产!D4' }] })
+  const read = async (metric: string) => (await app.request(base + 'provenance?' + new URLSearchParams({
+    enterpriseId: String(enterpriseId), year: '2020', basis: scope.basis, metric }))).json()
+  expect(await read('rdStaff')).toMatchObject({ values: [{ ...row, ...scope }], history: [] })
+  expect(await read('rdRatio')).toMatchObject({ values: [{ formula: null, originalValue: '约3%', locator: '摘要!B5' }] })
+  for (const invalid of [{ ...row, amount: '2.5' }, { ...row, unit: '万元' }]) {
+    expect((await app.request(base + 'materials', { method: 'POST', body: JSON.stringify({ ...scope, values: [
+      { metric: 'assets', unit: '元', amount: '99', locator: 'D1' }, invalid] }) })).status).toBe(400)
+  }
+  expect((await read('assets')).values.map((v: {amount:string}) => v.amount)).toEqual(['0', '1.5'])
+})
+
+it('freezes the adopted operands, mixed-unit percentage and unavailable reasons when sources change', async () => {
+  const scope = { enterpriseId, year: 2021, basis: '合并报表' }
+  const record = async (material: string, values: object[]) => (await post('materials', { ...scope, material, values })).values
+  const calculate = async () => (await record('复核计算', [{ metric: 'rdRatio', calculate: true }]))[0]
+  const adopt = (valueId: number, predecessorId = null as number | null) =>
+    post('adoptions', { valueId, predecessorId, actor: '甲', reason: '复核' })
+  const [n, zero, other] = await record('决算书', [
+    { metric: 'rdExpense', locator: 'B5', amount: '25000', unit: '元' },
+    { metric: 'revenue', locator: 'C5', amount: '0', unit: '万元' },
+    { metric: 'mainRevenue', locator: 'D5', amount: '1', unit: '亿元' },
+  ])
+  await adopt(n.id)
+  await adopt(other.id)
+  expect(await calculate()).toMatchObject({ numeratorId: n.id, denominatorId: null, amount: null, unavailableReason: '缺少已采用营业收入' })
+  const first = await adopt(zero.id)
+  expect(await calculate()).toMatchObject({ denominatorId: zero.id, amount: null, unavailableReason: '营业收入为零' })
+  const [d] = await record('复核稿', [{ metric: 'revenue', amount: '80', unit: '万元', locator: 'C6' }])
+  const second = await adopt(d.id, first.id)
+  const ratio = await calculate()
+  expect(ratio).toMatchObject({ numeratorId: n.id, denominatorId: d.id, formula: '研发费用 ÷ 营业收入 × 100%', amount: '3.125', unit: '%', unavailableReason: null })
+  await adopt(zero.id, second.id)
+  const trace = await (await app.request(base + 'provenance?' + new URLSearchParams({
+    enterpriseId: String(enterpriseId), metric: 'rdRatio', year: '2021', basis: scope.basis }))).json()
+  expect(trace.values[0]).toMatchObject({ id: ratio.id, denominatorId: d.id, amount: '3.125' })
+  expect(trace.operands).toEqual(expect.arrayContaining([expect.objectContaining({ id: d.id, locator: 'C6', amount: '80' }),
+    expect.objectContaining({ id: n.id, locator: 'B5', unit: '元' })]))
+})
