@@ -47,6 +47,8 @@ it('shows ordered business and platform menus and follows the current route', as
       ['平台认定目录', '/platform-recognized-directory'],
       ['名单文件', '/sme-roster/files'],
       ['线索名单', '/lead-lists'],
+      ['经济指标', '/economic-indicators'],
+      ['企业综合查询', '/enterprise-panorama'],
     ])
     expect(platform.findAll('a').map(link => [link.text(), link.attributes('href')])).toEqual([
       ['文件管理', '/files'],
