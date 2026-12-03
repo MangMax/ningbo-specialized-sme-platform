@@ -399,10 +399,10 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
               class="data-table-scroll min-h-0 flex-1" :class="customColumns ? 'block' : 'hidden sm:block'"
               @scroll.passive="onTableScroll"
             >
-              <Table class="data-table w-full min-w-[940px] table-fixed">
+              <Table class="data-table w-full table-fixed" :style="{ minWidth: Math.min(940, 100 * visible.length + 72) + 'px' }">
                 <TableHeader><TableRow class="hover:bg-transparent">
-                  <TableHead v-for="field in visible" :key="field" :class="columnWidths[field]">{{ columnLabels[field] }}</TableHead>
-                  <TableHead class="w-[8%]">详情</TableHead>
+                  <TableHead v-for="(field, index) in visible" :key="field" :class="index > 0 ? columnWidths[field] : undefined">{{ columnLabels[field] }}</TableHead>
+                  <TableHead class="table-sticky-action-head w-[76px]">详情</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
                   <TableRow
@@ -411,23 +411,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
                     data-testid="log-row-skeleton"
                     aria-hidden="true"
                   >
-                    <TableCell><Skeleton class="h-4 w-28" /></TableCell>
-                    <TableCell><Skeleton class="h-5 w-12" /></TableCell>
-                    <TableCell>
-                      <div class="flex flex-col gap-1">
-                        <Skeleton class="h-3 w-16" /><Skeleton class="h-3 w-10" />
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div class="flex flex-col gap-1">
-                        <Skeleton class="h-3 w-24" /><Skeleton class="h-3 w-20" />
-                      </div>
-                    </TableCell>
-                    <TableCell><Skeleton class="h-4 w-40" /></TableCell>
-                    <TableCell><Skeleton class="h-5 w-12" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-24" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-16" /></TableCell>
-                    <TableCell><Skeleton class="h-4 w-12" /></TableCell>
+                    <TableCell v-for="field in visible" :key="field"><Skeleton class="h-4 w-3/4" /></TableCell>
                     <TableCell><Skeleton class="h-8 w-14" /></TableCell>
                   </TableRow>
                   <TableRow v-for="item in described" :key="item.row.id">
@@ -515,7 +499,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
                         >
                       </TableCell>
                     </template>
-                    <TableCell class="overflow-hidden">
+                    <TableCell class="table-sticky-action-cell overflow-hidden">
                       <Button
                         variant="outline"
                         size="sm"

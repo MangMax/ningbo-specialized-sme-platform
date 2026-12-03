@@ -372,7 +372,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
 
 <template>
   <WorkspacePage :title="title">
-    <DataTableCard toolbar-class="gap-3">
+    <DataTableCard filter-scroll toolbar-class="gap-3">
       <template #toolbar>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="relative min-w-0 flex-1 basis-52 sm:max-w-xs">

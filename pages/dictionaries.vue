@@ -188,7 +188,7 @@ useHead({ title: '字典管理' })
       <DictionaryDirectory v-model="directorySearch" :groups="groups" :active="isNarrow ? selected?.id : active"
         :class="{ 'hidden lg:block': selected }" />
 
-      <DataTableCard class="min-w-0" :class="{ 'hidden lg:flex': !selected }" toolbar-class="gap-3">
+      <DataTableCard filter-scroll class="min-w-0" :class="{ 'hidden lg:flex': !selected }" toolbar-class="gap-3">
         <template #toolbar>
           <Button as-child variant="ghost" size="sm" class="-ml-2 w-fit lg:hidden">
             <NuxtLink to="/dictionaries"><ChevronLeft aria-hidden="true" />返回字典目录</NuxtLink>

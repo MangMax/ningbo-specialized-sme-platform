@@ -65,7 +65,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
     <!-- 桌面：表格；窄屏：同一份数据的摘要，状态与操作不必横向滚动 -->
     <div class="data-table-scroll" :class="customColumns ? 'block' : 'hidden sm:block'">
       <Table class="data-table">
-        <TableHeader><TableRow><TableHead v-for="field in visible" :key="field">{{ columnLabels[field] }}</TableHead><TableHead class="w-12 text-right"><span class="sr-only">详情</span></TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead v-for="field in visible" :key="field">{{ columnLabels[field] }}</TableHead><TableHead class="table-sticky-action-head w-12 text-right"><span class="sr-only">详情</span></TableHead></TableRow></TableHeader>
         <TableBody>
           <TableRow v-for="row in rows" :key="row.id" :data-task-row="row.id">
             <template v-for="field in visible" :key="field">
@@ -74,7 +74,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
               <TableCell v-else-if="field === 'progress'"><TaskProgress v-if="row.progress?.stage" :progress="row.progress" /></TableCell>
               <TableCell v-else-if="field === 'createdAt'" class="text-muted-foreground text-xs"><time v-if="row.createdAt" :datetime="row.createdAt">{{ dated(row.createdAt) }}</time></TableCell>
             </template>
-            <TableCell class="text-right"><Button variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground size-7" data-row-action :aria-label="`查看 ${row.label} ${row.id}`" @click="$emit('openDetail', row.id)"><ChevronRight class="size-4" aria-hidden="true" /></Button></TableCell>
+            <TableCell class="table-sticky-action-cell text-right"><Button variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground size-7" data-row-action :aria-label="`查看 ${row.label} ${row.id}`" @click="$emit('openDetail', row.id)"><ChevronRight class="size-4" aria-hidden="true" /></Button></TableCell>
           </TableRow>
         </TableBody>
       </Table>
