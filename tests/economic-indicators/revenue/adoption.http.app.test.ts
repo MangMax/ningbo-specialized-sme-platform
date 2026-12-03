@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { indicatorValue } from '../../../db/postgresql/indicator-tables'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { nativeAppAdapter } from '../../support/native-app'
 
@@ -168,10 +169,14 @@ it('requires a metric for value ordering at every priority and keeps incompatibl
     expect((await app.request(base + 'values?sort=' + sort)).status).toBe(400)
   }
   const basis = '单位核对'
-  for (const [year, unit, amount] of [[2000, '万元', '1'], [2001, '元', '11000'], [2002, '人', '999']] as const) {
+  for (const [year, unit, amount] of [[2000, '万元', '1'], [2001, '元', '11000']] as const) {
     const saved = await post('values', { enterpriseId, metric: 'revenue', year, basis, unit, amount, material: '原表', locator: 'B2' })
     await post('adoptions', { valueId: saved.id, predecessorId: null, actor: '复核', reason: '按原件' })
   }
+  const legacy = { enterpriseId, metric: 'revenue' as const, year: 2002, basis, unit: '人', amount: '999', material: '旧表', locator: 'B2' }
+  expect((await app.request(base + 'values', { method: 'POST', body: JSON.stringify(legacy) })).status).toBe(400)
+  const [existing] = await app.db.insert(indicatorValue).values(legacy).returning()
+  await post('adoptions', { valueId: existing!.id, predecessorId: null, actor: '复核', reason: '旧数据读回' })
   const list = async (suffix: string) => (await app.request(base + 'values?metric=revenue&basis=' + encodeURIComponent(basis) + suffix)).json()
   expect(await list('&sort=amount:desc')).toMatchObject({ rows: [{ year: 2001 }, { year: 2000 }, { year: 2002, unit: '人' }] })
   expect(await list('&min=1.01')).toMatchObject({ total: 1, rows: [{ year: 2001 }] })

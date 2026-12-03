@@ -44,7 +44,7 @@ onMounted(search)
     </form>
     <TableFailureState v-if="failed" compact title="文件检索失败" @retry="search(requested.page, requested.limit, requested.term)" />
     <IndicatorWorkbookSelect :model-value="selected" :options="options" :selected-label="selectedLabel" placeholder="选择 XLSX 原件" ariaLabel="选择 XLSX 原件" :disabled="pending || disabled" @update:model-value="select" />
-    <TablePagination v-if="total > pageSize" :total="total" :page="page" :page-size="pageSize" :loading="pending || disabled" unit="份工作簿" @update:page="p => search(p, pageSize, requested.term)" @update:page-size="n => search(1, n, requested.term)" />
+    <TablePagination v-if="total > 25 || pageSize !== 25" :total="total" :page="page" :page-size="pageSize" :loading="pending || disabled" unit="份工作簿" @update:page="p => search(p, pageSize, requested.term)" @update:page-size="n => search(1, n, requested.term)" />
     <p v-if="!pending && !failed && !options.length" class="text-sm text-muted-foreground">未找到 XLSX 工作簿，请核对文件名或先在文件库上传原件。</p>
   </div>
 </template>

@@ -259,7 +259,7 @@ useHead({ title: '字典管理' })
         </div>
 
         <template #footer>
-          <TablePagination v-if="displayed && displayed.total > 25" :page="displayed.page" :page-size="displayed.pageSize" :loading="retainedOtherKind || !!list.error.value" @update:page="page = $event" @update:page-size="pageSize = $event" in-card :compact="isCompactPagination" unit="项" :total="displayed.total" />
+          <TablePagination v-if="displayed && (displayed.total > 25 || displayed.pageSize !== 25)" :page="displayed.page" :page-size="displayed.pageSize" :loading="retainedOtherKind || !!list.error.value" @update:page="page = $event" @update:page-size="pageSize = $event" in-card :compact="isCompactPagination" unit="项" :total="displayed.total" />
         </template>
       </DataTableCard>
     </div>

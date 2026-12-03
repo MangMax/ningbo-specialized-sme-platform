@@ -1,6 +1,6 @@
 import { readTableSort } from '#core/lib/table-sort'
 import { indicatorColumns } from '../../lib/adopted-list'
-import { label, numericFields, reported } from '../../lib/reported-value'
+import { label, reported } from '../../lib/reported-value'
 import { metrics } from '../../lib/metrics'
 import { createError, type H3Event } from 'h3'
 import { z } from 'zod'
@@ -18,7 +18,7 @@ export const paging = scopeQuery.partial().extend({
 }).refine(q => q.metric || (q.min === undefined && q.max === undefined), '按数值筛选须先选择指标。')
   .refine(q => q.metric || !readTableSort(q.sort, indicatorColumns).some(r => r.field === 'amount'), '按采用值排序须先选择指标。')
 export const adoptionInput = z.strictObject({ valueId: id, predecessorId: id.nullable(), actor: label, reason: label })
-export const valueInput = numericFields.safeExtend({ ...scope.shape, metric: z.literal('revenue'), material: label })
+export const valueInput = reported.safeExtend({ ...scope.shape, metric: z.literal('revenue'), material: label })
 const calculated = z.strictObject({ metric: z.literal('rdRatio'), calculate: z.literal(true) })
 export const materialInput = scope.omit({ metric: true }).extend({
   material: label,

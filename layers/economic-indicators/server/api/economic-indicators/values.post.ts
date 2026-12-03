@@ -44,7 +44,8 @@ defineRouteMeta({ openAPI: {
               "type": "string"
             },
             "unit": {
-              "type": "string"
+              "type": "string",
+              "enum": ["元", "万元", "亿元"]
             },
             "originalValue": {
               "type": [

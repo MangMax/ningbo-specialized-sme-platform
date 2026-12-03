@@ -151,7 +151,7 @@ async function run(commit = false, anchor?: HTMLElement) {
               <Button v-if="!current" variant="outline" :disabled="!canPreview" @click="run(false, $event.currentTarget as HTMLElement)">重新预检本批</Button>
             </div>
           </article>
-          <TablePagination v-if="filteredItems.length > 25" :page="page" :page-size="pageSize" :total="filteredItems.length" unit="项" @update:page="page = $event" @update:page-size="v => { pageSize = v; page = 1 }" />
+          <TablePagination v-if="filteredItems.length > 25 || pageSize !== 25" :page="page" :page-size="pageSize" :total="filteredItems.length" unit="项" @update:page="page = $event" @update:page-size="v => { pageSize = v; page = 1 }" />
         </section>
         <Button class="justify-self-start" :disabled="pending || !preview.ready || !current || !!receipt" @click="run(true)">登记候选值</Button>
       </template>
