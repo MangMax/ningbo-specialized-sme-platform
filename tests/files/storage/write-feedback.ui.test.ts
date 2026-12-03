@@ -105,11 +105,15 @@ describe('文件页写路径操作反馈', () => {
   })
   afterEach(() => { view.unmount(); toast.dismiss(); toaster.unmount(); document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-  it('sets the file table minimum width to the sum of its rendered columns', () => {
+  it('reserves room for the flexible filename alongside the fixed-width columns', () => {
     view.unmount()
     view = mount(RosterFilesPage, { attachTo: document.body, global: { stubs } })
     const table = view.get('table')
-    const widths = table.findAll('thead th').map(header => {
+    const headers = table.findAll('thead th')
+    const filename = headers.find(header => header.text() === '文件名')
+    expect(filename).toBeDefined()
+    expect((filename!.element as HTMLElement).style.width).toBe('')
+    const widths = headers.filter(header => header !== filename).map(header => {
       const inline = (header.element as HTMLElement).style.width.match(/^(\d+)px$/)
       if (inline) return Number(inline[1])
       for (const name of header.classes()) {
@@ -121,7 +125,7 @@ describe('文件页写路径操作反馈', () => {
       throw new Error(`missing width for file table header: ${header.element.textContent}`)
     })
     expect(widths.length).toBeGreaterThan(3)
-    expect((view.get('[data-slot=table-container]').element as HTMLElement).style.minWidth).toBe(`${widths.reduce((sum, width) => sum + width, 0)}px`)
+    expect((view.get('[data-slot=table-container]').element as HTMLElement).style.minWidth).toBe(`${widths.reduce((sum, width) => sum + width, 176)}px`)
   })
 
   it('keeps platform file operations separate from roster fields and filters', async () => {
