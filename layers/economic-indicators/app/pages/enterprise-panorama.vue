@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownUp, ArrowUp, ArrowDown } from '@lucide/vue'
+import { ArrowDownUp, ArrowUp, ArrowDown, FileDown } from '@lucide/vue'
 import { encodeTableSort, describeTableSort } from '#core/lib/table-sort'
 import { computed, ref, shallowRef, watch } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
@@ -43,6 +43,25 @@ async function load() {
   finally { if (generation === request) loading.value = false }
 }
 watch(target, load, { immediate: true })
+const exporting = ref(false)
+const exportFailed = ref(false)
+async function download() {
+  if (!displayed.value || exporting.value) return
+  const { page: _page, limit: _limit, ...filters } = displayed.value.query
+  const query = { ...filters, asOf: displayed.value.result.asOf, columns: visible.value.join(',') }
+  exporting.value = true
+  exportFailed.value = false
+  try {
+    const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0 })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = '企业综合查询-' + query.year + '.xlsx'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch { exportFailed.value = true }
+  finally { exporting.value = false }
+}
 function apply(next: PanoramaConditions) {
   conditions.value = next
   page.value = 1
@@ -91,13 +110,16 @@ function clearFilters() {
       <template #toolbar>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="text-sm font-medium">{{ conditions.year }} 年 · {{ conditions.basis }}</p>
-          <div class="flex gap-2"><PanoramaFilters :conditions="conditions" @apply="apply" />
-            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" /></div>
+          <div class="flex flex-wrap gap-2"><PanoramaFilters :conditions="conditions" @apply="apply" />
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
+            <Button size="sm" variant="outline" :disabled="!displayed || exporting" @click="download"><FileDown />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+          </div>
         </div>
         <ActiveFilterBar compact :items="chips" @remove="apply({ ...conditions, [$event]: undefined })" @clear="clearFilters" />
         <ActiveFilterBar compact aria-label="已应用排序" clear-label="清除排序" :items="sortChips" @remove="apply({ ...conditions, sorts: conditions.sorts.filter(s => s.field !== $event) })" @clear="apply({ ...conditions, sorts: [] })" />
       </template>
       <template #status>
+        <TableFailureState v-if="exportFailed" title="导出失败" compact @retry="download" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
         <p v-if="displayed" class="border-b px-4 py-2 text-sm text-muted-foreground">{{ displayed.query.year }} 年 · {{ displayed.query.basis }} · 命中 {{ displayed.result.total }} 家<span v-if="displayed.query.revenueMin !== undefined"> · 营收区间无法确定 {{ displayed.result.uncertain }} 家</span></p>

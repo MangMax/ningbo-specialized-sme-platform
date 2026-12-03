@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { enterprise, enterpriseDirectory, enterpriseMerge, enterpriseRegion } from '../../../../db/postgresql/enterprise-tables'
 import { indicatorAdoption as ad, indicatorValue as val } from '../../../../db/postgresql/indicator-tables'
-import { readPostgresEffectiveQualificationsBatch, type PostgresQualificationTransaction } from '../../../sme-roster/public'
+import { readPostgresCurrentCandidateIds, readPostgresEffectiveQualificationsBatch, type PostgresQualificationTransaction } from '../../../sme-roster/public'
 import type { PanoramaConditions, PanoramaResult, PanoramaRow } from '../../lib/panorama'
 import type { Metric } from '../../lib/metrics'
 
@@ -19,23 +19,31 @@ export async function readPanoramaInSnapshot(tx: PostgresQualificationTransactio
   const scale = sql`case ${val.unit} when '元' then 1 when '万元' then 10000 when '亿元' then 100000000
     end`
   const min = query.revenueMin
-  const threshold = min === undefined ? undefined : adopted('revenue', sql`case
+  const threshold = min === undefined ? undefined : tx.select({ enterpriseId: ad.enterpriseId, outcome: sql<string>`case
     when coalesce(${val.amount}, ${val.lower}) * ${scale} >= ${min}::numeric * 10000 then 'match'
     when coalesce(${val.amount}, ${val.upper}) * ${scale} < ${min}::numeric * 10000 then 'below'
-    when ${scale} is not null and (${val.lower} is not null or ${val.upper} is not null) then 'uncertain' end`)
+    when ${scale} is not null and (${val.lower} is not null or ${val.upper} is not null) then 'uncertain' end`.as('outcome') })
+    .from(ad).innerJoin(val, eq(val.id, ad.valueId)).where(and(scope, eq(ad.metric, 'revenue'))).as('revenue_threshold')
   const sorts = query.sorts.map(({ field, direction }) => {
     const value = field === 'name' ? enterprise.nameNorm : field === 'uscc' ? enterprise.usccNorm : field === 'district' ? district
       : field === 'rdStaff' || field === 'rdRatio' ? adopted(field, val.amount)
       : adopted(field, sql`coalesce(${val.amount}, ${val.lower}, ${val.upper}) * ${scale}`)
     return sql`${direction === 'asc' ? asc(value) : desc(value)} nulls last`
   })
-  const candidates = await tx.select({ id: enterprise.id, ...(threshold ? { outcome: sql<string | null>`${threshold}` } : {}) })
+  const titleCandidates = query.title ? await readPostgresCurrentCandidateIds(tx, query.title) : undefined
+  if (titleCandidates?.length === 0) return { total: 0, uncertain: 0, asOf, rows: [] }
+  const selection = tx.select({ id: enterprise.id, ...(threshold ? { outcome: threshold.outcome } : {}) })
     .from(enterprise).leftJoin(enterpriseDirectory, eq(enterpriseDirectory.enterpriseId, enterprise.id))
     .leftJoin(enterpriseRegion, eq(enterpriseRegion.code, enterpriseDirectory.districtCode))
     .leftJoin(enterpriseMerge, eq(enterpriseMerge.fromEnterpriseId, enterprise.id))
-    .where(and(isNull(enterpriseMerge.fromEnterpriseId), isNull(enterpriseDirectory.removedReason), query.district ? eq(district, query.district) : undefined))
+    .$dynamic()
+  if (threshold) selection.innerJoin(threshold, eq(threshold.enterpriseId, enterprise.id))
+  const possible = await selection.where(and(
+    // One array bind also supports rosters beyond the PostgreSQL parameter limit.
+    titleCandidates ? sql`${enterprise.id} = ANY(${sql.param(titleCandidates)}::bigint[])` : undefined,
+    threshold ? inArray(threshold.outcome, ['match', 'uncertain']) : undefined,
+    isNull(enterpriseMerge.fromEnterpriseId), isNull(enterpriseDirectory.removedReason), query.district ? eq(district, query.district) : undefined))
     .orderBy(...sorts, enterprise.id)
-  const possible = !threshold ? candidates : candidates.filter(row => row.outcome === 'match' || row.outcome === 'uncertain')
   const qualifications = query.title ? await readPostgresEffectiveQualificationsBatch(tx, possible.map(row => row.id), asOf) : undefined
   const eligible = qualifications ? possible.filter(row => qualifications.get(row.id)?.some(item => item.titleCode === query.title)) : possible
   const matches = !threshold ? eligible : eligible.filter(row => row.outcome === 'match')

@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { qualificationExportFixture } from '../../roster/current-export/fixtures/qualification-export'
 
@@ -42,6 +43,27 @@ it('filters current qualifications and annual revenue across the entire district
   expect(await read()).toMatchObject({ total: 3, uncertain: 1, rows: [{ id: b }] })
   expect(await read({ page: '2' })).toMatchObject({ rows: [{ id: d }] })
   expect(await read({ page: '3' })).toMatchObject({ rows: [{ id: a, indicators: { revenue: { valueId: initial.valueId } } }] })
+  // Mixed-unit R&D ties put the one-sided revenue interval ahead of the closed interval.
+  const sort = 'rdExpense:desc,revenue:desc'
+  const pages = await Promise.all([1, 2, 3].map(page => read({ sort, page: String(page) })))
+  expect(pages.map(result => result.rows[0].id)).toEqual([d, b, a])
+  const { limit: _limit, ...applied } = filter
+  const params = new URLSearchParams({ year: '2024', basis: scope.basis, ...applied, sort,
+    asOf: String(pages[0].asOf), columns: 'revenue,name' })
+  const exportUrl = () => app.url(endpoint + '-export?' + params)
+  const response = await fetch(exportUrl())
+  expect(response.status).toBe(200)
+  expect(response.headers.get('content-disposition')).toContain('attachment')
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(await response.arrayBuffer())
+  const rows = book.worksheets[0]!.getSheetValues().slice(1).map(row => (row as string[]).slice(1))
+  expect(rows).toEqual([['营业收入', '企业名称'], ['≥ 11000 万元', '丁厂'],
+    ['10000 至 12000 万元', '乙厂'], ['1 亿元', '甲厂']])
+  expect(rows.slice(1).map(row => row[1])).toEqual(pages.map(result => result.rows[0].name))
+  for (const invalid of ['name,name', 'unknown', '']) {
+    params.set('columns', invalid)
+    expect((await fetch(exportUrl())).status).toBe(400)
+  }
   expect(await read({ district: '海曙区' })).toMatchObject({ total: 0, uncertain: 0 })
   expect(await read({ basis: '快报' })).toMatchObject({ total: 0 })
   expect(await read({ year: '2023' })).toMatchObject({ total: 0 })
