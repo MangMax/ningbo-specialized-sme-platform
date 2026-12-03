@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { encodeTableSort, readTableSort } from '#core/lib/table-sort'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
 import { clientRequestReference } from '#core/lib/client-logging/request-reference'
 import { computed, ref, watch } from 'vue'
 import TaskListPanel from '#core/app/components/tasks/TaskListPanel.vue'
@@ -33,6 +35,8 @@ const showsExportFilter = computed(() => tab.value === 'all' || tab.value === 's
 const state = computed(() => JOB_STATES.includes(scalar(route.query.state) as JobState) ? scalar(route.query.state) : 'all')
 const positive = (raw: unknown, fallback: number, max: number) => /^\d+$/.test(scalar(raw)) && Number(raw) > 0 ? Math.min(Number(raw), max) : fallback
 const page = computed(() => positive(route.query.page, 1, 1000000)), pageSize = computed(() => positive(route.query.pageSize, 25, 200))
+const sortLabels = { kind: '任务类型', id: '任务编号', state: '状态', createdAt: '创建时间' }
+const sorts = computed(() => readTableSort(route.query.sort, Object.keys(sortLabels)))
 const job = computed(() => scalar(route.query.job))
 const titleCode = computed(() => showsExportFilter.value && TASK_EXPORTS.some(t => t.titleCode === route.query.titleCode) ? scalar(route.query.titleCode) : 'all')
 const selectedExportTitle = computed(() => TASK_EXPORTS.find(entry => entry.titleCode === titleCode.value)?.label)
@@ -54,7 +58,7 @@ function clearFilters() {
 }
 
 const browserHeaders = rosterTaskBrowserHeaders
-const params = computed(() => ({ tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
+const params = computed(() => ({ sort: encodeTableSort(sorts.value), tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
 const key = computed(() => JSON.stringify([params.value]))
 const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<TaskList>(
   key,
@@ -221,6 +225,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           </Tabs>
           <!-- 每个 Label+Select 自成一组：窄屏折行时标签不会留在上一行、控件掉到下一行 -->
           <div data-testid="task-filters" class="flex flex-wrap items-center gap-2">
+            <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="navigate({ sort: encodeTableSort($event), page: 1 })" />
             <div v-if="groups.length" class="flex items-center gap-2">
               <Label for="task-group" class="sr-only">分组</Label>
               <Select :model-value="group ?? 'all'" @update:model-value="navigate({ group: $event === 'all' ? undefined : String($event), titleCode: undefined, page: 1, job: undefined })">

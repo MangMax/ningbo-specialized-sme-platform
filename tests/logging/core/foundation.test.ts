@@ -169,3 +169,18 @@ it('counts worker stdout rate skips while storing every accepted event', async (
   expect(service.status()).toMatchObject({ stored: 20, fallbackSkipped: 10, dropped: 0 })
   expect((await service.list({ operation: 'fallback.stall' })).rows).toHaveLength(20)
 })
+
+it('orders all matching events before taking cursor pages', async () => {
+  const { service } = fixture()
+  for (const source of ['http', 'worker', 'http', 'worker'] as const) {
+    service.emit({ source, operation: 'sort.page', outcome: 'success' })
+  }
+  await service.flush()
+  const query = { operation: 'sort.page', sort: 'source:asc,timestamp:desc', limit: 2 }
+  const first = await service.list(query)
+  const second = await service.list({ ...query, cursor: first.nextCursor! })
+  expect(first.rows.map(row => row.source)).toEqual(['http', 'http'])
+  expect(second.rows.map(row => row.source)).toEqual(['worker', 'worker'])
+  expect(new Set([...first.rows, ...second.rows].map(row => row.id)).size).toBe(4)
+  expect(second.nextCursor).toBeNull()
+})

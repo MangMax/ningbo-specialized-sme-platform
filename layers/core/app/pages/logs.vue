@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import { encodeTableSort, type TableSort } from '../../lib/table-sort'
+import { logSortLabels } from '../../lib/logging/list-sort'
+import TableSortSettings from '../components/TableSortSettings.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LogFilter, LogSummary } from '#core/lib/logging/contract'
@@ -62,12 +67,13 @@ const filter = computed<LogFilter>((previous) => {
   )
   return previous && JSON.stringify(previous) === JSON.stringify(current) ? previous : current
 })
+const sorts = ref<TableSort[]>([])
 const limit = ref(25),
   cursors = ref<(string | undefined)[]>([undefined]),
   page = ref(1),
   selected = ref('')
 watch(
-  filter,
+  [filter, sorts],
   () => {
     cursors.value = [undefined]
     page.value = 1
@@ -77,6 +83,7 @@ watch(
 )
 const key = computed(() =>
   JSON.stringify({
+    sort: encodeTableSort(sorts.value),
     filter: filter.value,
     limit: limit.value,
     cursor: cursors.value[page.value - 1],
@@ -94,7 +101,7 @@ const { data, sourceKey, loading, error, refresh } = useLogRead(key, (target, si
   return $fetch<ListView>('/api/logs', {
     headers: logBrowserHeaders,
     retry: 0,
-    query: { ...request.filter, limit: request.limit, cursor: request.cursor },
+    query: { ...request.filter, sort: request.sort, limit: request.limit, cursor: request.cursor },
     signal
   })
 })
@@ -290,6 +297,11 @@ function restoreFocus(event: Event) {
     .find((b) => b.dataset.logDetail === anchor.value && b.getClientRects().length)
     ?.focus({ preventScroll: true })
 }
+const columnLabels: Record<string, string> = {'timestamp': '时间', 'level': '级别', 'source': '来源与模块', 'operation': '操作', 'target': '目标', 'outcome': '结果', 'code': '失败码', 'duration': '耗时', 'http': 'HTTP 状态'}
+const columnWidths: Record<string, string> = {'timestamp': 'w-[12%]', 'level': 'w-[8%]', 'source': 'w-[9%]', 'operation': 'w-[13%]', 'target': 'w-[15%]', 'outcome': 'w-[9.5%]', 'code': 'w-[11%]', 'duration': 'w-[8%]', 'http': 'w-[6.5%] whitespace-normal leading-4'}
+const fields = Object.keys(columnLabels)
+const { visible, user, order, hidden, configure, selectUser, reset } = useTableColumns('logs', fields)
+const customColumns = computed(() => visible.value.join() !== fields.join())
 </script>
 <template>
   <WorkspacePage title="日志" class="gap-2 sm:gap-3">
@@ -313,6 +325,8 @@ function restoreFocus(event: Event) {
         <template #toolbar>
           <LogFilters :filter="filter" @apply="apply">
             <template #actions>
+              <TableSortSettings v-model="sorts" :labels="logSortLabels" />
+              <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
               <Button v-if="activeTab === 'logs'" type="button" variant="outline" size="sm" :disabled="loading" @click="fresh">刷新最新日志</Button>
             </template>
           </LogFilters>
@@ -360,20 +374,12 @@ function restoreFocus(event: Event) {
             <div
               ref="tableScrollRef"
               data-testid="log-table-scroll"
-              class="data-table-scroll hidden min-h-0 flex-1 sm:block"
+              class="data-table-scroll min-h-0 flex-1" :class="customColumns ? 'block' : 'hidden sm:block'"
               @scroll.passive="onTableScroll"
             >
               <Table class="data-table w-full min-w-[940px] table-fixed">
                 <TableHeader><TableRow class="hover:bg-transparent">
-                  <TableHead class="w-[12%]">时间</TableHead>
-                  <TableHead class="w-[8%]">级别</TableHead>
-                  <TableHead class="w-[9%]">来源与模块</TableHead>
-                  <TableHead class="w-[13%]">操作</TableHead>
-                  <TableHead class="w-[15%]">目标</TableHead>
-                  <TableHead class="w-[9.5%]">结果</TableHead>
-                  <TableHead class="w-[11%]">失败码</TableHead>
-                  <TableHead class="w-[8%]">耗时</TableHead>
-                  <TableHead class="w-[6.5%] whitespace-normal leading-4">HTTP 状态</TableHead>
+                  <TableHead v-for="field in visible" :key="field" :class="columnWidths[field]">{{ columnLabels[field] }}</TableHead>
                   <TableHead class="w-[8%]">详情</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>
@@ -403,7 +409,8 @@ function restoreFocus(event: Event) {
                     <TableCell><Skeleton class="h-8 w-14" /></TableCell>
                   </TableRow>
                   <TableRow v-for="item in described" :key="item.row.id">
-                    <TableCell class="overflow-hidden">
+                    <template v-for="field in visible" :key="field">
+                    <TableCell v-if="field === 'timestamp'" class="overflow-hidden">
                       <time
                         :datetime="item.row.timestamp"
                         :title="item.row.timestamp"
@@ -411,14 +418,14 @@ function restoreFocus(event: Event) {
                         >{{ dated(item.row.timestamp) }}</time
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'level'" class="overflow-hidden">
                       <Badge
                         :variant="item.view.levelVariant"
                         class="w-12 shrink-0 justify-center"
                         >{{ item.row.level }}</Badge
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'source'" class="overflow-hidden">
                       <div class="flex min-w-0 flex-col leading-4">
                         <span class="truncate text-table" :title="item.view.sourceLabel">{{
                           item.view.sourceLabel
@@ -428,7 +435,7 @@ function restoreFocus(event: Event) {
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'operation'" class="overflow-hidden">
                       <div class="flex min-w-0 flex-col leading-4">
                         <span
                           class="truncate text-table"
@@ -437,7 +444,7 @@ function restoreFocus(event: Event) {
                         >
                       </div>
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'target'" class="overflow-hidden">
                       <span
                         class="block min-w-0 truncate text-table"
                         :class="item.view.target.missing ? 'text-muted-foreground' : ''"
@@ -450,14 +457,14 @@ function restoreFocus(event: Event) {
                         >UNTRUSTED</span
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'outcome'" class="overflow-hidden">
                       <Badge
                         :variant="item.view.outcomeVariant"
                         :title="item.view.outcomeCode"
                         >{{ item.view.outcomeLabel }}</Badge
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'code'" class="overflow-hidden">
                       <span
                         class="block truncate font-mono text-xs"
                         :class="item.view.errorCodePresent ? '' : 'font-sans text-muted-foreground'"
@@ -465,7 +472,7 @@ function restoreFocus(event: Event) {
                         >{{ item.view.errorCodeText }}</span
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'duration'" class="overflow-hidden">
                       <span
                         class="block truncate text-table tabular-nums"
                         :class="item.view.durationMissing ? 'text-muted-foreground' : ''"
@@ -473,7 +480,7 @@ function restoreFocus(event: Event) {
                         >{{ item.view.durationText }}</span
                       >
                     </TableCell>
-                    <TableCell class="overflow-hidden">
+                    <TableCell v-if="field === 'http'" class="overflow-hidden">
                       <span
                         class="block truncate text-table tabular-nums"
                         :class="
@@ -485,6 +492,7 @@ function restoreFocus(event: Event) {
                         >{{ item.view.statusText }}</span
                       >
                     </TableCell>
+                    </template>
                     <TableCell class="overflow-hidden">
                       <Button
                         variant="outline"
@@ -509,7 +517,7 @@ function restoreFocus(event: Event) {
             </div>
             <!-- 窄屏用同一份数据的摘要：来源与操作各自带词，不必横向滚动。 -->
             <ul
-              v-if="rows.length || firstLoad"
+              v-if="(rows.length || firstLoad) && !customColumns"
               ref="cardListRef"
               data-testid="log-card-list"
               class="data-table-scroll flex min-h-0 min-w-0 flex-1 flex-col divide-y sm:hidden"

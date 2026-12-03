@@ -1,4 +1,5 @@
-import { and, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
+import { logSortRules, readLogCursor, type LogSortField } from './list-sort'
+import { and, or, count as countRows, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, sum, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg, { type PoolClient } from 'pg'
 import { postgresLogTables } from '../../../../db/postgresql/log-tables'
@@ -185,20 +186,41 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             const input = data as Filter
             const filter = predicate(logEvents, input)
             if (!filter.matches) { result = { rows: [], nextSeq: null }; break }
-            const rows = await tx.select({ seq: logEvents.seq, module: logEvents.module, detail: logEvents.detail })
+            const rules = logSortRules(input.sort)
+            const cursor = input.cursor && input.sort ? readLogCursor(input.cursor, input.sort) : null
+            const order: SQL[] = []
+            const prefix: SQL[] = []
+            const after: SQL[] = []
+            for (const [index, { field, direction }] of rules.entries()) {
+              const column = logEvents[field as LogSortField]
+              order.push(sql`${column} ${direction === 'asc' ? sql`ASC` : sql`DESC`} NULLS LAST`)
+              if (!cursor) continue
+              const value = cursor.values[index]!
+              if (value !== null) {
+                after.push(and(...prefix, or(isNull(column), direction === 'asc' ? gt(column, value) : lt(column, value)))!)
+              }
+              prefix.push(value === null ? isNull(column) : eq(column, value))
+            }
+            if (cursor) after.push(and(...prefix, lt(logEvents.seq, BigInt(cursor.seq)))!)
+            const rows = await tx.select({ seq: logEvents.seq, module: logEvents.module, timestamp: logEvents.timestamp,
+              source: logEvents.source, level: logEvents.level, detail: logEvents.detail })
               .from(logEvents).where(and(
-                filter.where,
+                filter.where, or(...after),
                 gte(logEvents.timestamp, cutoff),
                 input.beforeSeq === undefined ? undefined : lt(logEvents.seq, BigInt(input.beforeSeq)),
-              )).orderBy(desc(logEvents.seq)).limit(input.limit + 1)
+              )).orderBy(...order, desc(logEvents.seq)).limit(input.limit + 1)
             const more = rows.length > input.limit
             if (more) rows.pop()
+            const last = rows.at(-1)
+            const next = !more || !last ? null : input.sort
+              ? Buffer.from(JSON.stringify([input.sort, count(last.seq), rules.map(rule => last[rule.field as LogSortField])])).toString('base64url')
+              : count(last.seq)
             result = {
               rows: rows.map(row => {
                 const { auditId, receiptId, parentEventId, ...summary } = JSON.parse(row.detail) as LogEvent
                 return { ...summary, module: row.module }
               }),
-              nextSeq: more ? count(rows.at(-1)!.seq) : null,
+              nextSeq: next,
             }
             break
           }

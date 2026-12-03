@@ -1,3 +1,4 @@
+import { tableOrderBy } from './table-sort'
 import { appLog, type LogContext } from '../../lib/logging'
 import { jobLogModule } from '../../lib/logging/module'
 import { and, asc, count, desc, eq, getTableColumns, inArray, isNotNull, isNull, ne, not, or, sql, type SQL } from 'drizzle-orm'
@@ -282,6 +283,7 @@ export function completePostgresJob(db: Executor, claimed: PostgresJobSnapshot, 
 
 export async function listPostgresTaskCenter(db: Executor, query: {
   kinds?: string[]
+  sort?: unknown
   filter?: SQL
   state?: JobState
   page: number
@@ -291,8 +293,9 @@ export async function listPostgresTaskCenter(db: Executor, query: {
   const kinds = query.kinds === undefined ? undefined : inArray(job.kind, query.kinds)
   const counts = await db.select({ kind: job.kind, n: count() }).from(job).where(state).groupBy(job.kind)
   const total = counts.reduce((sum, row) => sum + (!query.kinds || query.kinds.includes(row.kind) ? row.n : 0), 0)
+  const order = tableOrderBy(query.sort, { kind: job.kind, id: job.id, state: job.state, createdAt: job.createdAt })
   const rows = await db.select(taskCenterColumns).from(job).where(and(state, kinds))
-    .orderBy(...newestJobsFirst).limit(query.pageSize).offset((query.page - 1) * query.pageSize)
+    .orderBy(...order, ...newestJobsFirst).limit(query.pageSize).offset((query.page - 1) * query.pageSize)
   return { rows: rows.map(decodeTaskCenterRow), total, counts }
 }
 

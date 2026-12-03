@@ -1,3 +1,4 @@
+import { readLogCursor, validatedLogSort } from './list-sort'
 import { registeredLogModule } from './module'
 import { boundedLogOutput } from './output'
 import { LOG_DEFAULTS, LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, UNLABELED_LOG_MODULE, type LogEvent, type FieldCapturedLogEvent, type LogFilter, type LogInput, type LogPolicy, type LogPolicyPatch, type EffectiveLogPolicy, type LogSummary } from './contract'
@@ -65,7 +66,15 @@ export function validateLogFilter(input: unknown = {}): LogFilter & { limit: num
   if (filter.from && filter.to && String(filter.from) > String(filter.to)) return invalid()
   const limit = raw.limit === undefined ? 50 : Number(raw.limit)
   if (!Number.isInteger(limit) || limit < 1 || limit > LOG_DEFAULTS.maxPageSize) return invalid()
-  if (raw.cursor !== undefined) {
+  if (raw.sort !== undefined) {
+    const sort = validatedLogSort(raw.sort)
+    if (!sort || sort !== raw.sort) return invalid()
+    filter.sort = sort
+    if (raw.cursor !== undefined) {
+      if (typeof raw.cursor !== 'string' || !readLogCursor(raw.cursor, sort)) return invalid()
+      filter.cursor = raw.cursor
+    }
+  } else if (raw.cursor !== undefined) {
     if (typeof raw.cursor !== 'string' || !/^[1-9][0-9]{0,15}$/.test(raw.cursor) || !Number.isSafeInteger(Number(raw.cursor))) return invalid()
     filter.beforeSeq = Number(raw.cursor)
   }
@@ -224,7 +233,7 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     emit, flush, status,
     async list(input: LogFilter = {}) {
       const f = validateLogFilter(input)
-      const result = await guarded<{ rows: LogSummary[]; nextSeq: number | null }>('list', f)
+      const result = await guarded<{ rows: LogSummary[]; nextSeq: number | string | null }>('list', f)
       return { rows: result.rows, nextCursor: result.nextSeq === null ? null : String(result.nextSeq), status: status() }
     },
     async detail(id: string) {
