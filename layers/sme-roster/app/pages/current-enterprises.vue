@@ -4,7 +4,7 @@ import { createReusableTemplate, debounceFilter, useMediaQuery, watchWithFilter 
 import { useQuery } from '@pinia/colada'
 import { ChevronRight, Search } from '@lucide/vue'
 import { CURRENT_STATUS_LABELS, type CurrentStatus } from '#sme-roster/lib/roster/current-status'
-import { CURRENT_ENTERPRISES_TITLE, TITLES } from '#sme-roster/lib/labels'
+import { CURRENT_ENTERPRISES_TITLE, TITLE_SHORT, TITLES } from '#sme-roster/lib/labels'
 import { CURRENT_TITLES, type CurrentTitle } from '#sme-roster/lib/roster/current-titles'
 import type { CurrentQualifiedRow as CurrentRow, CurrentQualifiedResult } from '#sme-roster/lib/roster/current-qualified-page'
 import { NINGBO_DISTRICTS, NINGBO_INDEPENDENT_ZONES } from '#sme-roster/lib/domain'
@@ -199,9 +199,9 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
     <DataTableCard toolbar-class="max-sm:gap-1" filter-scroll toolbar-label="名单查询条件">
       <template #toolbar>
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <Tabs v-model="titleModel" class="min-w-0">
+          <Tabs v-model="titleModel" class="min-w-0 max-sm:w-full">
             <TabsList class="h-auto max-w-full flex-wrap">
-              <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" class="h-auto min-h-8">{{ TITLES[code] }}</TabsTrigger>
+              <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" :aria-label="TITLES[code]" class="h-auto min-h-8">{{ isNarrow ? TITLE_SHORT[code] : TITLES[code] }}</TabsTrigger>
             </TabsList>
           </Tabs>
           <TableColumnSettings v-if="!isNarrow" :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
