@@ -24,6 +24,7 @@ import type { LeadCatalog, LeadRow, LeadVersionDetail } from '../../../lib/contr
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { encodeSort, parseSort, rowFields, rowLabels, rowSortFields, toggleSort, type SortRule } from '../../../lib/table-sort'
+import LeadActiveSorts from '../../components/LeadActiveSorts.vue'
 import LeadSortSettings from '../../components/LeadSortSettings.vue'
 import LeadSortHeading from '../../components/LeadSortHeading.vue'
 import LeadListRegistration from '../../components/LeadListRegistration.vue'
@@ -104,7 +105,15 @@ const identities = useQuery({
   enabled: () => Boolean(activeVersion.value),
 })
 const displayedSorts = computed(() => parseSort(displayed.value?.request.params.sort ?? '', rowSortFields) ?? [])
-const rowColumns = computed(() => visible.value.filter(field => field !== 'source' || (displayed.value?.sourceCount ?? 0) > 1))
+const applicableField = (field: RowField) => field !== 'source' || (displayed.value?.sourceCount ?? 0) > 1
+const rowColumns = computed(() => visible.value.filter(applicableField))
+const settingsOrder = computed(() => order.value.filter(applicableField))
+const settingsHidden = computed(() => hidden.value.filter(applicableField))
+function configureRows(nextOrder: RowField[], nextHidden: RowField[]) {
+  let index = 0
+  configure(order.value.map(field => applicableField(field) ? nextOrder[index++]! : field),
+    [...hidden.value.filter(field => !applicableField(field)), ...nextHidden])
+}
 const retainedDescription = computed(() => {
   const result = displayed.value
   if (!result || hasCurrentSnapshot.value) return failureDescription.value
@@ -242,7 +251,7 @@ useHead({ title: '线索名单' })
       :catalog="catalog.data.value" :loading="catalog.isLoading.value" :failed="Boolean(catalog.error.value)"
       @register="registration = true" @retry="catalog.refetch()"
     />
-    <DataTableCard v-if="activeVersion" toolbar-class="gap-2">
+    <DataTableCard v-if="activeVersion" toolbar-class="gap-1.5 max-sm:p-2 sm:gap-2">
       <template #status>
         <TableLoadingStatus kind="ledger" :loading="detail.isLoading.value" label="正在读取名单…" />
       </template>
@@ -379,32 +388,11 @@ useHead({ title: '线索名单' })
           >{{ source.sourceLabel || source.fileName }} · {{ source.linkedRowCount }}/{{ source.rowCount }}</Button>
         </div>
 
-        <div
-          v-if="displayed"
-          class="flex min-w-0 flex-wrap items-center gap-2 rounded-md transition-colors duration-100 ease-snap motion-reduce:transition-none"
-          :class="selectedRows.length ? 'bg-accent/70 border border-primary/20 px-2.5 py-1.5' : ''"
-        >
-          <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="rowLabels" :required-fields="['name']"
-            @configure="configure" @reset="reset" @select-user="selectUser" />
+        <div v-if="displayed" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+          <TableColumnSettings :user="user" :order="settingsOrder" :hidden="settingsHidden" :labels="rowLabels" :required-fields="['name']"
+            @configure="configureRows" @reset="reset" @select-user="selectUser" />
           <LeadSortSettings v-model="sorts" :fields="rowSortFields" :labels="rowLabels" />
-          <template v-if="selectedRows.length">
-            <span role="status" class="text-xs font-medium text-foreground tabular-nums">
-              已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit" class="font-normal text-muted-foreground"> · 每批最多 {{ batchLimit }} 行</span>
-            </span>
-            <span v-if="activeFilters.length" class="text-xs text-muted-foreground">
-              当前筛选：{{ activeFilters.map(item => item.label).join(' · ') }}
-            </span>
-            <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
-            <div class="ml-auto flex flex-wrap items-center gap-2">
-              <Button v-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-              </Button>
-              <Button size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
-                批量补充到基础库（{{ selectedRows.length }}）
-              </Button>
-            </div>
-          </template>
-          <template v-else>
+          <template v-if="!selectedRows.length">
             <SingleSelectFilter
               v-if="displayed.sourceCount > 1"
               v-model="sourceFilter"
@@ -419,17 +407,36 @@ useHead({ title: '线索名单' })
                 <Download class="size-3.5" aria-hidden="true" />下载当前原件
               </a>
             </Button>
-            <ActiveFilterBar :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
-            <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
-            <div class="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
-              <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-              </Button>
-              <Button size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
-                <Plus aria-hidden="true" />追加原件与行
-              </Button>
-            </div>
           </template>
+        </div>
+        <LeadActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
+        <ActiveFilterBar v-if="displayed" compact :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
+
+        <div v-if="displayed && selectedRows.length" role="group" aria-label="已选行操作"
+          class="flex min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-primary/20 bg-accent/70 px-2 py-1">
+          <span role="status" class="text-xs font-medium text-foreground tabular-nums">
+            已选 {{ selectedRows.length }} 行<span v-if="unlinkedCount > batchLimit" class="font-normal text-muted-foreground"> · 每批最多 {{ batchLimit }} 行</span>
+          </span>
+          <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
+          <div class="ml-auto flex flex-wrap items-center gap-2">
+            <Button v-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+              {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+            </Button>
+            <Button size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
+              批量补充到基础库（{{ selectedRows.length }}）
+            </Button>
+          </div>
+        </div>
+        <div v-else-if="displayed" class="flex min-w-0 flex-wrap items-center gap-2">
+          <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
+          <div class="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
+            <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+              {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+            </Button>
+            <Button size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
+              <Plus aria-hidden="true" />追加原件与行
+            </Button>
+          </div>
         </div>
 
         <LeadListRegistration v-if="displayed && appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
@@ -443,7 +450,7 @@ useHead({ title: '线索名单' })
 
       <template v-if="displayed">
         <div v-if="visibleRows.length" ref="lead-rows" class="data-table-scroll" role="region" aria-label="名单企业" tabindex="0">
-          <Table class="data-table w-full">
+          <Table class="data-table w-full" data-density="compact">
             <TableHeader><TableRow>
               <TableHead scope="col" class="w-9 px-2 text-center sm:w-10 sm:px-3">
                 <Checkbox aria-label="全选本页未关联行" :model-value="pageSelection"
@@ -454,11 +461,13 @@ useHead({ title: '线索名单' })
                 </Checkbox>
               </TableHead>
               <TableHead v-for="field in rowColumns" :key="field" scope="col"
+                :class="{ 'sticky left-0 z-(--z-sticky-head) bg-(--surface-sunken)': field === 'name', 'text-right': field === 'rowNumber', 'text-center': field === 'linked' }"
                 :aria-sort="displayedSorts[0]?.field === field ? (displayedSorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
                 <span v-if="field === 'source'">{{ rowLabels[field] }}</span>
                 <LeadSortHeading v-else :field="field" :label="rowLabels[field]" :rules="displayedSorts"
                   @sort="sorts = toggleSort(sorts, field)" />
               </TableHead>
+              <TableHead scope="col" class="table-sticky-action-head px-2 text-center">操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="item in visibleRows" :key="item.id">
@@ -467,17 +476,21 @@ useHead({ title: '线索名单' })
                     :disabled="!canSupplement || item.enterpriseId !== null || (selection.size >= batchLimit && !selection.has(item.id))"
                     @update:model-value="selectRows([item], $event === true)" />
                 </TableCell>
-                <TableCell v-for="field in rowColumns" :key="field" class="whitespace-normal wrap-anywhere">
-                  <div v-if="field === 'name'" class="flex min-w-32 flex-wrap items-center gap-1.5">
+                <TableCell v-for="field in rowColumns" :key="field"
+                  :class="{ 'sticky left-0 z-(--z-sticky-cell) w-28 max-w-36 bg-card whitespace-normal wrap-anywhere sm:max-w-64': field === 'name',
+                    'text-right tabular-nums': field === 'rowNumber', 'text-center': field === 'linked', 'whitespace-normal wrap-anywhere': field === 'note' }">
+                  <div v-if="field === 'name'" class="flex min-w-20 flex-wrap items-center gap-1.5">
                     <span class="font-medium text-foreground">{{ item.name }}</span>
                     <Badge v-if="matchingLeadRows(identityCounts, item) > 1" variant="warning" class="text-foreground" title="该企业在本期多份原件或行中重复出现">本期重复</Badge>
                   </div>
                   <span v-else-if="field === 'source'">{{ sourceNames.get(item.sourceId) }}</span>
-                  <span v-else-if="field !== 'linked'" :class="{ 'font-mono': field === 'uscc' }">{{ item[field] ?? '—' }}</span>
-                  <template v-else>
-                    <Badge v-if="item.enterpriseId" variant="success"><Check aria-hidden="true" />已关联</Badge>
-                    <Button v-else variant="outline" size="sm" class="h-7 px-2 text-xs sm:px-2.5" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充入库</Button>
-                  </template>
+                  <span v-else-if="field !== 'linked'" :class="{ 'whitespace-nowrap font-mono text-xs tabular-nums': field === 'uscc' }">{{ item[field] ?? '—' }}</span>
+                  <Badge v-else-if="item.enterpriseId" variant="success">已关联</Badge>
+                  <span v-else class="text-muted-foreground">未关联</span>
+                </TableCell>
+                <TableCell class="table-sticky-action-cell w-px px-2 text-center">
+                  <span v-if="item.enterpriseId" aria-label="已完成补充" class="text-muted-foreground">—</span>
+                  <Button v-else variant="outline" size="xs" class="h-7" :disabled="!canSupplement" :aria-label="`补充企业基础库：${item.name}`" @click="openSupplement([item])">补充入库</Button>
                 </TableCell>
               </TableRow>
             </TableBody>

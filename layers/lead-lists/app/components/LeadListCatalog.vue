@@ -18,6 +18,7 @@ import type { LeadCatalog, LeadVersionSummary } from '../../lib/contracts'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { catalogFields, catalogLabels, encodeSort, parseSort, toggleSort, type SortRule } from '../../lib/table-sort'
+import LeadActiveSorts from './LeadActiveSorts.vue'
 import LeadSortSettings from './LeadSortSettings.vue'
 import LeadSortHeading from './LeadSortHeading.vue'
 import LeadListFacetBrowser from './LeadListFacetBrowser.vue'
@@ -144,7 +145,7 @@ function clearFilters() {
   update({ series: undefined, channel: undefined, listType: undefined, page: undefined })
 }
 
-watch([page, pageSize, () => selected.value.series, () => selected.value.channel, () => selected.value.listType],
+watch([page, pageSize, () => queryText('catalogSort'), () => selected.value.series, () => selected.value.channel, () => selected.value.listType],
   () => viewport.value?.scrollTo({ top: 0 }), { flush: 'post' })
 watch(() => route.query.version, async (version, previous) => {
   if (version || typeof previous !== 'string' || !/^[1-9]\d*$/.test(previous)) return
@@ -164,12 +165,12 @@ watch(() => route.query.version, async (version, previous) => {
       <LeadListFacetBrowser v-model:group="facetGroup" :groups="facets" :selected="selected" @select="setFilter" />
     </aside>
 
-    <DataTableCard toolbar-class="gap-2">
+    <DataTableCard toolbar-class="gap-1.5 max-sm:p-2 sm:gap-2">
     <template #toolbar>
-      <div class="flex min-w-0 flex-wrap items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
         <Sheet v-if="showFilters" v-model:open="showDrawer">
           <SheetTrigger as-child>
-            <Button type="button" variant="outline" size="sm" class="lg:hidden"><ListFilter aria-hidden="true" />筛选</Button>
+            <Button type="button" variant="outline" size="sm" aria-label="筛选" title="筛选" class="lg:hidden"><ListFilter aria-hidden="true" /><span class="hidden sm:inline">筛选</span></Button>
           </SheetTrigger>
           <SheetContent side="left" class="w-11/12 min-w-0 gap-0 sm:max-w-sm">
             <SheetHeader class="shrink-0 border-b px-4 py-4">
@@ -182,7 +183,7 @@ watch(() => route.query.version, async (version, previous) => {
             </div>
           </SheetContent>
         </Sheet>
-        <Field v-if="showFilters" class="max-w-52 min-w-0 flex-1 gap-0">
+        <Field v-if="showFilters" class="min-w-24 max-w-52 flex-[1_1_7rem] gap-0">
           <FieldLabel for="lead-catalog-series" class="sr-only">所属系列</FieldLabel>
           <Select :model-value="filterValue(selected.series)" @update:model-value="setSeries">
             <SelectTrigger id="lead-catalog-series" size="sm" class="w-full min-w-0 *:data-[slot=select-value]:min-w-0" aria-label="所属系列">
@@ -196,12 +197,13 @@ watch(() => route.query.version, async (version, previous) => {
             </SelectContent>
           </Select>
         </Field>
-        <Button type="button" size="sm" class="ml-auto shrink-0" @click="emit('register')"><Plus aria-hidden="true" />新增名单</Button>
         <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="catalogLabels" :required-fields="['series']"
           @configure="configure" @reset="reset" @select-user="selectUser" />
         <LeadSortSettings v-model="sorts" :fields="catalogFields" :labels="catalogLabels" />
+        <Button type="button" size="sm" class="ml-auto shrink-0" @click="emit('register')"><Plus aria-hidden="true" />新增名单</Button>
       </div>
-      <ActiveFilterBar
+      <LeadActiveSorts v-model="sorts" :labels="catalogLabels" />
+      <ActiveFilterBar compact
         aria-label="已选名单筛选条件"
         :items="catalogChips"
         @remove="key => setFilter(key as FilterKey, '')"
@@ -222,7 +224,7 @@ watch(() => route.query.version, async (version, previous) => {
       <Table class="data-table w-full" aria-label="名单目录">
         <TableHeader>
           <TableRow>
-            <TableHead v-for="field in visible" :key="field" scope="col"
+            <TableHead v-for="field in visible" :key="field" scope="col" :class="{ 'text-right': field === 'progress' }"
               :aria-sort="sorts[0]?.field === field ? (sorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
               <LeadSortHeading :field="field" :label="catalogLabels[field]" :rules="sorts"
                 @sort="sorts = toggleSort(sorts, field)" />
@@ -231,7 +233,7 @@ watch(() => route.query.version, async (version, previous) => {
         </TableHeader>
         <TableBody>
           <TableRow v-for="item in rows" :key="item.id">
-            <TableCell v-for="field in visible" :key="field" class="whitespace-normal wrap-anywhere">
+            <TableCell v-for="field in visible" :key="field" :class="field === 'series' ? 'min-w-32 whitespace-normal wrap-anywhere' : 'whitespace-nowrap'">
               <template v-if="field === 'series'">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <Button variant="link" as-child class="h-auto max-w-full justify-start p-0 text-left whitespace-normal font-medium">
@@ -247,15 +249,15 @@ watch(() => route.query.version, async (version, previous) => {
               </template>
               <template v-else-if="field === 'listType' || field === 'channel'">{{ label(field, item[field]) }}</template>
               <template v-else-if="field === 'progress'">
-                <div class="flex items-center gap-2">
-                  <div class="bg-muted h-1.5 w-14 overflow-hidden rounded-full" aria-hidden="true">
+                <div class="flex items-center justify-end gap-2">
+                  <div class="bg-muted hidden h-1.5 w-14 shrink-0 overflow-hidden sm:block rounded-full" aria-hidden="true">
                     <div
                       class="h-full rounded-full transition-[width] duration-200 ease-snap motion-reduce:transition-none"
                       :class="item.rowCount > 0 && item.linkedRowCount === item.rowCount ? 'bg-success' : 'bg-primary'"
                       :style="{ width: `${linkRatio(item)}%` }"
                     />
                   </div>
-                  <span class="text-xs text-muted-foreground">{{ item.linkedRowCount }}/{{ item.rowCount }}</span>
+                  <span class="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{{ item.linkedRowCount }}/{{ item.rowCount }}</span>
                 </div>
               </template>
               <time v-else class="whitespace-nowrap tabular-nums" :datetime="item.acquiredOn">{{ item.acquiredOn }}</time>
