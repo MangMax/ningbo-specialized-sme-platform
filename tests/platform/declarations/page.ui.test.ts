@@ -99,9 +99,10 @@ describe('申报记录页面', () => {
       await view.findAll('button').find(button => button.text().startsWith('排序'))!.trigger('click')
       const panel = view.findComponent(TableSortRules)
       expect(panel.props()).toMatchObject({ modelValue: [{ field: 'status', direction: 'asc' }] })
-      fetch.mockRejectedValueOnce(new Error('unavailable'))
+      fetch.mockRejectedValueOnce(new Error('[GET] /api/platform/declarations?pageSize=25: 503 unavailable'))
       panel.vm.$emit('update:modelValue', [{ field: 'status', direction: 'desc' }, { field: 'declarationYear', direction: 'asc' }])
       await flushPromises()
+      expect(view.text()).not.toContain('/api/platform/')
       expect(view.text()).toContain('保留第 1 页结果（记录，1. 状态升序')
       expect(header().element.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
       await view.get('[data-testid=table-retry]').trigger('click')
@@ -136,6 +137,22 @@ describe('申报记录页面', () => {
       expect(fetch.mock.lastCall![1].query).toMatchObject({ view: 'isolated', sort: 'relationId:asc' })
       expect(returned.get('tr[data-relation-id]').text()).toContain('查询 #4')
     } finally { returned.unmount(); history.replaceState(null, '') }
+  })
+
+  it('clears an unsuccessful search from the empty result and restores records', async () => {
+    fetch.mockImplementation(async (_url, { query }) => query.q
+      ? { ...response, rows: [], total: 0 } : response)
+    const view = mountPage()
+    try {
+      await flushPromises()
+      await view.get('input[aria-label="企业名称或信用代码"]').setValue('无匹配企业')
+      await vi.advanceTimersByTimeAsync(300)
+      await flushPromises()
+      await view.get('[data-slot="empty"] button').trigger('click')
+      await flushPromises()
+      expect(fetch.mock.lastCall![1].query.q).toBeUndefined()
+      expect(view.find('tr[data-record-id]').exists()).toBe(true)
+    } finally { view.unmount() }
   })
 
   it('shows a distinct empty state without inventing records', async () => {

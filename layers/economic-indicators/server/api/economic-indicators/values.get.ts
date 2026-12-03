@@ -1,5 +1,5 @@
 import { paging, indicatorInput } from '../../utils/indicator-input'
-import { adoptedValues } from '../../utils/indicator-store'
+import { adoptedValues } from '../../utils/adopted-list'
 
 defineRouteMeta({ openAPI: {
   "tags": [
@@ -10,6 +10,11 @@ defineRouteMeta({ openAPI: {
     { name: 'enterpriseId', in: 'query', schema: { type: 'integer' } },
     { name: 'metric', in: 'query', schema: { type: 'string', enum: ['revenue', 'mainRevenue', 'rdExpense', 'rdStaff', 'assets', 'rdRatio'] } },
     { name: 'year', in: 'query', schema: { type: 'integer' } },
+    { name: 'name', in: 'query', description: '企业名称包含文字', schema: { type: 'string' } },
+    { name: 'kind', in: 'query', schema: { type: 'string', enum: ['exact', 'interval', 'missing', 'unavailable'] } },
+    { name: 'min', in: 'query', description: '已采用值下限（含），指定指标，金额以万元计，区间须整体满足。', schema: { type: 'string' } },
+    { name: 'max', in: 'query', description: '已采用值上限（含），指定指标，金额以万元计，区间须整体满足。', schema: { type: 'string' } },
+    { name: 'sort', in: 'query', description: '按优先级排列 field:asc/desc，以逗号分隔。字段 name、metric、year、basis、amount；空值最后。', schema: { type: 'string' } },
     { name: 'basis', in: 'query', schema: { type: 'string' } },
     {
       "in": "query",
@@ -38,5 +43,5 @@ defineRouteMeta({ openAPI: {
 
 export default defineEventHandler(event => {
   const input = indicatorInput(paging, getQuery(event))
-  return adoptedValues(input.page, input.limit, input)
+  return adoptedValues(input)
 })

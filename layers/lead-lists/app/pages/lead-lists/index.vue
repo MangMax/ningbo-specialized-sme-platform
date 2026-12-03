@@ -255,7 +255,8 @@ useHead({ title: '线索名单' })
       :catalog="catalog.data.value" :loading="catalog.isLoading.value" :failed="Boolean(catalog.error.value)"
       @register="registration = true" @retry="catalog.refetch()"
     />
-    <DataTableCard v-if="activeVersion" toolbar-class="gap-1.5 max-sm:p-2 sm:gap-2">
+    <DataTableCard v-if="activeVersion" filter-scroll toolbar-label="名单版本工具栏"
+      toolbar-class="gap-1.5 max-sm:max-h-[36dvh] max-sm:p-2 sm:max-h-none sm:overflow-visible sm:gap-2">
       <template #status>
         <TableLoadingStatus kind="ledger" :loading="detail.isLoading.value" label="正在读取名单…" />
       </template>
@@ -299,7 +300,7 @@ useHead({ title: '线索名单' })
                     </ul>
                   </PopoverContent>
                 </Popover>
-                <LeadListExport :key="`m-${displayed.id}`" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
+                <LeadListExport :key="`m-${displayed.id}`" :version-id="displayed.id" :secondary-download="Boolean(selectedRows.length)" :disabled="!showingActive || Boolean(detail.error.value)" />
               </div>
             </div>
             <div v-if="displayed" class="min-w-0 flex-1 space-y-0.5 sm:border-l sm:pl-3">
@@ -360,8 +361,8 @@ useHead({ title: '线索名单' })
                 </ul>
               </PopoverContent>
             </Popover>
-            <LeadListExport :key="displayed.id" :version-id="displayed.id" :disabled="!showingActive || Boolean(detail.error.value)" />
-            <Button size="sm" :disabled="!canSupplement" @click="appending = true">
+            <LeadListExport :key="displayed.id" :version-id="displayed.id" :secondary-download="Boolean(selectedRows.length)" :disabled="!showingActive || Boolean(detail.error.value)" />
+            <Button :variant="selectedRows.length || route.query.exportJob ? 'outline' : 'default'" size="sm" :disabled="!canSupplement" @click="appending = true">
               <Plus aria-hidden="true" />追加原件与行
             </Button>
           </div>
@@ -411,6 +412,15 @@ useHead({ title: '线索名单' })
                 <Download class="size-3.5" aria-hidden="true" />下载当前原件
               </a>
             </Button>
+            <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
+            <div class="ml-auto flex flex-wrap items-center gap-1.5">
+              <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+              </Button>
+              <Button :variant="route.query.exportJob ? 'outline' : 'default'" size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
+                <Plus aria-hidden="true" />追加原件与行
+              </Button>
+            </div>
           </template>
         </div>
         <LeadActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
@@ -431,30 +441,18 @@ useHead({ title: '线索名单' })
             </Button>
           </div>
         </div>
-        <div v-else-if="displayed" class="flex min-w-0 flex-wrap items-center gap-2">
-          <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
-          <div class="flex w-full items-center justify-between gap-2 sm:ml-auto sm:w-auto">
-            <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-              {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-            </Button>
-            <Button size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
-              <Plus aria-hidden="true" />追加原件与行
-            </Button>
-          </div>
-        </div>
-
         <LeadListRegistration v-if="displayed && appending && catalog.data.value" :key="displayed.id" v-model:open="appending"
           :version="displayed" :catalog="catalog.data.value" :identity-counts="identityCounts" @registered="appended" />
       </template>
 
       <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
-      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="detail.error.value" :class="{ 'lead-retained-failure': displayed }" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
       <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
       <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
 
       <template v-if="displayed">
         <div v-if="visibleRows.length" ref="lead-rows" class="data-table-scroll" role="region" aria-label="名单企业" tabindex="0">
-          <Table class="data-table w-full" data-density="compact">
+          <Table class="data-table w-full">
             <TableHeader><TableRow>
               <TableHead scope="col" class="w-9 px-2 text-center sm:w-10 sm:px-3">
                 <Checkbox aria-label="全选本页未关联行" :model-value="pageSelection"
@@ -465,7 +463,7 @@ useHead({ title: '线索名单' })
                 </Checkbox>
               </TableHead>
               <TableHead v-for="field in rowColumns" :key="field" scope="col"
-                :class="{ 'sticky left-0 z-(--z-sticky-head) bg-(--surface-sunken)': field === 'name', 'text-right': field === 'rowNumber', 'text-center': field === 'linked' }"
+                :class="{ 'sticky left-0 z-(--z-sticky-head) border-r border-(--border-secondary) bg-(--surface-sunken)': field === 'name', 'text-right': field === 'rowNumber', 'text-center': field === 'linked' }"
                 :aria-sort="displayedSorts[0]?.field === field ? (displayedSorts[0].direction === 'asc' ? 'ascending' : 'descending') : undefined">
                 <span v-if="field === 'source'">{{ rowLabels[field] }}</span>
                 <LeadSortHeading v-else :field="field" :label="rowLabels[field]" :rules="displayedSorts"
@@ -481,7 +479,7 @@ useHead({ title: '线索名单' })
                     @update:model-value="selectRows([item], $event === true)" />
                 </TableCell>
                 <TableCell v-for="field in rowColumns" :key="field"
-                  :class="{ 'sticky left-0 z-(--z-sticky-cell) w-28 max-w-36 bg-card whitespace-normal wrap-anywhere sm:max-w-64': field === 'name',
+                  :class="{ 'table-sticky-action-cell left-0 right-auto w-28 max-w-36 whitespace-normal wrap-anywhere shadow-[inset_-1px_0_0_var(--border-secondary)] sm:max-w-64': field === 'name',
                     'text-right tabular-nums': field === 'rowNumber', 'text-center': field === 'linked', 'whitespace-normal wrap-anywhere': field === 'note' }">
                   <div v-if="field === 'name'" class="flex min-w-20 flex-wrap items-center gap-1.5">
                     <span class="font-medium text-foreground">{{ item.name }}</span>
@@ -526,3 +524,31 @@ useHead({ title: '线索名单' })
     />
   </WorkspacePage>
 </template>
+
+<style scoped>
+@media (width < 40rem) {
+  .lead-retained-failure {
+    padding: 0.375rem 0.5rem;
+  }
+  .lead-retained-failure :deep(> div) {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.125rem 0.5rem;
+  }
+  .lead-retained-failure :deep(> div > svg) {
+    display: none;
+  }
+  .lead-retained-failure :deep(> div > div) {
+    display: contents;
+  }
+  .lead-retained-failure :deep(p + p) {
+    grid-column: 1 / -1;
+    margin: 0;
+    line-height: 1rem;
+  }
+  .lead-retained-failure :deep(button) {
+    grid-area: 1 / 2;
+  }
+}
+</style>

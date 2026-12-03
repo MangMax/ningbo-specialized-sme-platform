@@ -287,3 +287,15 @@ it('offers only applicable columns for a single-original version', async () => {
     expect(dialog.querySelector('[role="checkbox"][aria-label="来源原件"]')).toBeNull()
   } finally { view.unmount() }
 })
+
+it('expands all active sort levels without changing the sorted catalog', async () => {
+  const { view, ids } = await render('/lead-lists?catalogSort=channel:asc,listType:asc,series:desc')
+  try {
+    const before = ids()
+    const expand = view.get('button[aria-label="展开全部 3 级排序"]')
+    await expand.trigger('click')
+    expect(expand.attributes('aria-expanded')).toBe('true')
+    expect(view.get('[aria-label="已应用的排序"]').text()).toContain('3. 名单降序')
+    expect(ids()).toEqual(before)
+  } finally { view.unmount() }
+})
