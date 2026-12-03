@@ -14,7 +14,7 @@ defineRouteMeta({ openAPI: {
     { name: 'kind', in: 'query', schema: { type: 'string', enum: ['exact', 'interval', 'missing', 'unavailable'] } },
     { name: 'min', in: 'query', description: '已采用值下限（含），指定指标，金额以万元计，区间须整体满足。', schema: { type: 'string' } },
     { name: 'max', in: 'query', description: '已采用值上限（含），指定指标，金额以万元计，区间须整体满足。', schema: { type: 'string' } },
-    { name: 'sort', in: 'query', description: '按优先级排列 field:asc/desc，以逗号分隔。字段 name、metric、year、basis、amount；空值最后。', schema: { type: 'string' } },
+    { name: 'sort', in: 'query', description: '按优先级排列 field:asc/desc，以逗号分隔。字段 name、metric、year、basis、amount；空值最后；按 amount 排序必须指定 metric。', schema: { type: 'string' } },
     { name: 'basis', in: 'query', schema: { type: 'string' } },
     {
       "in": "query",

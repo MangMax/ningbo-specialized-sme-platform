@@ -15,10 +15,14 @@ import { displayRevenue, type AdoptedRevenue, type IndicatorScope } from '../../
 import { metricLabels } from '../../lib/metrics'
 
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
-import TableSortSettings from '#core/app/components/TableSortSettings.vue'
+import TableSortRules from '#core/app/components/TableSortRules.vue'
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import ModalDialog from '#core/app/components/ModalDialog.vue'
+import { ListOrdered } from '@lucide/vue'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import { describeTableSort, encodeTableSort, readTableSort, type TableSort } from '#core/lib/table-sort'
+import { describeTableSort, encodeTableSort, readTableSort, primaryAriaSort, toggleTableSort, type TableSort } from '#core/lib/table-sort'
 import { indicatorColumns, columnLabels, filterChips, type IndicatorFilters, type IndicatorColumn } from '../../lib/adopted-list'
 import AdoptedIndicatorFilters from '../components/AdoptedIndicatorFilters.vue'
 
@@ -31,16 +35,29 @@ const page = ref(1)
 const limit = ref(25)
 const total = ref(0)
 const filters = ref<IndicatorFilters>({})
-const sorts = ref<TableSort[]>([])
+const sorts = ref<TableSort<IndicatorColumn>[]>([])
 const { user, order, hidden, visible, configure, selectUser, reset } = useTableColumns('economic-indicators', indicatorColumns, ['name', 'amount'])
 const chips = computed(() => filterChips(filters.value))
-const sortChips = computed(() => sorts.value.map((r, i) => ({ key: r.field, label: (i + 1) + '. ' + columnLabels[r.field as IndicatorColumn] + (r.direction === 'asc' ? '升序' : '降序') })))
+const sortOpen = ref(false)
+const draftSorts = ref<TableSort<IndicatorColumn>[]>([])
+const sortFields = computed(() => indicatorColumns.filter(f => f !== 'amount' || filters.value.metric))
+function editSort() {
+  draftSorts.value = sorts.value.map(r => ({ ...r }))
+  sortOpen.value = true
+}
+function applySort() {
+  if (encodeTableSort(draftSorts.value) !== encodeTableSort(sorts.value)) sorts.value = draftSorts.value
+  sortOpen.value = false
+}
+function applyFilters(next: IndicatorFilters) {
+  if (!next.metric && sorts.value.some(r => r.field === 'amount')) sorts.value = sorts.value.filter(r => r.field !== 'amount')
+  filters.value = next
+}
 const query = (page: number, limit: number) => ({ ...filters.value, sort: encodeTableSort(sorts.value), page, limit })
 let attempt = 0
 let requested = query(1, 25)
 const displayed = ref<typeof requested>()
-const displayedSorts = computed(() => new Map(readTableSort(displayed.value?.sort, indicatorColumns)
-  .map((r, i) => [r.field, { text: String(i + 1) + (r.direction === 'asc' ? '↑' : '↓'), aria: r.direction === 'asc' ? 'ascending' as const : 'descending' as const }])))
+const displayedSorts = computed(() => readTableSort(displayed.value?.sort, indicatorColumns))
 const priorDescription = computed(() => {
   const q = displayed.value
   if (!q) return undefined
@@ -70,11 +87,7 @@ watch([filters, sorts], () => refresh(1))
 function removeFilter(key: string) {
   const next = { ...filters.value, [key]: undefined }
   if (key === 'metric') next.min = next.max = undefined
-  filters.value = next
-}
-function toggleSort(field: IndicatorColumn) {
-  sorts.value = sorts.value.some(r => r.field === field) ? sorts.value.map(r =>
-    r.field === field ? { field, direction: r.direction === 'asc' ? 'desc' : 'asc' } : r) : [...sorts.value, { field, direction: 'asc' }]
+  applyFilters(next)
 }
 function cell(row: AdoptedRevenue, field: IndicatorColumn) {
   return field === 'metric' ? metricLabels[row.metric] : field === 'amount' ? displayRevenue(row) : row[field]
@@ -92,24 +105,29 @@ onMounted(refresh)
       <template #toolbar>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-medium">年度指标</h2>
-          <div class="flex flex-wrap gap-2"><AdoptedIndicatorFilters :filters="filters" @apply="filters = $event" />
-            <TableSortSettings v-model="sorts" :labels="columnLabels" />
-            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
-            <Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
-            <Button size="sm" @click="selecting = true">管理指标材料</Button>
+          <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div class="flex items-center gap-2"><AdoptedIndicatorFilters :filters="filters" @apply="applyFilters" />
+              <Button size="sm" variant="outline" @click="editSort"><ListOrdered />排序{{ sorts.length ? ' · ' + sorts.length : '' }}</Button>
+              <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
+            </div>
+            <div class="flex items-center gap-2"><Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
+              <Button size="sm" @click="selecting = true">管理指标材料</Button></div>
           </div>
         </div>
-        <ActiveFilterBar compact :items="chips" @remove="removeFilter" @clear="filters = {}" />
-        <ActiveFilterBar compact aria-label="已应用排序" clear-label="清除排序" :items="sortChips" @remove="sorts = sorts.filter(r => r.field !== $event)" @clear="sorts = []" />
+        <ActiveFilterBar :items="chips" @remove="removeFilter" @clear="applyFilters({})" />
+        <TableActiveSorts v-model="sorts" :labels="columnLabels" />
       </template>
       <template #status><TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在读取指标…" />
         <TableFailureState v-if="failed" title="指标读取失败" :compact="!!displayed" :description="priorDescription" @retry="load(requested)" /></template>
       <div class="data-table-scroll">
         <Empty v-if="!loading && !failed && !rows.length"><EmptyTitle>{{ chips.length ? '未找到匹配的已采用指标' : '暂无已采用指标' }}</EmptyTitle>
-          <EmptyDescription>{{ chips.length ? '调整筛选条件后重新查询。' : '选择企业并录入材料后，可指定采用值。' }}</EmptyDescription></Empty>
+          <EmptyDescription>{{ chips.length ? '可清除条件，查看全部已采用指标。' : '选择企业并录入材料后，可指定采用值。' }}</EmptyDescription>
+          <Button v-if="chips.length" variant="outline" size="sm" @click="applyFilters({})">清除筛选条件</Button></Empty>
         <Table v-if="rows.length" class="data-table hidden sm:table"><TableHeader><TableRow>
-          <TableHead v-for="field in visible" :key="field" :aria-sort="displayedSorts.get(field)?.aria"><button type="button" class="inline-flex items-center gap-1" @click="toggleSort(field)">{{ columnLabels[field] }}
-            <span v-if="displayedSorts.has(field)" class="text-xs">{{ displayedSorts.get(field)?.text }}</span></button></TableHead>
+          <TableHead v-for="field in visible" :key="field" :aria-sort="primaryAriaSort(displayedSorts, field)">
+            <TableSortHeading v-if="sortFields.includes(field)" :field="field" :label="columnLabels[field]" :rules="displayedSorts" @sort="sorts = toggleTableSort(sorts, field)" />
+            <span v-else>{{ columnLabels[field] }}</span>
+          </TableHead>
         </TableRow></TableHeader>
           <TableBody><TableRow v-for="row in rows" :key="row.valueId"><TableCell v-for="field in visible" :key="field">
             <Button v-if="field === 'amount'" size="sm" variant="link" class="h-auto px-0" @click="open(row, row.name)" :aria-label="displayRevenue(row) + '，查看材料'">{{ displayRevenue(row) }}</Button>
@@ -126,6 +144,11 @@ onMounted(refresh)
       </div>
       <template #footer><TablePagination v-if="total" in-card unit="条" :page="page" :total="total" :page-size="limit" :max-page-size="100" :loading="loading" @update:page="refresh($event)" @update:page-size="refresh(1, $event)" /></template>
     </DataTableCard>
+    <ModalDialog v-model:open="sortOpen" title="排序优先级">
+      <p v-if="!filters.metric" class="mb-3 text-sm text-muted-foreground">选择单项指标后可按采用值排序。</p>
+      <TableSortRules v-model="draftSorts" :fields="sortFields" :labels="columnLabels" />
+      <template #footer><Button variant="outline" @click="sortOpen = false">取消</Button><Button @click="applySort">应用排序</Button></template>
+    </ModalDialog>
     <EconomicIndicatorScope v-if="selecting" @close="selecting = false" @select="open" />
     <EconomicIndicatorMaterials v-if="detail" :scope="detail.scope" :name="detail.name" @close="detail = undefined" @adopted="refresh" />
   </WorkspacePage>
