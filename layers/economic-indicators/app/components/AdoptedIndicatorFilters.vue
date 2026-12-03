@@ -30,7 +30,7 @@ function apply() {
 </script>
 
 <template>
-  <Button size="sm" variant="outline" @click="edit"><SlidersHorizontal />筛选</Button>
+  <Button size="sm" variant="outline" @click="edit"><SlidersHorizontal aria-hidden="true" />筛选</Button>
   <ModalDialog v-model:open="open" title="筛选已采用指标">
     <form id="adopted-filter-form" @submit.prevent="apply">
       <FieldGroup class="grid gap-3 sm:grid-cols-2">

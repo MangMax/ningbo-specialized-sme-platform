@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { FileDown } from '@lucide/vue'
 import { encodeTableSort, describeTableSort, primaryAriaSort, readTableSort, toggleTableSort } from '#core/lib/table-sort'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
@@ -48,22 +48,40 @@ async function load() {
 watch(target, load, { immediate: true })
 const exporting = ref(false)
 const exportFailed = ref(false)
+let exportRequest: AbortController | undefined
+function invalidateExport() {
+  exportRequest?.abort()
+  exportRequest = undefined
+  exportFailed.value = false
+  exporting.value = false
+}
+watch([target, displayed, () => visible.value.join(',')], invalidateExport, { flush: 'sync' })
+onBeforeUnmount(invalidateExport)
 async function download() {
-  if (!displayed.value || exporting.value) return
+  if (!displayed.value || loading.value || exporting.value) return
   const { page: _page, limit: _limit, ...filters } = displayed.value.query
   const query = { ...filters, asOf: displayed.value.result.asOf, columns: visible.value.join(',') }
+  const controller = new AbortController()
+  exportRequest = controller
   exporting.value = true
-  exportFailed.value = false
   try {
-    const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0 })
+    const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0, signal: controller.signal })
+    if (controller.signal.aborted) return
+    exportFailed.value = false
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
     link.download = '企业综合查询-' + query.year + '.xlsx'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch { exportFailed.value = true }
-  finally { exporting.value = false }
+  } catch {
+    if (!controller.signal.aborted) exportFailed.value = true
+  } finally {
+    if (exportRequest === controller) {
+      exporting.value = false
+      exportRequest = undefined
+    }
+  }
 }
 function apply(next: PanoramaConditions) {
   conditions.value = next
@@ -107,13 +125,14 @@ function clearFilters() {
         <div class="flex flex-wrap items-center gap-2">
             <PanoramaFilters :conditions="conditions" @apply="apply" />
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
-            <Button size="sm" variant="outline" class="sm:ml-auto" :disabled="!displayed || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" class="sm:ml-auto" :disabled="!displayed || loading || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
         </div>
         <ActiveFilterBar compact :items="chips" @remove="apply({ ...conditions, [$event]: undefined })" @clear="clearFilters" />
         <TableActiveSorts v-model="sorts" :labels="labels" />
       </template>
       <template #status>
-        <TableFailureState v-if="exportFailed" title="导出失败" compact @retry="download" />
+        <TableFailureState v-if="exportFailed" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
+          description="查询结果和列顺序已保留。" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
         <p v-if="displayed" class="border-b px-4 py-2 text-sm text-muted-foreground"><template v-if="!error">{{ displayed.query.year }} 年 · {{ displayed.query.basis }} · </template>命中 {{ displayed.result.total }} 家<span v-if="displayed.query.revenueMin !== undefined"> · 营收区间无法确定 {{ displayed.result.uncertain }} 家</span></p>

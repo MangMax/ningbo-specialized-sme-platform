@@ -32,6 +32,7 @@ export interface WorkbookItem extends WorkbookCell {
   year: number | null
   unit: string
   issue: string
+  conflict: boolean
   current: IndicatorValue | null
 }
 export interface WorkbookPreview {

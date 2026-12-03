@@ -256,7 +256,7 @@ useHead({ title: '线索名单' })
       @register="registration = true" @retry="catalog.refetch()"
     />
     <DataTableCard v-if="activeVersion" filter-scroll toolbar-label="名单版本工具栏"
-      :toolbar-class="['gap-1.5 max-sm:p-2 sm:max-h-none sm:overflow-visible sm:gap-2', selectedRows.length ? 'max-sm:max-h-[30dvh]' : 'max-sm:max-h-[36dvh]']">
+      toolbar-class="gap-1.5 max-sm:max-h-[36dvh] max-sm:p-2 sm:max-h-none sm:overflow-visible sm:gap-2">
       <template #status>
         <TableLoadingStatus kind="ledger" :loading="detail.isLoading.value" label="正在读取名单…" />
       </template>
@@ -437,7 +437,7 @@ useHead({ title: '线索名单' })
         class="flex shrink-0 flex-wrap items-center gap-1.5 border-b bg-accent/70 px-2 py-1.5 sm:px-4">
         <span role="status" class="text-xs font-medium tabular-nums">
           已选 {{ selectedRows.length }} 行
-          <span v-if="unlinkedCount > batchLimit" class="block font-normal text-muted-foreground sm:inline">每批最多 {{ batchLimit }} 行</span>
+          <span v-if="unlinkedCount > batchLimit" class="block font-normal text-muted-foreground sm:inline"><span aria-hidden="true" class="hidden sm:inline"> · </span>每批最多 {{ batchLimit }} 行</span>
         </span>
         <Button variant="ghost" size="sm" class="h-7 px-2 text-xs" :disabled="submitting" @click="selection.clear()">清除选择</Button>
         <Button class="ml-auto" size="sm" :disabled="!canSupplement" @click="openSupplement(selectedRows)">
@@ -523,9 +523,3 @@ useHead({ title: '线索名单' })
     />
   </WorkspacePage>
 </template>
-
-<style scoped>
-tr[data-state='selected'] > .table-sticky-action-cell {
-  background-color: color-mix(in oklch, var(--primary) 6%, var(--card));
-}
-</style>
