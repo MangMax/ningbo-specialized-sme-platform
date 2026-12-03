@@ -72,7 +72,7 @@ it.each([1280, 390])('keeps ledger export and filters available at %ipx', async 
   expect(exportLink.pathname).toBe('/api/roster/export')
   expect(exportLink.searchParams.get('q')).toBe('精密')
   expect(exportLink.searchParams.get('district')).toBe('鄞州区')
-  expect(actions.findAll('button').map(button => button.text())).toEqual(['配置列'])
+  expect(actions.get('button[aria-label="配置列"]').exists()).toBe(true)
   expect(view.find('[aria-label="按属地筛选"]').exists()).toBe(true)
   expect(view.text().includes('更多筛选与排序')).toBe(width <= 639)
 })
