@@ -63,6 +63,10 @@ it.each([false, true])('retains new-filter source identity and detail return par
   const {wrapper,router}=await setup(source, query => query.validYear === '2028', narrow)
   await router.replace({path:'/current-enterprises',query:{titleCode:'specialized_sme',recognitionFrom:'2023-01-01',recognitionTo:'2023-12-31',validYear:'2028',maintenanceYear:'2025',maintenanceBatch:'1'}})
   await flushPromises()
+  const failure = wrapper.get('[data-testid="table-failure-state"]')
+  expect(failure.attributes('aria-live')).toBe('polite')
+  expect(failure.attributes('aria-busy')).toBe('false')
+  if (narrow) expect(failure.get('summary').text()).toContain('保留第 2 页')
   expect(wrapper.text()).toContain('当前显示：专精特新中小企业；有效企业；认定时间：2024-01-01 至 2024-12-31；有效年份：2027；维护年份：2023 第 2 批')
   expect(wrapper.text()).toContain('请求目标：专精特新中小企业；有效企业；认定时间：2023-01-01 至 2023-12-31；有效年份：2028；维护年份：2025 第 1 批')
   const href=wrapper.get('[data-testid="current-enterprise-card"] a').attributes('href')!
@@ -131,8 +135,8 @@ it('keeps current eligibility distinct from unverified validity and maintenance 
 })
 
 it('discloses mobile filters, applies date and option URLs, keeps chips on collapse and restores route before reset', async () => {
-  const { wrapper, router, calls } = await setup({}, undefined, true)
-  const advanced = () => wrapper.findAll('button').find(button => button.text().startsWith('高级筛选与排序'))!
+  const { wrapper, router, calls } = await setup({ sort: 'name_asc' }, undefined, true)
+  const advanced = () => wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!
   expect(advanced().attributes('aria-expanded')).toBe('false')
   expect(advanced().text()).toContain('已选 0 项')
   expect(wrapper.find('[aria-label="按有效年份筛选"]').exists()).toBe(false)
@@ -143,14 +147,13 @@ it('discloses mobile filters, applies date and option URLs, keeps chips on colla
   await advanced().trigger('click'); await flushPromises()
   expect(advanced().attributes('aria-expanded')).toBe('true')
   expect(wrapper.findAll('[aria-label^="按"]').length).toBe(4)
-  expect(wrapper.get('[aria-label="排序方式"]').text()).toBe('排序：稳定企业标识')
+  expect(wrapper.find('[aria-label="排序方式"]').exists()).toBe(false)
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按有效年份筛选"]').exists())!.vm.$emit('update:modelValue', '2027')
   await flushPromises()
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护年份筛选"]').exists())!.vm.$emit('update:modelValue', '2023')
   await flushPromises()
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护批次筛选"]').exists())!.vm.$emit('update:modelValue', '2')
   await flushPromises()
-  wrapper.findAllComponents(Select).find(select => select.find('[aria-label="排序方式"]').exists())!.vm.$emit('update:modelValue', 'name_asc')
   const pickers = wrapper.findAllComponents(DatePicker)
   pickers[0]!.vm.$emit('update:modelValue', '2024-01-01')
   pickers[1]!.vm.$emit('update:modelValue', '2024-12-31')
@@ -211,7 +214,7 @@ it.each([['little_giant', '小巨人', false], ['specialized_sme', '专精特新
 it.each([false, true])('hides empty year and batch filters and redundant success descriptions (narrow=%s)', async narrow => {
   const { wrapper } = await setup({}, undefined, narrow, false)
   if (narrow) {
-    await wrapper.findAll('button').find(button => button.text().startsWith('高级筛选与排序'))!.trigger('click')
+    await wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!.trigger('click')
     await flushPromises()
   }
   for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(wrapper.find(`[aria-label="${label}"]`).exists()).toBe(false)

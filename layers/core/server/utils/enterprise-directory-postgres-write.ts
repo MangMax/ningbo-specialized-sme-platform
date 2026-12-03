@@ -132,7 +132,7 @@ export async function createReviewedEnterprise(tx: Transaction, fields: Enterpri
     ? await matchingUsccExists(tx, uscc)
     : (await tx.select({ id: enterprise.id }).from(enterprise).where(eq(enterprise.nameNorm, name)).limit(1)).length > 0
   if (exists) {
-    conflict('existing_subject', 'A matching identity already exists; confirm an enterprise ID')
+    conflict('existing_subject', '已找到匹配企业，请先确认并选择企业，再提交。')
   }
   const [inserted] = await tx.insert(enterprise).values({
     name: fields.name, nameNorm: name, usccNorm: uscc, qualityFlags: JSON.stringify(uscc ? [] : ['uscc_missing']),
