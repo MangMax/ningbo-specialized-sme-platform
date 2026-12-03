@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { defineComponent, nextTick } from 'vue'
 import { expect, it } from 'vitest'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 
 it('restores visible column order independently for each local user and table', async () => {
   const fields = ['name', 'district', 'address'] as const
@@ -30,4 +31,33 @@ it('restores visible column order independently for each local user and table', 
   reopened.vm.reset()
   expect(reopened.vm.visible).toEqual(fields)
   reopened.unmount()
+})
+
+it('keeps keyboard focus on the moved column at an edge and commits a pending user on completion', async () => {
+  const view = mount(defineComponent({
+    components: { TableColumnSettings },
+    setup() {
+      const columns = useTableColumns('keyboard', ['a', 'b'] as const)
+      return { ...columns, labels: { a: '甲列', b: '乙列' } }
+    },
+    template: `<TableColumnSettings v-bind="{ user, order, hidden, labels }"
+      @configure="configure" @select-user="selectUser" @reset="reset" />`,
+  }), { attachTo: document.body, global: { stubs: {
+    ModalDialog: { props: ['open'], template: '<div v-if="open"><slot /><slot name="footer" /></div>' },
+  } } })
+  try {
+    await view.get('button').trigger('click')
+    const up = view.get<HTMLButtonElement>('[aria-label="上移乙列"]')
+    up.element.focus()
+    await up.trigger('click')
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('下移乙列')
+    const input = view.get('input:not([type=checkbox])')
+    await input.setValue('核验使用者')
+    const done = view.findAll('button').find(button => button.text().includes('完成'))!
+    await done.trigger('click')
+    expect(view.vm.user).toBe('核验使用者')
+    expect(view.vm.visible).toEqual(['a', 'b'])
+  } finally {
+    view.unmount()
+  }
 })
