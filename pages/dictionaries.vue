@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import { primaryAriaSort, toggleTableSort } from '#core/lib/table-sort'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useQuery, useQueryCache } from '@pinia/colada'
@@ -121,7 +124,7 @@ const ordered = computed(() => {
 const visible = computed(() => ordered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 
 const currentPage = computed(() => list.data.value && ({
-  kind: active.value, label: label.value, columns: columns.value, labels: columnLabels.value,
+  kind: active.value, sorts: sorts.value, label: label.value, columns: columns.value, labels: columnLabels.value,
   rows: visible.value, editable: editable.value, page: page.value, pageSize: pageSize.value, total: filtered.value.length,
 }))
 const previousPage = shallowRef<typeof currentPage.value>()
@@ -207,6 +210,7 @@ useHead({ title: '字典管理' })
               @configure="configure" @select-user="selectUser" @reset="reset" />
             <span v-if="saved" role="status" class="text-sm">{{ saved }}</span>
           </div>
+          <TableActiveSorts v-model="sorts" :labels="columnLabels" />
         </template>
 
         <template #status>
@@ -221,7 +225,11 @@ useHead({ title: '字典管理' })
             <TableCaption class="sr-only">{{ displayed.label }}</TableCaption>
             <TableHeader>
               <TableRow>
-                <TableHead v-for="field in displayed.columns" :key="field" scope="col">{{ displayed.labels[field] }}</TableHead>
+                <TableHead v-for="field in displayed.columns" :key="field" scope="col"
+                  :class="{ 'w-1/4': field !== 'name' }" :aria-sort="primaryAriaSort(displayed.sorts, field)">
+                  <TableSortHeading :field="field" :label="displayed.labels[field]!" :rules="displayed.sorts" :disabled="retainedOtherKind"
+                    @sort="sorts = toggleTableSort(sorts, field)" />
+                </TableHead>
                 <TableHead v-if="displayed.editable" scope="col" class="w-24 text-right">操作</TableHead>
               </TableRow>
             </TableHeader>

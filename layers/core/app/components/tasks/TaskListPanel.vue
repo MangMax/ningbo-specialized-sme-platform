@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import { primaryAriaSort, toggleTableSort } from '#core/lib/table-sort'
+import type { TableSort } from '#core/lib/table-sort'
+import TableSortSettings from '../TableSortSettings.vue'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { computed } from 'vue'
@@ -15,6 +20,9 @@ import TablePagination from '../TablePagination.vue'
 import TaskProgress from './TaskProgress.vue'
 
 defineProps<{
+  sorts: TableSort[]
+  displayedSorts: TableSort[]
+  sortLabels: Record<string, string>
   rows: TaskSummary[]
   data?: TaskList | null
   page: number
@@ -27,6 +35,7 @@ defineProps<{
 }>()
 
 defineEmits<{
+  sort: [rules: TableSort[]]
   reload: []
   openDetail: [id: string]
   page: [page: number]
@@ -56,7 +65,11 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
   <DataTableCard filter-scroll toolbar-label="任务列表筛选与操作">
     <template #toolbar>
       <slot name="toolbar" />
-      <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
+      <div class="flex flex-wrap items-center gap-2">
+        <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="$emit('sort', $event)" />
+        <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
+      </div>
+      <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="$emit('sort', $event)" />
     </template>
 
     <TableLoadingStatus :loading="loading" kind="files" label="正在读取后台任务…" />
@@ -65,7 +78,10 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
     <!-- 桌面：表格；窄屏：同一份数据的摘要，状态与操作不必横向滚动 -->
     <div class="data-table-scroll" :class="customColumns ? 'block' : 'hidden sm:block'">
       <Table class="data-table">
-        <TableHeader><TableRow><TableHead v-for="field in visible" :key="field">{{ columnLabels[field] }}</TableHead><TableHead class="table-sticky-action-head w-12 text-right"><span class="sr-only">详情</span></TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead v-for="field in visible" :key="field" :aria-sort="primaryAriaSort(displayedSorts, field)">
+          <TableSortHeading v-if="field in sortLabels" :field="field" :label="columnLabels[field]!" :rules="displayedSorts" @sort="$emit('sort', toggleTableSort(sorts, field))" />
+          <template v-else>{{ columnLabels[field] }}</template>
+        </TableHead><TableHead class="table-sticky-action-head w-12 text-right"><span class="sr-only">详情</span></TableHead></TableRow></TableHeader>
         <TableBody>
           <TableRow v-for="row in rows" :key="row.id" :data-task-row="row.id">
             <template v-for="field in visible" :key="field">
