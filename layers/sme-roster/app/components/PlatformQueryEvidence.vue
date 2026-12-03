@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { PLATFORM_INTERFACES, PLATFORM_RDJBS } from '#sme-roster/lib/labels'
 import type { PlatformQueriesResult, PlatformQueryRow } from '#sme-roster/lib/platform/read'
-import { platformFailureForDisplay, platformFieldValue, platformPresentationFields } from '#sme-roster/lib/roster/platform-records'
+import { platformFieldValue, platformPresentationFields } from '#sme-roster/lib/roster/platform-records'
 import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import RosterPlatformQueryProvenance from './PlatformQueryProvenance.vue'
@@ -35,10 +35,9 @@ async function load() {
       return
     }
     detail.value = row
-  } catch (cause) {
+  } catch {
     if (!controller.signal.aborted) {
-      const message = cause instanceof Error ? cause.message : String(cause)
-      error.value = platformFailureForDisplay(message) ?? '暂时无法读取查询记录。'
+      error.value = '暂时无法读取查询记录，请重新加载。'
     }
   } finally {
     pending.value = false
