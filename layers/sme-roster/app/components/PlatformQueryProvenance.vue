@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { PLATFORM_QUERY_STATUSES, PLATFORM_RDJBS } from '#sme-roster/lib/labels'
 import { formatFetchTime } from '#sme-roster/lib/reconcile-time'
-import { platformFailureForDisplay } from '#sme-roster/lib/roster/platform-records'
+import { platformFailureForDisplay, platformQuerySubject } from '#sme-roster/lib/roster/platform-records'
 import type { PlatformQueryRow } from '#sme-roster/lib/platform/read'
 import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
 type DisplayQuery = Pick<PlatformQueryRow['query'], 'id' | 'interface' | 'queryKey' | 'rdjb' | 'queriedAt' | 'status' | 'failureReason' | 'relationCount' | 'collectionEvidence'>
@@ -55,7 +55,7 @@ const history = computed(() => [...props.queries].sort((a,b) => b.queriedAt.loca
         </template>
         <template v-else>
           <p>查询称号：{{ item.query.rdjb.split(',').map(title).join('、') }}</p>
-          <p class="text-muted-foreground">历史记录未保留完整查询条件与页范围，完整性未知。查询键：{{ item.query.queryKey }}</p>
+          <p class="text-muted-foreground">历史记录未保留完整查询条件与页范围，完整性未知。查询对象：{{ platformQuerySubject(item.query.queryKey) }}</p>
         </template>
         <p v-for="(failure,index) in item.failures" :key="failure" class="text-destructive mt-1"><span v-if="item.failures.length > 1">原因 {{ index + 1 }}：</span>{{ failure }}</p>
       </article>
