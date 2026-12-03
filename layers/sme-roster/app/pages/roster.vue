@@ -37,6 +37,10 @@ import RosterEnterpriseDrawer from '#sme-roster/app/components/EnterpriseDrawer.
 import RosterEnterpriseListTable, {
   type EnterpriseListRow,
 } from '#sme-roster/app/components/EnterpriseListTable.vue'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import RosterOrderPanel from '#sme-roster/app/components/RosterOrderPanel.vue'
+import { ledgerOrderFields, ledgerTableOrder, orderLabels, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
@@ -86,6 +90,14 @@ function readLedgerState(query: Parameters<typeof ledgerStateFromQuery>[0]): Led
   return ledgerStateFromQuery({ ...query, diffStatus: undefined })
 }
 const state = ref<LedgerState>(readLedgerState(route.query))
+const columns = ['name', 'title', 'uscc', 'district'] as const
+const columnLabels = { ...orderLabels, title: '称号 · 年份批次' }
+const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns('roster', columns, ['name'])
+const rules = computed({
+  get: () => ledgerTableOrder(state.value.sorts, state.value.sort),
+  set: value => { state.value = { ...state.value, sort: DEFAULT_SORT, sorts: writeOrder(value) || undefined } },
+})
+function sortColumn(field: typeof columns[number]) { rules.value = toggleOrder(rules.value, field) }
 const page = ref(positiveInt(route.query.page) ?? 1)
 const pageSize = ref(clampSize(positiveInt(route.query.pageSize) ?? 25))
 /** 抽屉里那家;**`null` = 抽屉关着**。地址栏参数沿用旧的 `expand`(同一件事的旧写法)。 */
@@ -105,10 +117,10 @@ watchDebounced(
 const DEFAULT_PAGE_SIZE = 25
 
 /** 页面状态 → 地址栏。只写**有值**的东西,免得分享出一串空参数。 */
-function toRouteQuery(expand = selected.value): Record<string, string> {
-  const q = ledgerListQuery(state.value)
-  if (page.value > 1) q.page = String(page.value)
-  if (pageSize.value !== DEFAULT_PAGE_SIZE) q.pageSize = String(pageSize.value)
+function toRouteQuery(expand = selected.value, filters = state.value, pageNumber = page.value, size = pageSize.value): Record<string, string> {
+  const q = ledgerListQuery(filters)
+  if (pageNumber > 1) q.page = String(pageNumber)
+  if (size !== DEFAULT_PAGE_SIZE) q.pageSize = String(size)
   if (expand != null) q.expand = String(expand)
   return q
 }
@@ -178,7 +190,7 @@ const listQuery = computed(() => ({
   page: page.value,
   pageSize: pageSize.value,
 }))
-type LedgerListQueryParams = typeof listQuery.value
+type LedgerListQueryParams = typeof listQuery.value & { sorts?: string; sort?: string }
 type LedgerListQueryResult = {
   rows: EnterpriseListRow[]
   counts: Counts
@@ -209,6 +221,7 @@ const {
   paginationDisabled,
   failureDescription,
 } = useRetainedQuerySnapshot<LedgerListQueryParams, LedgerListQueryResult>(data, isLoading, error, activeRequest)
+const displayedRules = computed(() => ledgerTableOrder(displayedResult.value?.request.params.sorts, displayedResult.value?.request.params.sort))
 const rows = computed<EnterpriseListRow[]>(() => displayedResult.value?.rows ?? [])
 const returnRowsReady = computed(() => !isLoading.value && (displayedResult.value?.request.key === activeRequestKey.value || error.value != null))
 useEvidencePreviewScrollRestore(returnRowsReady)
@@ -241,8 +254,11 @@ function setPage(n: number) {
 async function selectRow(id: number, trigger: HTMLButtonElement | null) {
   if (id === selected.value) return
   drawerReturnFocusTarget.value = trigger
-  const base = { path: route.path, query: toRouteQuery(null), hash: route.hash }
-  const destination = { ...base, query: toRouteQuery(id) }
+  const request = displayedResult.value?.request
+  if (!request) return
+  const query = toRouteQuery(null, readLedgerState(request.params), request.page, request.pageSize)
+  const base = { path: route.path, query, hash: route.hash }
+  const destination = { ...base, query: { ...query, expand: String(id) } }
   if (selected.value != null) {
     await router.replace(destination)
     return
@@ -383,7 +399,7 @@ const filtered = computed(() => activeFilters.value.length > 0)
 
 function clearFilters() {
   search.value = ''
-  state.value = { ...EMPTY_LEDGER_STATE }
+  state.value = { ...EMPTY_LEDGER_STATE, sort: state.value.sort, sorts: state.value.sorts }
 }
 
 const exportUrl = computed(() => ledgerExportUrl(state.value))
@@ -428,7 +444,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
         summary-prefix="首次认定"
         class="w-32 shadow-none"
       />
-      <Select v-model="sortModel">
+      <Select v-if="!state.sorts" v-model="sortModel">
         <SelectTrigger
           size="sm"
           class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-32 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
@@ -486,6 +502,8 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
             <ReuseAdvancedFilters v-if="!isNarrow" />
           </div>
           <div class="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="企业列表操作">
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+            @configure="configure" @reset="reset" @select-user="selectUser" />
             <Button as-child variant="outline" size="sm">
               <a :href="exportUrl"><ExternalLink class="size-3.5" aria-hidden="true" />{{ LEDGER_EXPORT_LABEL }}</a>
             </Button>
@@ -495,6 +513,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
           <div class="flex flex-wrap items-center gap-2"><ReuseAdvancedFilters /></div>
         </DisclosurePanel>
 
+        <RosterOrderPanel v-model="rules" :fields="ledgerOrderFields" />
         <ActiveFilterBar :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
       </template>
 
@@ -502,6 +521,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
       <TableFailureState v-if="error" title="企业列表暂时无法加载" :compact="!!displayedResult" :pending="isLoading" :description="failureDescription" @retry="retry" />
       <RosterEnterpriseListTable
         v-if="!error || displayedResult"
+        :columns="visible" :rules="displayedRules" @sort="sortColumn"
         :rows="rows"
         :loading="isLoading"
         :has-error="!!error && !displayedResult"

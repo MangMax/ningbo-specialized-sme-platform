@@ -1,3 +1,4 @@
+import { readOrder, ledgerOrderFields } from './table-order'
 import { parseCsvQuery } from '../../../core/lib/csv'
 import {
   DEFAULT_ROSTER_ENTERPRISE_SORT,
@@ -25,6 +26,7 @@ export interface LedgerState {
   /** 差异状态(RL-20);`none` 表示「一条差异记录都没有」。 */
   diffStatus: string[]
   /** 排序(RL-20)。 */
+  sorts?: string
   sort: RosterEnterpriseSort
 }
 
@@ -83,6 +85,7 @@ export function ledgerStateFromQuery(query: Record<string, unknown>): LedgerStat
     // 一个手改坏的 `?sort=…` 该把页面照常渲染出来,不该把整页打成错误;
     // 读接口那一侧仍然对未知取值给 400(`parseRosterEnterpriseQuery`),那是给
     // 程序调用者的守卫,不是给地址栏的。
+    ...(readOrder(query.sorts, ledgerOrderFields) ? { sorts: String(query.sorts) } : {}),
     sort: sortOf(query[SORT_PARAM]),
   }
 }
@@ -105,6 +108,7 @@ export function ledgerQueryFromState(state: LedgerState): Record<string, string>
       p[key] = value
     }
   }
+  if (state.sorts) p.sorts = state.sorts
   if (state.sort !== DEFAULT_SORT) p[SORT_PARAM] = state.sort
   return p
 }
