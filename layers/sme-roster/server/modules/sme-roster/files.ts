@@ -10,7 +10,7 @@ import type { registeredSummary681 } from '../../utils/registered-declaration-su
 import { type FileCategoryServer, type FileRow } from '../../../../core/server/utils/file-store-contract'
 import manifest from '../../../manifest'
 import { rosterFileOpenApi } from './file-openapi'
-import { readPostgresRosterFileFields, rosterFilePostgresConstraint, rosterFilePostgresOrder } from '../../utils/roster-file-postgres'
+import { readPostgresRosterFileFields, rosterFilePostgresConstraint, rosterFilePostgresOrder, rosterFileSortColumns } from '../../utils/roster-file-postgres'
 
 const KINDS: readonly FileKind[] = KIND_ORDER as FileKind[]
 export const PARSE_STATES: readonly ParseState[] = PARSE_STATE_ORDER as ParseState[]
@@ -48,6 +48,7 @@ export const rosterFileServerCategory = {
   postgres: {
     readFields: readPostgresRosterFileFields,
     constraint: rosterFilePostgresConstraint,
+    sortColumns: rosterFileSortColumns,
     orderBy: rosterFilePostgresOrder,
     async countReferences(db, ids) {
       const rows = await db.select({ id: storedFile.id, count: count() }).from(storedFile)

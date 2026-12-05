@@ -1,14 +1,20 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { createReusableTemplate, debounceFilter, useMediaQuery, watchWithFilter } from '@vueuse/core'
 import { useQuery } from '@pinia/colada'
 import { ChevronRight, Search } from '@lucide/vue'
 import { CURRENT_STATUS_LABELS, type CurrentStatus } from '#sme-roster/lib/roster/current-status'
-import { CURRENT_ENTERPRISES_TITLE, TITLES } from '#sme-roster/lib/labels'
+import { CURRENT_ENTERPRISES_TITLE, TITLE_SHORT, TITLES } from '#sme-roster/lib/labels'
 import { CURRENT_TITLES, type CurrentTitle } from '#sme-roster/lib/roster/current-titles'
 import type { CurrentQualifiedRow as CurrentRow, CurrentQualifiedResult } from '#sme-roster/lib/roster/current-qualified-page'
 import { NINGBO_DISTRICTS, NINGBO_INDEPENDENT_ZONES } from '#sme-roster/lib/domain'
 import { captureQueryRequest, useRetainedQuerySnapshot } from '#core/app/composables/useRetainedQuerySnapshot'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
+import RosterColumnHead from '#sme-roster/app/components/RosterColumnHead.vue'
+import { currentOrderFields, currentTableOrder, orderLabels, describeOrder, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
@@ -18,10 +24,10 @@ import { Input } from '#core/app/components/ui/input'
 import { Label } from '#core/app/components/ui/label'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
 import { Skeleton } from '#core/app/components/ui/skeleton'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
+import { Table, TableBody, TableCell, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '#core/app/components/ui/tabs'
 import RosterCurrentQualificationTimeline from '#sme-roster/app/components/CurrentQualificationTimeline.vue'
-import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import RosterCurrentRosterExportEntry from '#sme-roster/app/components/CurrentRosterExportEntry.vue'
 import DatePicker from '#core/app/components/DatePicker.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
@@ -30,10 +36,19 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 
 const route = useRoute(), router = useRouter()
 const isNarrow = useMediaQuery('(max-width: 639px)')
-const advancedOpen = shallowRef(false)
 // Reuse the same controls in the desktop toolbar and mobile disclosure.
 const [DefineFilters, ReuseFilters] = createReusableTemplate()
 const [DefineDates, ReuseDates] = createReusableTemplate()
+const columns = ['name', 'uscc', 'district', 'history', 'detail'] as const
+const columnLabels = { name: '企业名称', uscc: '统一社会信用代码', district: '区县', history: '认定与复核', detail: '详情与出处' }
+const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns('current-enterprises', columns, ['name'])
+const rules = computed({
+  get: () => currentTableOrder(route.query.sorts, route.query.sort),
+  set: value => update({ sorts: writeOrder(value) || undefined, sort: undefined, page: undefined }),
+})
+function sortColumn(field: typeof columns[number]) {
+  if (field !== 'history' && field !== 'detail') rules.value = toggleOrder(rules.value, field)
+}
 const sortLabels = { id_asc: '稳定企业标识', name_asc: '企业名称升序', name_desc: '企业名称降序' }
 const one = (value: unknown) => typeof value === 'string' ? value : ''
 const positive = (value: unknown, fallback: number) => /^\d+$/.test(one(value)) && Number(one(value)) >= 1 ? Number(one(value)) : fallback
@@ -67,11 +82,10 @@ function update(changes: Record<string, string | undefined>) {
 }
 const titleModel = computed({ get: () => title.value, set: (value: string) => update({ titleCode: value, page: undefined }) })
 const districtModel = computed({ get: () => district.value || 'all', set: (value: string) => update({ district: value === 'all' ? undefined : value, page: undefined }) })
-const sortModel = computed({ get: () => sort.value, set: (value: string) => update({ sort: value === 'id_asc' ? undefined : value, page: undefined }) })
 const validYearModel = computed({ get: () => validYear.value || 'all', set: (value: string) => update({ validYear: value === 'all' ? undefined : value, page: undefined }) })
 const maintenanceYearModel = computed({ get: () => maintenanceYear.value || 'all', set: (value: string) => update({ maintenanceYear: value === 'all' ? undefined : value, maintenanceBatch: undefined, page: undefined }) })
 const maintenanceBatchModel = computed({ get: () => maintenanceBatch.value || 'all', set: (value: string) => update({ maintenanceBatch: value === 'all' ? undefined : value, page: undefined }) })
-const params = computed(() => ({ titleCode: title.value, status: status.value, q: q.value || undefined, district: district.value || undefined, recognitionFrom: recognitionFrom.value || undefined, recognitionTo: recognitionTo.value || undefined, validYear: validYear.value || undefined, maintenanceYear: maintenanceYear.value || undefined, maintenanceBatch: maintenanceBatch.value || undefined, sort: sort.value, page: page.value, pageSize: pageSize.value }))
+const params = computed(() => ({ titleCode: title.value, status: status.value, q: q.value || undefined, district: district.value || undefined, recognitionFrom: recognitionFrom.value || undefined, recognitionTo: recognitionTo.value || undefined, validYear: validYear.value || undefined, maintenanceYear: maintenanceYear.value || undefined, maintenanceBatch: maintenanceBatch.value || undefined, sort: sort.value, sorts: readOrder(route.query.sorts, currentOrderFields) ? one(route.query.sorts) : undefined, page: page.value, pageSize: pageSize.value }))
 const activeRequest = computed(() => captureQueryRequest('current-qualified', params.value))
 // Older responses may lack the additive extension; absence is not a pending census.
 type Result = Omit<CurrentQualifiedResult, 'responseVersion' | 'publishedPending'> & Partial<Pick<CurrentQualifiedResult, 'responseVersion' | 'publishedPending'>> & { request: typeof activeRequest.value }
@@ -87,6 +101,7 @@ const { data, isLoading, error, refetch } = useQuery<Result>({
   placeholderData: previous => previous,
 })
 const { displayed, paginationDisabled } = useRetainedQuerySnapshot(data, isLoading, error, activeRequest)
+const displayedRules = computed(() => currentTableOrder(displayed.value?.request.params.sorts, displayed.value?.request.params.sort))
 const rows = computed(() => displayed.value?.rows ?? [])
 const selectedAssessment = (row: CurrentRow) => row.qualificationAssessment?.titles.find(item => item.titleCode === displayed.value?.request.params.titleCode)
 const timelineAssessment = (row: CurrentRow) => {
@@ -111,7 +126,7 @@ function clearDate() { dateFrom.value=''; dateTo.value=''; update({ recognitionF
 function describeRequestParts(request: typeof activeRequest.value) {
   const p = request.params
   const filters = [CURRENT_STATUS_LABELS[p.status], p.q && `搜索：${p.q}`, p.district && `区县：${p.district}`, p.recognitionFrom && p.recognitionTo && `认定时间：${p.recognitionFrom} 至 ${p.recognitionTo}`, p.validYear && `有效年份：${p.validYear}`, p.maintenanceYear && `维护年份：${p.maintenanceYear}${p.maintenanceBatch ? ` 第 ${p.maintenanceBatch} 批` : ''}`].filter(Boolean)
-  return { scope: `${TITLES[p.titleCode]}；${filters.length ? filters.join('；') : '未设筛选'}`, order: `排序：${sortLabels[p.sort]}；第 ${p.page} 页，每页 ${p.pageSize} 家` }
+  return { scope: `${TITLES[p.titleCode]}；${filters.length ? filters.join('；') : '未设筛选'}`, order: `排序：${describeOrder(readOrder(p.sorts, currentOrderFields) ?? []) || sortLabels[p.sort]}；第 ${p.page} 页，每页 ${p.pageSize} 家` }
 }
 function describeRequest(request: typeof activeRequest.value) {
   const { scope, order } = describeRequestParts(request)
@@ -141,7 +156,6 @@ const filterItems = computed(() => activeFilters.value.map(({ key, label }) => (
 function removeFilter(key: string) {
   activeFilters.value.find((filter) => filter.key === key)?.clear()
 }
-const advancedFilterCount = computed(() => activeFilters.value.filter(filter => filter.key !== 'q' && filter.key !== 'status').length)
 function clearFilters() {
   search.value = ''
   dateFrom.value = ''
@@ -170,10 +184,6 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
         <SelectTrigger size="sm" class="bg-card w-36 shadow-none" aria-label="按维护批次筛选"><SelectValue placeholder="全部维护批次" /></SelectTrigger>
         <SelectContent><SelectGroup><SelectItem value="all">全部维护批次</SelectItem><SelectItem v-for="batch in batchOptions" :key="batch" :value="String(batch)">第 {{ batch }} 批</SelectItem></SelectGroup></SelectContent>
       </Select>
-      <Select v-model="sortModel">
-        <SelectTrigger size="sm" class="bg-card w-48 shadow-none" aria-label="排序方式"><SelectValue>排序：{{ sortLabels[sort] }}</SelectValue></SelectTrigger>
-        <SelectContent><SelectGroup><SelectItem value="id_asc">稳定企业标识</SelectItem><SelectItem value="name_asc">企业名称升序</SelectItem><SelectItem value="name_desc">企业名称降序</SelectItem></SelectGroup></SelectContent>
-      </Select>
     </DefineFilters>
     <DefineDates>
       <div class="flex flex-wrap items-end gap-2">
@@ -185,55 +195,64 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
       </div>
     </DefineDates>
 
-    <DataTableCard filter-scroll toolbar-label="名单查询条件">
+    <DataTableCard toolbar-class="max-sm:gap-1" filter-scroll toolbar-label="名单查询条件">
       <template #toolbar>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <Tabs v-model="titleModel" class="min-w-0">
-            <TabsList class="h-auto max-w-full flex-wrap">
-              <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" class="h-auto min-h-8">{{ TITLES[code] }}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <RosterCurrentRosterExportEntry :title-code="title" class="ml-auto justify-end" />
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative w-full sm:w-72">
-            <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
-            <Input v-model="search" size="sm" class="bg-card pl-8 shadow-none" placeholder="名称、曾用名或信用代码" aria-label="搜索企业名称、已确认曾用名或统一社会信用代码" />
-          </div>
-          <Select v-model="statusModel">
-            <SelectTrigger size="sm" class="bg-card w-36 shadow-none" aria-label="按有效状态筛选"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectGroup><SelectItem v-for="(label, code) in CURRENT_STATUS_LABELS" :key="code" :value="code">{{ code === 'effective' ? '有效' : label }}</SelectItem></SelectGroup></SelectContent>
-          </Select>
-          <ReuseFilters v-if="!isNarrow" />
-        </div>
-        <ReuseDates v-if="!isNarrow" />
-        <DisclosurePanel v-else v-model:open="advancedOpen" compact :heading-level="2" :title="`高级筛选与排序（已选 ${advancedFilterCount} 项）`">
-          <div class="flex flex-col gap-3">
-            <div class="flex flex-wrap items-center gap-2"><ReuseFilters /></div>
+        <Tabs v-model="titleModel" class="min-w-0 max-sm:w-full">
+          <TabsList class="h-auto max-w-full flex-wrap">
+            <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" :aria-label="TITLES[code]" class="h-auto min-h-8">{{ isNarrow ? TITLE_SHORT[code] : TITLES[code] }}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <TableToolbar>
+          <template #filters>
+            <div class="relative min-w-0 flex-1 sm:flex-none sm:w-72">
+              <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
+              <Input v-model="search" size="sm" class="bg-card pl-8 shadow-none" placeholder="名称、曾用名或信用代码" aria-label="搜索企业名称、已确认曾用名或统一社会信用代码" />
+            </div>
+            <Select v-model="statusModel">
+              <SelectTrigger size="sm" class="bg-card w-24 sm:w-36 shadow-none" aria-label="按有效状态筛选"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectGroup><SelectItem v-for="(label, code) in CURRENT_STATUS_LABELS" :key="code" :value="code">{{ code === 'effective' ? '有效' : label }}</SelectItem></SelectGroup></SelectContent>
+            </Select>
+            <ReuseFilters />
             <ReuseDates />
-          </div>
-        </DisclosurePanel>
-        <ActiveFilterBar aria-label="已选筛选条件" :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
+          </template>
+          <template #sort>
+            <TableSortSettings v-model="rules" :labels="orderLabels" :fields="currentOrderFields" />
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+              @configure="configure" @reset="reset" @select-user="selectUser" />
+          </template>
+          <template #actions>
+            <RosterCurrentRosterExportEntry :title-code="title" />
+          </template>
+        </TableToolbar>
+        <TableActiveSorts v-model="rules" :labels="orderLabels" />
+        <ActiveFilterBar compact aria-label="已选筛选条件" :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
       </template>
 
       <p v-if="displayed?.uncertainTotal && displayed.request.params.recognitionFrom" class="text-muted-foreground border-b px-3 py-2 text-sm sm:px-4">另有 {{ displayed.uncertainTotal }} 家仅有年份精度，与所选时间部分重叠或缺少日期事实，未计入确定结果。</p>
       <TableLoadingStatus kind="ledger" :loading="isLoading" label="正在查询企业资格…" />
-      <TableFailureState v-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败" :compact="Boolean(displayed)" :pending="isLoading" :description="failureDescription" @retry="refetch()" />
+      <TableFailureState v-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败"
+        :compact="Boolean(displayed)" :pending="isLoading" :description="failureDescription"
+        :summary="isNarrow && displayed ? `保留第 ${displayed.request.page} 页 · 查看条件` : undefined" @retry="refetch()" />
       <div v-if="!error || displayed" class="data-table-scroll hidden sm:block">
         <Table class="data-table min-w-[850px] table-fixed" aria-label="企业资格查询结果">
           <TableHeader><TableRow class="hover:bg-transparent">
-            <TableHead class="w-[26%]">企业名称</TableHead><TableHead class="w-[20%]">统一社会信用代码</TableHead><TableHead class="w-[12%]">区县</TableHead><TableHead class="w-[36%]">认定与复核</TableHead><TableHead class="w-[6%] text-right"><span class="sr-only">详情与出处</span></TableHead>
+            <RosterColumnHead v-for="field in visible" :key="field" :field="field" :label="columnLabels[field]" :rules="displayedRules"
+              :sortable="field !== 'history' && field !== 'detail'" :class="{ 'w-[34%]': field === 'history', 'w-[24%]': field === 'name', 'w-44': field === 'uscc', 'w-28': field === 'district' }" @sort="sortColumn(field)" />
           </TableRow></TableHeader>
           <TableBody>
             <TableRow v-for="row in rows" :key="row.enterpriseId">
-              <TableCell class="align-top whitespace-normal break-words [overflow-wrap:anywhere]"><NuxtLink :to="detailUrl(row.enterpriseId)" class="hover:text-primary font-medium hover:underline">{{ row.name }}</NuxtLink><span v-if="row.aliases.length" class="text-muted-foreground mt-1 block text-xs">已确认曾用名：{{ row.aliases.join('、') }}</span></TableCell>
-              <TableCell class="align-top break-all font-mono text-xs">{{ row.uscc ?? '未记录' }}</TableCell>
-              <TableCell class="align-top">{{ row.district ?? '未记录' }}</TableCell>
-              <TableCell class="align-top"><RosterCurrentQualificationTimeline :source="timelineAssessment(row)?.effectiveQualification?.source" :events="timelineAssessment(row)?.evidence" :inherited-from="selectedAssessment(row)?.effectiveQualification?.supportingTitle" :enterprise-id="row.enterpriseId" /></TableCell>
-              <TableCell class="align-top text-right"><Button as-child variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground size-7"><NuxtLink :to="detailUrl(row.enterpriseId)" :aria-label="`查看 ${row.name} 详情与出处`" title="查看详情与出处"><ChevronRight class="size-4" aria-hidden="true" /><span class="sr-only">查看详情与出处</span></NuxtLink></Button></TableCell>
+              <template v-for="field in visible" :key="field">
+                <TableCell v-if="field === 'name'" class="align-top whitespace-normal break-words [overflow-wrap:anywhere]"><NuxtLink :to="detailUrl(row.enterpriseId)" class="hover:text-primary font-medium hover:underline">{{ row.name }}</NuxtLink><span v-if="row.aliases.length" class="text-muted-foreground mt-1 block text-xs">已确认曾用名：{{ row.aliases.join('、') }}</span></TableCell>
+                <TableCell v-if="field === 'uscc'" class="align-top whitespace-nowrap font-mono text-xs tabular-nums">{{ row.uscc ?? '未记录' }}</TableCell>
+                <TableCell v-if="field === 'district'" class="align-top">{{ row.district || '未记录' }}</TableCell>
+                <TableCell v-if="field === 'history'" class="align-top"><RosterCurrentQualificationTimeline :source="timelineAssessment(row)?.effectiveQualification?.source" :events="timelineAssessment(row)?.evidence" :inherited-from="selectedAssessment(row)?.effectiveQualification?.supportingTitle" :enterprise-id="row.enterpriseId" /></TableCell>
+                <TableCell v-if="field === 'detail'" class="align-top text-right"><Button as-child variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground size-7"><NuxtLink :to="detailUrl(row.enterpriseId)" :aria-label="`查看 ${row.name} 详情与出处`" title="查看详情与出处"><ChevronRight class="size-4" aria-hidden="true" /><span class="sr-only">查看详情与出处</span></NuxtLink></Button></TableCell>
+              </template>
             </TableRow>
-            <TableRow v-if="isLoading && !displayed" aria-hidden="true"><TableCell v-for="n in 5" :key="n"><Skeleton class="h-3 w-full" /></TableCell></TableRow>
-            <TableRow v-if="displayed && !rows.length"><TableCell colspan="5" class="p-0"><Empty class="border-0"><EmptyHeader><EmptyTitle>没有符合条件的企业</EmptyTitle></EmptyHeader></Empty></TableCell></TableRow>
+            <TableRow v-if="isLoading && !displayed" aria-hidden="true"><TableCell v-for="n in visible" :key="n"><Skeleton class="h-3 w-full" /></TableCell></TableRow>
+            <TableRow v-if="displayed && !rows.length"><TableCell :colspan="visible.length" class="p-0"><Empty class="border-0"><EmptyHeader><EmptyTitle>没有符合条件的企业</EmptyTitle></EmptyHeader></Empty></TableCell></TableRow>
           </TableBody>
         </Table>
       </div>
@@ -244,13 +263,18 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
         <Skeleton class="h-4 w-3/4" />
       </div>
       <ul v-if="rows.length" class="data-table-scroll flex flex-col divide-y sm:hidden" aria-label="企业资格查询结果">
-        <li v-for="row in rows" :key="row.enterpriseId" class="flex min-w-0 flex-col gap-1.5 p-3" data-testid="current-enterprise-card">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0"><p class="font-medium break-words">{{ row.name }}</p><p class="text-muted-foreground break-all font-mono text-xs">{{ row.uscc ?? '信用代码未记录' }}</p></div>
-            <Button as-child variant="outline" size="sm" class="min-h-11 shrink-0"><NuxtLink :to="detailUrl(row.enterpriseId)" :aria-label="`查看 ${row.name} 详情与出处`">详情与出处</NuxtLink></Button>
-          </div>
-          <p v-if="row.aliases.length" class="text-muted-foreground break-words text-sm leading-5">已确认曾用名：{{ row.aliases.join('、') }}</p>
-          <RosterCurrentQualificationTimeline :source="timelineAssessment(row)?.effectiveQualification?.source" :events="timelineAssessment(row)?.evidence" :inherited-from="selectedAssessment(row)?.effectiveQualification?.supportingTitle" :enterprise-id="row.enterpriseId" />
+        <li v-for="row in rows" :key="row.enterpriseId" class="flex min-w-0 flex-col gap-1 px-3 py-2" data-testid="current-enterprise-card">
+          <template v-for="field in visible" :key="field">
+            <div v-if="field === 'name'">
+              <p v-if="visible.includes('detail')" class="font-medium break-words">{{ row.name }}</p>
+              <NuxtLink v-else :to="detailUrl(row.enterpriseId)" class="font-medium break-words">{{ row.name }}</NuxtLink>
+              <p v-if="row.aliases.length" class="text-muted-foreground break-words text-sm">已确认曾用名：{{ row.aliases.join('、') }}</p>
+            </div>
+            <p v-else-if="field === 'uscc'" class="text-muted-foreground break-all font-mono text-xs">{{ row.uscc ?? '信用代码未记录' }}</p>
+            <p v-else-if="field === 'district'" class="text-muted-foreground text-sm">{{ row.district || '区县未记录' }}</p>
+            <RosterCurrentQualificationTimeline v-else-if="field === 'history'" :source="timelineAssessment(row)?.effectiveQualification?.source" :events="timelineAssessment(row)?.evidence" :inherited-from="selectedAssessment(row)?.effectiveQualification?.supportingTitle" :enterprise-id="row.enterpriseId" />
+            <Button v-else as-child variant="outline" size="sm" class="min-h-11 self-start"><NuxtLink :to="detailUrl(row.enterpriseId)" :aria-label="`查看 ${row.name} 详情与出处`">详情与出处</NuxtLink></Button>
+          </template>
         </li>
       </ul>
       <Empty v-if="displayed && !rows.length" class="sm:hidden border-0"><EmptyHeader><EmptyTitle>没有符合条件的企业</EmptyTitle></EmptyHeader></Empty>

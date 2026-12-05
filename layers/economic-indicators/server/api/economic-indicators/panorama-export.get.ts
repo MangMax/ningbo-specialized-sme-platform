@@ -1,0 +1,50 @@
+import { Workbook, Worksheet } from 'documonster/excel'
+import { z } from 'zod'
+import { usePostgresDirectoryDb } from '../../../../../db/postgresql/client'
+import { displayRevenue } from '../../../lib/contracts'
+import { labels, panoramaFields, panoramaYears } from '../../../lib/panorama'
+import { indicatorInput } from '../../utils/indicator-input'
+import { panoramaInput } from '../../utils/panorama-input'
+import { readPanoramaInSnapshot } from '../../utils/panorama-query'
+
+defineRouteMeta({ openAPI: { tags: ['经济指标'], summary: '按综合查询条件和可见列顺序导出全部命中企业',
+  parameters: [
+    { in: 'query', name: 'year', required: true, schema: { type: 'integer' } },
+    { in: 'query', name: 'basis', required: true, schema: { type: 'string' } },
+    { in: 'query', name: 'filter', description: '字段条件组 JSON。mode 为 all（且）或 any（或），rules 可同时包含字段条件和嵌套条件组。表达式条件使用 field=expression、op=eq，value 支持年度字段、四则运算、比较、且、或与括号。', schema: { type: 'string' } },
+    { in: 'query', name: 'district', schema: { type: 'string' } },
+    { in: 'query', name: 'revenueMin', schema: { type: 'string' } },
+    { in: 'query', name: 'sort', description: '按优先级逗号分隔 field:asc 或 field:desc', schema: { type: 'string' } },
+    { in: 'query', name: 'columns', required: true, description: '按显示顺序逗号分隔的字段名', schema: { type: 'string' } },
+  ], responses: { 200: { description: '企业综合查询 Excel 工作簿' } } } })
+
+const params = panoramaInput.extend({
+  columns: z.string().transform(s => s.split(',')).pipe(z.array(z.enum(panoramaFields)).min(1).max(panoramaFields.length))
+    .refine(fields => new Set(fields).size === fields.length, '导出列重复。'),
+})
+
+export default defineEventHandler(async event => {
+  const { columns, sort, ...conditions } = indicatorInput(params, getQuery(event))
+  const { rows } = await usePostgresDirectoryDb().transaction(tx =>
+    readPanoramaInSnapshot(tx, { ...conditions, sorts: sort ?? [] }, undefined, columns),
+  { isolationLevel: 'repeatable read', accessMode: 'read only' })
+
+  const book = Workbook.create()
+  const sheet = Workbook.addWorksheet(book, '企业综合查询', { views: [{ state: 'frozen', ySplit: 1 }] })
+  const years = panoramaYears(conditions.year)
+  const fields = columns.flatMap((field): { field: typeof columns[number]; year?: number }[] =>
+    field === 'name' || field === 'district' || field === 'uscc' ? [{ field }] : years.map(year => ({ field, year })))
+  Worksheet.setColumns(sheet, fields.map(({ field, year }) => ({
+    header: year === undefined ? labels[field] : labels[field] + ' ' + year + '年', width: field === 'name' ? 38 : 24,
+  })))
+  for (const row of rows) {
+    Worksheet.addRow(sheet, fields.map(({ field, year }) => {
+      if (field === 'name' || field === 'uscc' || field === 'district') return row[field] ?? '—'
+      return row.annual[field]?.[year!]?.map(value => displayRevenue(value) + '（' + value.basis + '）').join('；') || '未提供'
+    }))
+  }
+  setHeader(event, 'cache-control', 'private, no-store')
+  setHeader(event, 'content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  setHeader(event, 'content-disposition', 'attachment; filename="enterprise-panorama-' + conditions.year + '.xlsx"')
+  return Buffer.from(await Workbook.toBuffer(book))
+})

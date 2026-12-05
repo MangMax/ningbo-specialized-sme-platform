@@ -83,7 +83,7 @@ async function readStandardReceipt(db: Reader, action: ImportReceiptAction, args
     evidenceRepointed: summaryCount('evidenceRepointed'),
     canonicalProjection: sql<string | null>`nullif((${summary} -> 'canonicalProjection')::text,'null')`,
   }).from(importBatch).leftJoin(importReceipt, and(eq(importReceipt.batchId, importBatch.id), eq(importReceipt.id, selectedReceipt)))
-    .where(and(match, inArray(importBatch.sourceKind, kinds)))
+    .where(and(match, inArray(importBatch.sourceKind, [...kinds, 'indicator_workbook'])))
   if (!row) throw new ImportReceiptError(404, 'not_found', 'Import batch or receipt not found')
   if (action === 'get') return projectImportReceiptMetadata(row)
   const page = importReceiptInteger(args.page, 'page', 1, 1_000_000)

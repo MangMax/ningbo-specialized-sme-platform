@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref, watch } from 'vue'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -105,11 +106,15 @@ describe('文件页写路径操作反馈', () => {
   })
   afterEach(() => { view.unmount(); toast.dismiss(); toaster.unmount(); document.body.innerHTML = ''; vi.unstubAllGlobals(); vi.clearAllMocks() })
 
-  it('sets the file table minimum width to the sum of its rendered columns', () => {
+  it('reserves room for the flexible filename alongside the fixed-width columns', () => {
     view.unmount()
     view = mount(RosterFilesPage, { attachTo: document.body, global: { stubs } })
     const table = view.get('table')
-    const widths = table.findAll('thead th').map(header => {
+    const headers = table.findAll('thead th')
+    const filename = headers.find(header => header.text() === '文件名')
+    expect(filename).toBeDefined()
+    expect((filename!.element as HTMLElement).style.width).toBe('')
+    const widths = headers.filter(header => header !== filename).map(header => {
       const inline = (header.element as HTMLElement).style.width.match(/^(\d+)px$/)
       if (inline) return Number(inline[1])
       for (const name of header.classes()) {
@@ -121,18 +126,21 @@ describe('文件页写路径操作反馈', () => {
       throw new Error(`missing width for file table header: ${header.element.textContent}`)
     })
     expect(widths.length).toBeGreaterThan(3)
-    expect((view.get('[data-slot=table-container]').element as HTMLElement).style.minWidth).toBe(`${widths.reduce((sum, width) => sum + width, 0)}px`)
+    expect((view.get('[data-slot=table-container]').element as HTMLElement).style.minWidth).toBe(`${widths.reduce((sum, width) => sum + width, 176)}px`)
   })
 
   it('keeps platform file operations separate from roster fields and filters', async () => {
     const headers = () => view.findAll('thead th').map(header => header.text())
     expect(headers()).toEqual(['文件名', '大小', '操作'])
+    const dialog = await openTableFilters(view)
     expect(view.findAllComponents({ name: 'MultiSelectFilter' })).toHaveLength(0)
+    await closeTableFilters(dialog)
     expect(fetch).toHaveBeenCalledWith('/api/file-library', expect.anything())
     expect(button(view, '上传文件')).toBeDefined()
 
     view.unmount()
     view = mount(RosterFilesPage, { attachTo: document.body, global: { stubs } })
+    await openTableFilters(view)
     const rosterFilters = view.findAllComponents({ name: 'MultiSelectFilter' })
     expect(rosterFilters.map(filter => filter.props('placeholder'))).toEqual(['全部来源', '全部分类状态', '全部解析状态'])
     rosterFilters[0]!.vm.$emit('update:modelValue', ['jxj'])

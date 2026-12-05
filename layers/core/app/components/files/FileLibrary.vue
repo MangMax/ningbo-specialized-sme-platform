@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
+import TableSortHeading from '#core/app/components/TableSortHeading.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
+import TableColumnSettings from '../TableColumnSettings.vue'
+import TableSortSettings from '../TableSortSettings.vue'
+import { useTableColumns } from '../../composables/useTableColumns'
+import { describeTableSort, encodeTableSort, readTableSort, primaryAriaSort, toggleTableSort, type TableSort } from '../../../lib/table-sort'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { computed, ref, watch, type Component } from 'vue'
 import { useMediaQuery, watchDebounced } from '@vueuse/core'
@@ -65,13 +72,15 @@ function registeredComponents(key: 'cells' | 'expandedPanel' | 'detailPanel') {
     component ? [{ id, name, component, appliesTo }] : [],
   )
 }
-const cellGroups = registeredComponents('cells')
 const expandedPanels = registeredComponents('expandedPanel')
 const detailPanels = registeredComponents('detailPanel')
-const columnCount = computed(() => 2 + Number(props.showSize) + Number(expandedPanels.length > 0)
-  + (compactDetails.value ? 0 : columns.length))
-const tableWidth = 176 + (props.showSize ? 70 : 0) + 56 + (expandedPanels.length ? 32 : 0)
-  + columns.reduce((total, column) => total + column.width, 0)
+const labels: Record<string, string> = { name: '文件名', ...Object.fromEntries(columns.map(c => [c.key, c.label])), ...(props.showSize ? { bytes: '大小' } : {}) }
+const { user, order, hidden, visible, configure, selectUser, reset } = useTableColumns(props.endpoint, Object.keys(labels), ['name'])
+const sortLabels = props.category?.sortLabels ?? labels
+const sorts = ref<TableSort[]>([])
+const columnCount = computed(() => visible.value.length + 1 + Number(expandedPanels.length > 0))
+const widths: Record<string, number> = { name: 176, bytes: 90, ...Object.fromEntries(columns.map(c => [c.key, sortLabels[headerField(c.key)] ? Math.max(c.width, c.label.length * 14 + 49) : c.width])) }
+const tableWidth = computed(() => 56 + (expandedPanels.length ? 32 : 0) + visible.value.reduce((n, key) => n + widths[key]!, 0))
 
 const apiGet = $fetch as unknown as <T>(
   url: string,
@@ -106,6 +115,7 @@ const pageSize = ref(50)
 
 const params = computed(() => ({
   ...Object.fromEntries(criteria.map(filter => [filter.key, selections.value[filter.key]?.join(',') || undefined])),
+  sort: encodeTableSort(sorts.value),
   q: q.value || undefined,
   page: page.value,
   pageSize: pageSize.value,
@@ -130,15 +140,30 @@ const {
   paginationDisabled,
   failureDescription,
 } = useRetainedQuerySnapshot<FilesQueryParams, FilesQueryResult>(data, isLoading, error, activeRequest)
+const displayedSorts = computed(() => readTableSort(displayedResult.value?.request.params.sort, Object.keys(sortLabels)))
+function headerField(field: string) {
+  return props.category?.columnSortFields?.[field] ?? field
+}
 const rows = computed<ListedFile[]>(() => displayedResult.value?.rows ?? [])
 const displayedHasFilters = computed(() => {
   const displayed = displayedResult.value?.request.params
-  return displayed ? Object.entries(displayed).some(([key, value]) => key !== 'page' && key !== 'pageSize' && Boolean(value)) : false
+  return displayed ? Object.entries(displayed).some(([key, value]) => key !== 'sort' && key !== 'page' && key !== 'pageSize' && Boolean(value)) : false
 })
 const total = computed(() => displayedResult.value?.total ?? 0)
 const displayedPage = computed(() => displayedResult.value?.request.page ?? page.value)
 const displayedPageSize = computed(() => displayedResult.value?.request.pageSize ?? pageSize.value)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / displayedPageSize.value)))
+
+const fileFailure = computed(() => {
+  const previous = displayedResult.value?.request.params
+  if (!previous || previous.sort === params.value.sort) return failureDescription.value
+  return `${failureDescription.value ?? ''} 上次排序：${describeTableSort(previous.sort, sortLabels)}；请求排序：${describeTableSort(params.value.sort, sortLabels)}。`
+})
+async function setSorts(rules: TableSort[]) {
+  if (!await guardEditors()) return
+  sorts.value = rules
+  page.value = 1
+}
 
 function refresh() {
   return queryCache.invalidateQueries({ key: ['files'] })
@@ -354,35 +379,42 @@ watch([selections, q, page, pageSize], async (values, previous) => {
 
 <template>
   <WorkspacePage :title="title">
-    <DataTableCard toolbar-class="gap-3">
+    <DataTableCard filter-scroll toolbar-class="gap-3">
       <template #toolbar>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="relative min-w-0 flex-1 basis-52 sm:max-w-xs">
-            <Search
-              class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <Input v-model="search" type="search" size="sm" class="pl-8" aria-label="搜索文件名" placeholder="搜索文件名" />
-          </div>
-          <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <TableToolbar>
+          <template #filters>
+            <div class="relative min-w-0 flex-1 basis-52 sm:max-w-xs">
+              <Search
+                class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+                aria-hidden="true"
+                />
+              <Input v-model="search" type="search" size="sm" class="pl-8" aria-label="搜索文件名" placeholder="搜索文件名" />
+            </div>
+            <MultiSelectFilter
+              v-for="filter in criteria"
+              :key="filter.key"
+              :model-value="selections[filter.key] ?? []"
+              :options="[...filter.options]"
+              :placeholder="filter.placeholder"
+              :summary-prefix="filter.label"
+              :class="filter.width"
+              @update:model-value="setFilter(filter.key, $event)"
+              />
+          </template>
+          <template #sort>
+            <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
+          </template>
+          <template #actions>
             <slot name="toolbar-actions" />
             <Button v-if="allowRemoval" variant="ghost" size="sm" @click="deleting = null; deleteFailure = ''; deleteOpen = true">恢复隔离文件</Button>
             <Button size="sm" @click="uploading = true"><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
-          </div>
-        </div>
-        <div v-if="criteria.length" class="flex flex-wrap items-center gap-2">
-          <MultiSelectFilter
-            v-for="filter in criteria"
-            :key="filter.key"
-            :model-value="selections[filter.key] ?? []"
-            :options="[...filter.options]"
-            :placeholder="filter.placeholder"
-            :summary-prefix="filter.label"
-            :class="filter.width"
-            @update:model-value="setFilter(filter.key, $event)"
-          />
-        </div>
+          </template>
+        </TableToolbar>
 
+        <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
         <ActiveFilterBar
           :items="activeFilters.map(({ key, label }) => ({ key, label }))"
           clear-label="清除全部"
@@ -396,7 +428,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
         <TableLoadingStatus kind="files" :loading="isLoading" label="正在筛选与加载文件…" />
       </template>
 
-      <TableFailureState v-if="error" title="文件列表暂时无法加载" :compact="Boolean(displayedResult)" :pending="isLoading" :description="failureDescription" @retry="refetch()" />
+      <TableFailureState v-if="error" title="文件列表暂时无法加载" :compact="Boolean(displayedResult)" :pending="isLoading" :description="fileFailure" @retry="refetch()" />
       <div
         v-if="!error || displayedResult"
         data-testid="files-table-scroll"
@@ -406,24 +438,19 @@ watch([selections, q, page, pageSize], async (values, previous) => {
         :aria-label="`${title}列表`"
         :aria-busy="isLoading"
       >
-        <Table class="data-table table-fixed" :style="category && !compactDetails ? { minWidth: tableWidth + 'px' } : undefined">
+        <Table class="data-table table-fixed" :style="{ minWidth: tableWidth + 'px' }">
           <TableHeader>
             <TableRow class="hover:bg-transparent">
               <TableHead v-if="expandedPanels.length" scope="col" class="w-8">
                 <span class="sr-only">展开明细</span>
               </TableHead>
-              <TableHead scope="col" :class="category && !compactDetails && 'w-44'">文件名</TableHead>
-              <TableHead
-                v-for="column in compactDetails ? [] : columns"
-                :key="column.label"
-                scope="col"
-                :class="column.align === 'right' && 'pr-3 text-right'"
-                :style="{ width: column.width + 'px' }"
-                :title="column.tooltip"
-              >
-                {{ column.label }}
+              <TableHead v-for="field in visible" :key="field" scope="col" :style="{ width: field === 'name' ? undefined : widths[field] + 'px' }"
+                :class="{ 'text-right': field === 'bytes' || columns.find(column => column.key === field)?.align === 'right' }"
+                :aria-sort="primaryAriaSort(displayedSorts, headerField(field))" :title="columns.find(column => column.key === field)?.tooltip">
+                <TableSortHeading v-if="sortLabels[headerField(field)]" :field="headerField(field)" :label="labels[field]!" :rules="displayedSorts"
+                  @sort="setSorts(toggleTableSort(sorts, headerField(field)))" />
+                <template v-else>{{ labels[field] }}</template>
               </TableHead>
-              <TableHead v-if="showSize" scope="col" class="w-[70px] pr-3 text-right">大小</TableHead>
               <TableHead scope="col" :class="ACTION_TH">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -466,21 +493,20 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                       <span class="sr-only">展开明细</span>
                     </Button>
                   </TableCell>
-                  <TableCell>
-                    <button
-                      type="button"
-                      class="hover:text-primary block cursor-pointer text-left whitespace-normal wrap-anywhere font-medium hover:underline focus-visible:underline focus-visible:outline-none"
-                      :title="`${row.displayName}\n磁盘文件名:${row.filename}\n${row.relPath}`"
-                      @click="openPreview(row)"
-                    >
-                      {{ row.displayName }}
-                    </button>
-                    <component v-if="compactDetails && category?.cells" :is="category.cells" :file="row" mode="summary" />
-                  </TableCell>
-                  <component :is="column.component" v-for="column in compactDetails ? [] : cellGroups" :key="column.id" :file="row" />
-                  <TableCell v-if="showSize" class="text-muted-foreground text-right text-xs tabular-nums">
-                    {{ sizeOf(row) }}
-                  </TableCell>
+                  <template v-for="field in visible" :key="field">
+                    <TableCell v-if="field === 'name'">
+                      <Button variant="link" size="xs"
+                        type="button"
+                        class="h-auto max-w-full justify-start px-0 text-left text-foreground whitespace-normal wrap-anywhere hover:text-primary"
+                        :title="`${row.displayName}\n磁盘文件名:${row.filename}\n${row.relPath}`"
+                        @click="openPreview(row)"
+                      >
+                        {{ row.displayName }}
+                      </Button>
+                    </TableCell>
+                    <TableCell v-else-if="field === 'bytes'" class="text-muted-foreground text-right text-xs tabular-nums">{{ sizeOf(row) }}</TableCell>
+                    <component v-else-if="category?.cells" :is="category.cells" :file="row" :field="field" />
+                  </template>
                   <TableCell :class="ACTION_TD">
                     <DropdownMenu>
                       <DropdownMenuTrigger as-child>

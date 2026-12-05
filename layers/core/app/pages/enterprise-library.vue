@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toggleTableSort } from '#core/lib/table-sort'
 import { useQuery } from '@pinia/colada'
 import { ArrowDown, ArrowDownUp, ArrowUp, Search } from '@lucide/vue'
 import EnterpriseLibraryFiltersPanel from '#core/app/components/enterprise-library/EnterpriseLibraryFilters.vue'
@@ -6,7 +7,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import EnterpriseSourceSheet from '#core/app/components/enterprise-library/EnterpriseSourceSheet.vue'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
-import FilterChip from '#core/app/components/FilterChip.vue'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
 import TableLoadingStatus from '#core/app/components/TableLoadingStatus.vue'
 import TablePagination from '#core/app/components/TablePagination.vue'
@@ -33,6 +35,20 @@ const filters = ref<EnterpriseLibraryFilters>({})
 const sorts = ref<EnterpriseLibrarySort[]>([])
 const pageSize = ref(25)
 const page = ref(1)
+const route = useRoute()
+watch(() => route.query, query => {
+  const next: EnterpriseLibraryFilters = {}
+  for (const key of ['name', 'uscc', 'registeredAddress', 'operatingAddress', 'districtCode', 'townshipCode', 'industryCode', 'industryDivisionCode'] as const) {
+    const value = query[key]
+    if (typeof value === 'string' && value.trim()) next[key] = value.trim()
+  }
+  const sourceId = Number(query.sourceId)
+  if (Number.isSafeInteger(sourceId) && sourceId > 0) next.sourceId = sourceId
+  if (query.includeRemoved === 'true') next.includeRemoved = true
+  applyFilters(next, sorts.value)
+}, { immediate: true })
+const { user, order, hidden, visible, configure, reset: resetColumns, selectUser } =
+  useTableColumns('enterprise-library', enterpriseLibrarySortFields, ['name'])
 const scroller = useTemplateRef('enterprise-table')
 const selected = shallowRef<EnterpriseLibraryRow | null>(null)
 let sourceTrigger: HTMLElement | null = null
@@ -69,6 +85,8 @@ const rows = computed(() => displayed.value?.rows ?? [])
 const regionLabels = computed(() => new Map((regions.value ?? []).map(item => [item.code, item.name])))
 const industryLabels = computed(() => new Map((industries.value ?? []).map(item => [item.code, item.name])))
 const filterLabels = {
+  sourceId: '来源编号',
+  includeRemoved: '含已移除企业',
   name: enterpriseLibraryColumnLabels.name,
   uscc: '信用代码',
   districtCode: '区划',
@@ -76,24 +94,42 @@ const filterLabels = {
   registeredAddress: enterpriseLibraryColumnLabels.registeredAddress,
   operatingAddress: enterpriseLibraryColumnLabels.operatingAddress,
 } satisfies Partial<Record<keyof EnterpriseLibraryFilters, string>>
-const filterChips = computed(() => (Object.keys(filterLabels) as (keyof typeof filterLabels)[]).flatMap(key => {
-  const selection = key === 'districtCode'
-    ? [filters.value.districtCode, filters.value.townshipCode].map(code => code && (regionLabels.value.get(code) ?? code))
-    : key === 'industryDivisionCode'
-      ? [filters.value.industryDivisionCode, filters.value.industryCode].map(code => code && (industryLabels.value.get(code) ?? code))
-      : [filters.value[key]]
-  const value = selection.filter(Boolean).join(' / ')
-  return value ? [{ key, label: `${filterLabels[key]}：${value}` }] : []
-}))
+function chipsFor(applied: EnterpriseLibraryFilters) {
+  return (Object.keys(filterLabels) as (keyof typeof filterLabels)[]).flatMap(key => {
+    const selection = key === 'districtCode'
+      ? [applied.districtCode, applied.townshipCode].map(code => code && (regionLabels.value.get(code) ?? code))
+      : key === 'industryDivisionCode'
+        ? [applied.industryDivisionCode, applied.industryCode].map(code => code && (industryLabels.value.get(code) ?? code))
+        : [key === 'includeRemoved' && applied.includeRemoved ? '是' : applied[key]]
+    const value = selection.filter(Boolean).join(' / ')
+    return value ? [{ key, label: `${filterLabels[key]}：${value}` }] : []
+  })
+}
+const filterChips = computed(() => chipsFor(filters.value))
 const columnWidths = {
-  name: 'w-48', uscc: 'w-40', district: 'w-20', township: 'w-28',
-  industry: 'w-32', registeredAddress: 'w-34', operatingAddress: 'w-34',
-} satisfies Record<EnterpriseLibrarySortField, string>
+  name: 192, uscc: 160, district: 80, township: 112,
+  industry: 128, registeredAddress: 136, operatingAddress: 136,
+} satisfies Record<EnterpriseLibrarySortField, number>
+const minWidth = computed(() => visible.value.reduce((sum, key) => sum + columnWidths[key], 0))
+const rowFields = {
+  uscc: 'uscc', district: 'districtName', township: 'townshipName', industry: 'industryName',
+  registeredAddress: 'registeredAddress', operatingAddress: 'operatingAddress',
+} as const
 const displayedSorts = computed<readonly EnterpriseLibrarySort[]>(() => displayed.value?.request.params.sorts ?? [])
 const primarySort = computed(() => displayedSorts.value[0])
 const directionsByField = computed(() => new Map(displayedSorts.value.map(({ field, direction }) => [field, direction])))
 const sortLabel = (rule: EnterpriseLibrarySort) =>
   `${enterpriseLibraryColumnLabels[rule.field]}${rule.direction === 'asc' ? '升序' : '降序'}`
+const sortChips = computed(() => sorts.value.map((rule, index) => ({
+  key: rule.field, label: `${index + 1}. ${sortLabel(rule)}`, removeLabel: `移除排序：${sortLabel(rule)}`,
+})))
+const previousDescription = computed(() => {
+  const result = displayed.value
+  if (!result) return undefined
+  const conditions = chipsFor(result.request.params).map(chip => chip.label).join('、') || '全部企业'
+  const order = result.request.params.sorts.map(sortLabel).join('、') || '默认顺序'
+  return `保留上次成功结果（${conditions}，${order}，第 ${result.page} 页，共 ${result.total} 家）。`
+})
 const resultLabel = computed(() => {
   if (!hasCurrentSnapshot.value || !displayed.value) return ''
   const order = displayedSorts.value.map(sortLabel).join('，然后按')
@@ -133,10 +169,7 @@ function reset() {
 }
 
 function sortColumn(field: EnterpriseLibrarySortField) {
-  const current = sorts.value.find(rule => rule.field === field)
-  sorts.value = current
-    ? sorts.value.map(rule => rule.field === field ? { ...rule, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
-    : [...sorts.value, { field, direction: 'asc' }]
+  sorts.value = toggleTableSort(sorts.value, field)
   page.value = 1
 }
 
@@ -174,7 +207,7 @@ function restoreSourceFocus() {
   <WorkspacePage title="企业基础库">
     <DataTableCard
       toolbar-label="企业列表筛选与操作"
-      toolbar-class="@container/enterprise-filters flex flex-col gap-3"
+      toolbar-class="@container/enterprise-filters flex flex-col gap-1.5 px-2 py-2 sm:gap-2 sm:px-4"
       :body-busy="isLoading"
     >
       <template #toolbar>
@@ -184,18 +217,19 @@ function restoreSourceFocus() {
           @apply="applyFilters" @retry-regions="retryRegions()" @retry-industries="retryIndustries()"
         >
           <template #quick-search>
-            <form aria-label="快速查询企业" class="flex min-w-0 flex-1 grow basis-60 items-center gap-2 @min-[36rem]/enterprise-filters:max-w-96" @submit.prevent="applySearch">
+            <form aria-label="快速查询企业" class="flex min-w-0 flex-1 items-center gap-2 @min-[36rem]/enterprise-filters:max-w-96" @submit.prevent="applySearch">
               <Input id="enterprise-library-search" v-model="draft" size="sm" maxlength="500" class="min-w-0" aria-label="企业名称或统一社会信用代码" placeholder="企业名称或完整信用代码" />
-              <Button type="submit" size="sm"><Search class="size-4" aria-hidden="true" />查询</Button>
+              <Button type="submit" size="sm" aria-label="查询" title="查询"><Search class="size-4" aria-hidden="true" /><span class="hidden sm:inline">查询</span></Button>
             </form>
           </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="enterpriseLibraryColumnLabels"
+              :required-fields="['name']" @select-user="selectUser" @configure="configure" @reset="resetColumns" />
+          </template>
         </EnterpriseLibraryFiltersPanel>
-        <ActiveFilterBar :items="filterChips" :show-clear-min="2" @remove="key => removeFilter(key as keyof EnterpriseLibraryFilters)" @clear="reset" />
-        <div v-if="sorts.length" role="group" aria-label="已应用的排序" class="flex min-w-0 flex-wrap items-center gap-2">
-          <FilterChip v-for="(rule, index) in sorts" :key="rule.field" :label="`${index + 1}. ${sortLabel(rule)}`"
-            :remove-label="`移除排序：${sortLabel(rule)}`" @remove="removeSort(rule.field)" />
-          <Button v-if="sorts.length > 1" type="button" size="sm" variant="ghost" @click="clearSort">清除排序</Button>
-        </div>
+        <ActiveFilterBar compact :items="filterChips" :show-clear-min="2" @remove="key => removeFilter(key as keyof EnterpriseLibraryFilters)" @clear="reset" />
+        <ActiveFilterBar compact :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2"
+          @remove="key => removeSort(key as EnterpriseLibrarySortField)" @clear="clearSort" />
       </template>
 
       <template #status>
@@ -205,19 +239,19 @@ function restoreSourceFocus() {
       <p role="status" class="sr-only">{{ resultLabel }}</p>
       <TableFailureState
         v-if="error" title="企业列表暂时无法加载"
-        :compact="Boolean(rows.length)" :pending="isLoading" :description="rows.length ? '已保留上次查询结果。' : undefined" @retry="refetch()"
+        :compact="Boolean(rows.length)" :pending="isLoading" :description="previousDescription" @retry="refetch()"
       />
       <div
         v-if="rows.length" ref="enterprise-table" role="region" aria-label="企业列表" tabindex="0"
         class="data-table-scroll @container focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2"
       >
-        <Table class="data-table min-w-[66rem] table-fixed">
+        <Table class="data-table table-fixed" :style="{ minWidth: minWidth + 'px' }">
           <caption class="sr-only">企业基础库列表</caption>
           <TableHeader>
             <TableRow>
               <TableHead
-                v-for="field in enterpriseLibrarySortFields" :key="field"
-                scope="col" class="px-0!" :class="columnWidths[field]"
+                v-for="field in visible" :key="field"
+                scope="col" class="px-0!" :style="{ width: columnWidths[field] + 'px' }"
                 :aria-sort="primarySort?.field === field ? primarySort.direction === 'desc' ? 'descending' : 'ascending' : undefined"
               >
                 <Button type="button" variant="ghost" class="h-9 w-full justify-start gap-1 rounded-none px-3 text-table"
@@ -227,32 +261,34 @@ function restoreSourceFocus() {
                     :is="directionsByField.has(field) ? directionsByField.get(field) === 'desc' ? ArrowDown : ArrowUp : ArrowDownUp"
                     aria-hidden="true" class="size-3.5 shrink-0" :class="!directionsByField.has(field) && 'text-muted-foreground'"
                   />
+                  <span v-if="displayedSorts.length > 1 && directionsByField.has(field)" class="text-xs tabular-nums">
+                    {{ displayedSorts.findIndex(rule => rule.field === field) + 1 }}
+                  </span>
                 </Button>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             <TableRow v-for="row in rows" :key="row.id">
-              <th scope="row" class="px-3 py-2.5 text-left align-middle font-medium whitespace-normal">
-                <button
-                  type="button"
-                  class="hover:text-primary cursor-pointer text-left font-medium wrap-anywhere hover:underline focus-visible:underline focus-visible:outline-none"
-                  :aria-label="`查看资料：${row.name}`"
-                  @click="openSource(row, $event)"
-                >
-                  {{ row.name }}
-                </button>
-                <span v-if="row.uscc || row.districtName" class="text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 text-table font-normal @min-[48rem]:hidden">
-                  <span v-if="row.uscc" class="tabular-nums">{{ row.uscc }}</span>
-                  <span v-if="row.districtName">{{ row.districtName }}</span>
-                </span>
-              </th>
-              <TableCell class="tabular-nums">{{ row.uscc ?? '—' }}</TableCell>
-              <TableCell class="whitespace-normal">{{ row.districtName ?? '—' }}</TableCell>
-              <TableCell class="whitespace-normal">{{ row.townshipName ?? '—' }}</TableCell>
-              <TableCell class="whitespace-normal">{{ row.industryName ?? '—' }}</TableCell>
-              <TableCell class="wrap-anywhere whitespace-pre-line">{{ row.registeredAddress ?? '—' }}</TableCell>
-              <TableCell class="wrap-anywhere whitespace-pre-line">{{ row.operatingAddress ?? '—' }}</TableCell>
+              <template v-for="field in visible" :key="field">
+                <th v-if="field === 'name'" scope="row" class="px-3 py-2.5 text-left align-middle font-medium whitespace-normal">
+                  <Button variant="link" size="xs"
+                    type="button"
+                    class="h-auto max-w-full justify-start px-0 text-left text-foreground whitespace-normal wrap-anywhere hover:text-primary"
+                    :aria-label="`查看资料：${row.name}`"
+                    @click="openSource(row, $event)"
+                  >
+                    {{ row.name }}
+                  </Button>
+                  <span v-if="(visible.includes('uscc') && row.uscc) || (visible.includes('district') && row.districtName)" class="text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 text-table font-normal @min-[48rem]:hidden">
+                    <span v-if="visible.includes('uscc') && row.uscc" class="tabular-nums">{{ row.uscc }}</span>
+                    <span v-if="visible.includes('district') && row.districtName">{{ row.districtName }}</span>
+                  </span>
+                </th>
+                <TableCell v-else class="wrap-anywhere whitespace-pre-line" :class="{ 'tabular-nums': field === 'uscc' }">
+                  {{ row[rowFields[field]] ?? '—' }}
+                </TableCell>
+              </template>
             </TableRow>
           </TableBody>
         </Table>

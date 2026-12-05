@@ -17,6 +17,12 @@ export function platformNoteForDisplay(note: string | null | undefined): string 
     .replace(/tyshxydm/g, '统一社会信用代码')
 }
 
+export function platformQuerySubject(key: string): string {
+  if (key.startsWith('name:')) return key.slice('name:'.length).trim() || '企业名称未提供'
+  if (key.startsWith('scope:')) return '按来源条件查询'
+  return key
+}
+
 /** 查询未完成时，给出用户能采取行动的原因，不暴露请求参数或错误堆栈。 */
 export function platformFailureForDisplay(reason: string | null | undefined): string | null {
   if (!reason) return null

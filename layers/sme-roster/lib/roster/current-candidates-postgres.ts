@@ -13,10 +13,12 @@ import { TITLE_RDJB_CODES } from '../platform/recognized-evidence'
 import { CURRENT_TITLES, type CurrentTitle } from './current-titles'
 import { qualificationUsccCandidate } from './platform-qualification-postgres'
 
+import { currentOrderFields, readOrder } from './table-order'
+
 type Reader = Pick<NodePgDatabase, 'select' | '$with' | 'with'>
 type Sort = 'id_asc' | 'name_asc' | 'name_desc'
 
-export async function readPostgresCurrentCandidateIds(db: Reader, title: CurrentTitle, sort: Sort = 'id_asc') {
+export async function readPostgresCurrentCandidateIds(db: Reader, title: CurrentTitle, sort: Sort = 'id_asc', sorts?: string) {
   const titles = CURRENT_TITLES.slice(0, CURRENT_TITLES.indexOf(title) + 1)
   const returnedTitles = titles.map(code => TITLE_RDJB_CODES[code]!)
   const returned = (table: typeof platformRecognizedProjection | typeof platformBusinessProjection | typeof platformApplyProjection) =>
@@ -59,12 +61,19 @@ export async function readPostgresCurrentCandidateIds(db: Reader, title: Current
       .where(qualificationUsccCandidate(sql`${enterprise.usccNorm}`, [...keys]))
     for (const { id, uscc } of owners) if (uscc !== null && keys.has(normalizeUscc(uscc))) ids.add(id)
   }
-  if (sort === 'id_asc') return [...ids].sort((a, b) => a - b)
+  const rules = readOrder(sorts, currentOrderFields)
+  if (!rules && sort === 'id_asc') return [...ids].sort((a, b) => a - b)
   // Drizzle has no scalar = ANY with one array bind or a collated lower expression.
   // Keep the global DB sort and avoid the protocol's parameter limit on large rosters.
   const sortName = sql`lower(${enterprise.name} COLLATE "C")`
+  const fields = { name: sortName, district: sql<string | null>`nullif(${enterprise.district}, '')`, uscc: enterprise.usccNorm }
+  const order = rules?.flatMap(({ field, direction }) => [
+    asc(isNull(fields[field])),
+    direction === 'desc' ? desc(fields[field]) : asc(fields[field]),
+  ])
+    ?? [sort === 'name_desc' ? desc(sortName) : asc(sortName)]
   const named = await db.select({ id: enterprise.id }).from(enterprise)
     .where(sql`${enterprise.id} = ANY(${sql.param([...ids])}::bigint[])`)
-    .orderBy(sort === 'name_desc' ? desc(sortName) : asc(sortName), enterprise.id)
+    .orderBy(...order, enterprise.id)
   return named.map(row => row.id)
 }

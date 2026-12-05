@@ -12,7 +12,8 @@ import FilterChip from './FilterChip.vue'
  */
 const props = withDefaults(
   defineProps<{
-    items: readonly { key: string; label: string }[]
+    items: readonly { key: string; label: string; editable?: boolean; removeLabel?: string }[]
+    compact?: boolean
     clearLabel?: string
     /** 生效条件达到这个数量才出现整体清除按钮。 */
     showClearMin?: number
@@ -24,6 +25,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   remove: [key: string]
+  edit: [key: string]
   clear: []
 }>()
 
@@ -36,10 +38,12 @@ const showClear = computed(() => props.items.length >= props.showClearMin)
     role="group"
     :aria-label="ariaLabel"
     class="flex min-w-0 flex-wrap items-center gap-1.5"
+    :class="compact && 'max-sm:flex-nowrap'"
   >
     <TransitionGroup
       tag="div"
       class="flex min-w-0 flex-wrap items-center gap-1.5"
+      :class="compact && 'max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:overscroll-x-contain max-sm:[scrollbar-width:thin] max-sm:[&>*]:shrink-0'"
       enter-active-class="transition duration-150 ease-snap motion-reduce:transition-none"
       enter-from-class="scale-90 opacity-0"
       leave-active-class="transition duration-100 ease-snap motion-reduce:transition-none"
@@ -49,7 +53,8 @@ const showClear = computed(() => props.items.length >= props.showClearMin)
       <FilterChip
         v-for="item in items"
         :key="item.key"
-        :label="item.label"
+        :label="item.label" :editable="item.editable" @edit="emit('edit', item.key)"
+        :remove-label="item.removeLabel"
         :disabled="disabled"
         @remove="emit('remove', item.key)"
       />
@@ -58,7 +63,7 @@ const showClear = computed(() => props.items.length >= props.showClearMin)
       v-if="showClear"
       variant="ghost"
       size="sm"
-      class="text-muted-foreground h-7 px-2 text-xs"
+      class="text-muted-foreground h-7 shrink-0 px-2 text-xs"
       :disabled="disabled"
       @click="emit('clear')"
     >

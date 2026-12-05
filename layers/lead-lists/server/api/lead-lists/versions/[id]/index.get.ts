@@ -3,11 +3,12 @@ import { detailQuery, leadListId } from '../../../../../lib/contracts'
 import { readPostgresLeadVersion } from '../../../../utils/postgres-version-reads'
 
 defineRouteMeta({ openAPI: { tags: ['线索名单'], summary: '查看名单版本、原件及分页行', parameters: [
+  { in: 'query', name: 'sort', description: '按优先级排列的 字段:方向，用逗号分隔。字段为 rowNumber、name、uscc、district、note、linked，方向为 asc 或 desc。空值置后，同值按原件及原行号排列。', schema: { type: 'string' } },
   { in: 'query', name: 'sourceId', schema: { type: 'integer' } },
   { in: 'query', name: 'linked', schema: { type: 'string', enum: ['all', 'linked', 'unlinked'] } },
   { in: 'query', name: 'page', schema: { type: 'integer', default: 1 } },
   { in: 'query', name: 'pageSize', schema: { type: 'integer', minimum: 1, maximum: 200, default: 25 } },
-], responses: { 200: { description: '版本及按原件、行号排序的筛选结果', content: { 'application/json': { schema: {
+], responses: { 200: { description: '版本及排序分页后的筛选结果', content: { 'application/json': { schema: {
   allOf: [
     { $ref: '#/paths/~1api~1lead-lists~1versions/get/responses/200/content/application~1json/schema/properties/versions/items' },
     { type: 'object', properties: { total: { type: 'integer' }, page: { type: 'integer' }, pageSize: { type: 'integer' },

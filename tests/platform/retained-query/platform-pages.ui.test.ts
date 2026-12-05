@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, it, expect, vi, type Mock } from 'vitest'
 import Business from '../../../layers/sme-roster/app/pages/platform-business-processes.vue'
@@ -32,8 +33,10 @@ describe.each([
       await flushPromises()
       expect(optionsFetch.mock.calls[0]![1].query.source).toBe(source)
       view.findComponent(TablePagination).vm.$emit('update:page', 3); await flushPromises()
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('待清除')
+      const dialog = await openTableFilters(view)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('待清除')
       view.findAllComponents(PlatformFilterSelect)[0]!.vm.$emit('update:modelValue', '2'); await flushPromises()
+      await closeTableFilters(dialog)
       await view.findAll('button').find(button => button.text() === '清除筛选')!.trigger('click'); await flushPromises()
       expect(fetch.mock.calls.at(-1)![1].query).toEqual({ view: 'records', page: 1, pageSize: 25 })
       const completed = fetch.mock.calls.length
@@ -54,7 +57,8 @@ describe.each([
   })
   it('cancels a pending text query on unmount', async () => {
     const view = mountPage(); await flushPromises()
-    await view.get('input[aria-label="企业名称或信用代码"]').setValue('未提交')
+    const dialog = await openTableFilters(view)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('未提交')
     view.unmount(); await vi.advanceTimersByTimeAsync(300)
     expect(fetch).toHaveBeenCalledTimes(1)
   })
@@ -62,11 +66,11 @@ describe.each([
     fetch.mockRejectedValueOnce(new Error('read unavailable'))
     const view = mountPage()
     try {
-      await flushPromises(); expect(view.text()).toContain('read unavailable')
+      await flushPromises(); expect(view.text()).toContain('暂时无法读取数据，请重新加载。')
       expect(view.text()).not.toContain('共 0 条')
       expect(view.find('[data-slot="empty"]').exists()).toBe(false)
       await view.get('[data-testid="table-retry"]').trigger('click'); await flushPromises()
-      expect(view.text()).toContain('独立页面样例'); expect(view.text()).not.toContain('read unavailable')
+      expect(view.text()).toContain('独立页面样例'); expect(view.find('[data-testid="table-failure-state"]').exists()).toBe(false)
     } finally { view.unmount() }
   })
   it('keeps the successful rows, count and pagination unit when a view change fails, then retries the new view', async () => {
@@ -81,8 +85,10 @@ describe.each([
     const view = mountPage()
     try {
       await flushPromises()
+      const dialog = await openTableFilters(view)
       const mode = view.findAllComponents(Select).find(control => control.find('[aria-label$="视图"]').exists())!
       mode.vm.$emit('update:modelValue', 'isolated')
+      await closeTableFilters(dialog)
       await flushPromises()
       expect(view.text()).toContain('独立页面样例')
       expect(view.text()).toContain('共 80 条记录')
@@ -109,10 +115,13 @@ describe.each([
     try {
       await flushPromises()
       const title = view.get('[data-slot="empty-title"]').text()
+      const dialog = await openTableFilters(view)
       const mode = view.findAllComponents(Select).find(control => control.find('[aria-label$="视图"]').exists())!
       mode.vm.$emit('update:modelValue', 'isolated')
+      await closeTableFilters(dialog)
       await flushPromises()
-      expect(view.text()).toContain('isolated unavailable')
+      expect(view.text()).toContain('保留第 1 页结果')
+      expect(view.text()).not.toContain('isolated unavailable')
       expect(view.text()).toContain('共 0 条记录')
       expect(view.get('[data-slot="empty-title"]').text()).toBe(title)
     } finally { view.unmount() }
@@ -121,10 +130,12 @@ describe.each([
     const view = mountPage()
     try {
       await flushPromises()
-      expect(view.find('[aria-label="维护批次"]').exists()).toBe(false)
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('保留条件')
+      const dialog = await openTableFilters(view)
+      expect(dialog.find('[aria-label="维护批次"]').exists()).toBe(false)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('保留条件')
       view.findAllComponents(PlatformFilterSelect).find(control => control.props('label') === '称号')!.vm.$emit('update:modelValue', '2')
       await flushPromises()
+      await closeTableFilters(dialog)
       expect(view.findAll('[data-testid="filter-chip"]')).toHaveLength(2)
       await view.get('[aria-label^="移除筛选条件:称号"]').trigger('click')
       await flushPromises()

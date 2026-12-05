@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters } from '../../support/table-filter-dialog'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -24,13 +25,15 @@ it('starts with filtered summary only, preserves unknown fields and rejects late
 })
 it('retains the successful source page after a later page fails and retries only that target', async () => {
   vi.stubGlobal('useRoute', () => reactive({ query: {} }))
-  const fetch = vi.fn().mockResolvedValueOnce({ ...summary('retained'), total: 51 }).mockRejectedValueOnce(new Error('page two unavailable')).mockResolvedValueOnce({ ...summary('second', 8), page: 2, total: 51 })
+  const fetch = vi.fn().mockResolvedValueOnce({ ...summary('retained'), total: 51 }).mockRejectedValueOnce(new Error('[GET] "/api/platform/queries?page=2": 503 Service Unavailable')).mockResolvedValueOnce({ ...summary('second', 8), page: 2, total: 51 })
   vi.stubGlobal('$fetch', fetch)
   const w = mount(Page, { global: { stubs: { NuxtLink: { template: '<a><slot /></a>' }, PageHeader: { template: '<header><slot /></header>' } } } }); wrappers.push(w)
   await flushPromises()
   await w.get('[aria-label="下一页"]').trigger('click'); await flushPromises()
   expect(w.text()).toContain('保留第 1 页结果')
   expect(w.text()).toContain('retained')
+  expect(w.text()).not.toContain('/api/platform/')
+  expect(w.get('[aria-label="查询历史翻页"]').find('[data-testid=table-retry]').exists()).toBe(true)
   await w.get('[data-testid="table-retry"]').trigger('click'); await flushPromises()
   expect(fetch.mock.calls[2]![1].query.page).toBe(2)
   expect(w.text()).toContain('second')
@@ -73,7 +76,7 @@ it('sends malformed exact selectors for validation instead of broadening to hist
   wrappers.push(w)
   await flushPromises()
   expect(fetch.mock.calls[0]![1].query.queryId).toBe('')
-  expect(w.text()).toContain('queryId must be a positive integer')
+  expect(w.text()).toContain('查询编号无效')
   expect(w.find('[data-query-id]').exists()).toBe(false)
 })
 
@@ -88,4 +91,38 @@ it.each(['failed', 'not_queried', 'no_record', 'unrecognized-status'])('preserve
   expect(w.text()).toContain(expected[status] ?? status)
   expect(w.text()).toContain('1 条记录')
   expect(w.text()).toContain('查看查询记录')
+})
+
+it('filters query summaries by collection interface and status while retaining the selected evidence scope', async () => {
+  vi.stubGlobal('useRoute', () => reactive({ query: { enterpriseId: '42' } }))
+  const fetch = vi.fn().mockResolvedValue(summary('fixture'))
+  vi.stubGlobal('$fetch', fetch)
+  const w = mount(Page, { global: { stubs: { NuxtLink: true } } })
+  wrappers.push(w)
+  await flushPromises()
+  await openTableFilters(w)
+  const controls = w.findAllComponents({ name: 'PlatformFilterSelect' })
+  expect(controls).toHaveLength(2)
+  controls[0]!.vm.$emit('update:modelValue', 'apply_list')
+  controls[1]!.vm.$emit('update:modelValue', 'partial')
+  await flushPromises()
+  expect(fetch.mock.lastCall![1].query).toMatchObject({ enterpriseId: '42', interface: 'apply_list', status: 'partial', page: 1, view: 'summary' })
+})
+
+it('returns through the source history entry for the breadcrumb and leaves a direct entry link usable', async () => {
+  vi.stubGlobal('useRoute', () => reactive({ query: { queryId: '7' } }))
+  vi.stubGlobal('$fetch', vi.fn().mockResolvedValue(summary('name:合成企业')))
+  history.replaceState({ back: '/platform-recognized-directory?q=企业' }, '')
+  const back = vi.spyOn(history, 'back').mockImplementation(() => {})
+  try {
+    const w = mount(Page, { global: { stubs: { NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
+    wrappers.push(w)
+    await flushPromises()
+    expect(w.text()).toContain('合成企业')
+    expect(w.text()).not.toContain('name:')
+    await w.get('nav a').trigger('click')
+    expect(back).toHaveBeenCalledTimes(1)
+    history.replaceState({}, '')
+    expect(w.get('nav a').attributes('href')).toBe('/platform-recognized-directory')
+  } finally { back.mockRestore(); history.replaceState({}, '') }
 })

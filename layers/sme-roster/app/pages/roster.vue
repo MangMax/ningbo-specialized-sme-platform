@@ -1,17 +1,13 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { shouldNuxtScrollToTop, useEvidencePreviewScrollRestore } from '#sme-roster/lib/roster/evidence-preview-return'
-import { createReusableTemplate, useMediaQuery, watchDebounced } from '@vueuse/core'
-import {
-  ExternalLink,
-  Search,
-} from '@lucide/vue'
+import { createReusableTemplate, watchDebounced } from '@vueuse/core'
+import { Search } from '@lucide/vue'
+import LedgerExportLink from '#sme-roster/app/components/LedgerExportLink.vue'
 import {
   ENTERPRISE_LIST_TITLE,
-  ENTERPRISE_SORT_HINTS,
-  ENTERPRISE_SORT_LABELS,
-  ENTERPRISE_SORT_ORDER,
   EVENTS,
   FIRST_RECOGNITION_STATUSES,
   FIRST_RECOGNITION_STATUS_ORDER,
@@ -24,7 +20,6 @@ import { NINGBO_DISTRICTS, NINGBO_INDEPENDENT_ZONES } from '#sme-roster/lib/doma
 import {
   DEFAULT_SORT,
   EMPTY_LEDGER_STATE,
-  LEDGER_EXPORT_LABEL,
   ledgerExportUrl,
   ledgerListQuery,
   ledgerStateFromQuery,
@@ -37,12 +32,15 @@ import RosterEnterpriseDrawer from '#sme-roster/app/components/EnterpriseDrawer.
 import RosterEnterpriseListTable, {
   type EnterpriseListRow,
 } from '#sme-roster/app/components/EnterpriseListTable.vue'
+import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
+import { useTableColumns } from '#core/app/composables/useTableColumns'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
+import { ledgerOrderFields, ledgerTableOrder, orderLabels, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
-import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import MultiSelectFilter from '#core/app/components/MultiSelectFilter.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
-import { Button } from '#core/app/components/ui/button'
 import { Input } from '#core/app/components/ui/input'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
@@ -64,7 +62,6 @@ definePageMeta({ scrollToTop: (to, from) => shouldNuxtScrollToTop(to.fullPath, f
 
 const route = useRoute()
 const router = useRouter()
-const isNarrow = useMediaQuery('(max-width: 639px)')
 const [DefineAdvancedFilters, ReuseAdvancedFilters] = createReusableTemplate()
 
 /** 参数集合的规范串:比对「地址栏 ⇄ 页面状态」是否已经一致,避免来回写地址。 */
@@ -86,6 +83,14 @@ function readLedgerState(query: Parameters<typeof ledgerStateFromQuery>[0]): Led
   return ledgerStateFromQuery({ ...query, diffStatus: undefined })
 }
 const state = ref<LedgerState>(readLedgerState(route.query))
+const columns = ['name', 'title', 'uscc', 'district'] as const
+const columnLabels = { ...orderLabels, title: '称号 · 年份批次' }
+const { user, order, hidden, visible, configure, reset, selectUser } = useTableColumns('roster', columns, ['name'])
+const rules = computed({
+  get: () => ledgerTableOrder(state.value.sorts, state.value.sort),
+  set: value => { state.value = { ...state.value, sort: DEFAULT_SORT, sorts: writeOrder(value) || undefined } },
+})
+function sortColumn(field: typeof columns[number]) { rules.value = toggleOrder(rules.value, field) }
 const page = ref(positiveInt(route.query.page) ?? 1)
 const pageSize = ref(clampSize(positiveInt(route.query.pageSize) ?? 25))
 /** 抽屉里那家;**`null` = 抽屉关着**。地址栏参数沿用旧的 `expand`(同一件事的旧写法)。 */
@@ -105,10 +110,10 @@ watchDebounced(
 const DEFAULT_PAGE_SIZE = 25
 
 /** 页面状态 → 地址栏。只写**有值**的东西,免得分享出一串空参数。 */
-function toRouteQuery(expand = selected.value): Record<string, string> {
-  const q = ledgerListQuery(state.value)
-  if (page.value > 1) q.page = String(page.value)
-  if (pageSize.value !== DEFAULT_PAGE_SIZE) q.pageSize = String(pageSize.value)
+function toRouteQuery(expand = selected.value, filters = state.value, pageNumber = page.value, size = pageSize.value): Record<string, string> {
+  const q = ledgerListQuery(filters)
+  if (pageNumber > 1) q.page = String(pageNumber)
+  if (size !== DEFAULT_PAGE_SIZE) q.pageSize = String(size)
   if (expand != null) q.expand = String(expand)
   return q
 }
@@ -178,7 +183,7 @@ const listQuery = computed(() => ({
   page: page.value,
   pageSize: pageSize.value,
 }))
-type LedgerListQueryParams = typeof listQuery.value
+type LedgerListQueryParams = typeof listQuery.value & { sorts?: string; sort?: string }
 type LedgerListQueryResult = {
   rows: EnterpriseListRow[]
   counts: Counts
@@ -209,6 +214,7 @@ const {
   paginationDisabled,
   failureDescription,
 } = useRetainedQuerySnapshot<LedgerListQueryParams, LedgerListQueryResult>(data, isLoading, error, activeRequest)
+const displayedRules = computed(() => ledgerTableOrder(displayedResult.value?.request.params.sorts, displayedResult.value?.request.params.sort))
 const rows = computed<EnterpriseListRow[]>(() => displayedResult.value?.rows ?? [])
 const returnRowsReady = computed(() => !isLoading.value && (displayedResult.value?.request.key === activeRequestKey.value || error.value != null))
 useEvidencePreviewScrollRestore(returnRowsReady)
@@ -241,8 +247,11 @@ function setPage(n: number) {
 async function selectRow(id: number, trigger: HTMLButtonElement | null) {
   if (id === selected.value) return
   drawerReturnFocusTarget.value = trigger
-  const base = { path: route.path, query: toRouteQuery(null), hash: route.hash }
-  const destination = { ...base, query: toRouteQuery(id) }
+  const request = displayedResult.value?.request
+  if (!request) return
+  const query = toRouteQuery(null, readLedgerState(request.params), request.page, request.pageSize)
+  const base = { path: route.path, query, hash: route.hash }
+  const destination = { ...base, query: { ...query, expand: String(id) } }
   if (selected.value != null) {
     await router.replace(destination)
     return
@@ -290,14 +299,6 @@ const districtModel = computed({
   },
 })
 
-const sortOptions = computed(() =>
-  ENTERPRISE_SORT_ORDER.map((code) => ({
-    value: code,
-    label: code === 'recognition' ? '认定年排序' : (ENTERPRISE_SORT_LABELS[code] ?? code),
-    hint: ENTERPRISE_SORT_HINTS[code] ?? '',
-  })),
-)
-
 interface ActiveFilter {
   key: string
   label: string
@@ -325,7 +326,7 @@ const activeFilters = computed<ActiveFilter[]>(() => {
       clear: () => without('title', v),
     })),
     ...(s.district
-      ? [{ key: 'district', label: `属地：${s.district}`, clear: () => patch('district', '') }]
+      ? [{ key: 'district', label: `区县：${s.district}`, clear: () => patch('district', '') }]
       : []),
     ...s.source.map((v) => ({
       key: `source:${v}`,
@@ -383,19 +384,12 @@ const filtered = computed(() => activeFilters.value.length > 0)
 
 function clearFilters() {
   search.value = ''
-  state.value = { ...EMPTY_LEDGER_STATE }
+  state.value = { ...EMPTY_LEDGER_STATE, sort: state.value.sort, sorts: state.value.sorts }
 }
 
 const exportUrl = computed(() => ledgerExportUrl(state.value))
 
 // —— 排序 / 每页条数(都是显示偏好,不是筛选)——
-const sortModel = computed({
-  get: () => state.value.sort,
-  set: (v: string) => {
-    state.value = { ...state.value, sort: v as LedgerState['sort'] }
-  },
-})
-
 function setPageSize(n: number) {
   pageSize.value = clampSize(Math.trunc(n) || DEFAULT_PAGE_SIZE)
   page.value = 1
@@ -428,73 +422,62 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
         summary-prefix="首次认定"
         class="w-32 shadow-none"
       />
-      <Select v-model="sortModel">
-        <SelectTrigger
-          size="sm"
-          class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-32 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
-          :data-active="state.sort !== DEFAULT_SORT"
-          aria-label="排序方式"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent class="shadow-none">
-          <SelectItem v-for="opt in sortOptions" :key="opt.value" :value="opt.value" :title="opt.hint">
-            {{ opt.label }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
     </DefineAdvancedFilters>
 
     <DataTableCard filter-scroll toolbar-label="企业列表筛选">
       <template #toolbar>
-        <div class="flex min-w-0 flex-wrap items-start gap-2">
-          <div data-testid="ledger-filters" class="flex min-w-0 flex-wrap items-center gap-2">
-            <div class="relative w-full sm:w-72">
-              <Search
-                class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <Input
-                v-model="search"
-                size="sm"
-                class="bg-card pl-8 shadow-none"
-                placeholder="企业名称、曾用名或信用代码"
-                aria-label="按企业名称、已确认曾用名或统一社会信用代码搜索"
-              />
+        <TableToolbar role="group" aria-label="企业列表操作">
+          <template #filters>
+            <div data-testid="ledger-filters" class="flex min-w-0 flex-wrap items-center gap-2">
+              <div class="relative w-full sm:w-72">
+                <Search
+                  class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+                  aria-hidden="true"
+                  />
+                <Input
+                  v-model="search"
+                  size="sm"
+                  class="bg-card pl-8 shadow-none"
+                  placeholder="企业名称、曾用名或信用代码"
+                  aria-label="按企业名称、已确认曾用名或统一社会信用代码搜索"
+                  />
+              </div>
+              <MultiSelectFilter
+                v-model="state.title"
+                :options="titleOptions"
+                placeholder="全部称号"
+                summary-prefix="称号"
+                class="w-28 shadow-none"
+                />
+              <Select v-model="districtModel">
+                <SelectTrigger
+                  size="sm"
+                  class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-28 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
+                  :data-active="state.district !== ''"
+                  aria-label="按区县筛选"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="shadow-none">
+                  <SelectItem :value="ALL_DISTRICTS">全部区县</SelectItem>
+                  <SelectItem v-for="d in districtOptions" :key="d" :value="d">{{ d }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <ReuseAdvancedFilters />
             </div>
-            <MultiSelectFilter
-              v-model="state.title"
-              :options="titleOptions"
-              placeholder="全部称号"
-              summary-prefix="称号"
-              class="w-28 shadow-none"
-            />
-            <Select v-model="districtModel">
-              <SelectTrigger
-                size="sm"
-                class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-28 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
-                :data-active="state.district !== ''"
-                aria-label="按属地筛选"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent class="shadow-none">
-                <SelectItem :value="ALL_DISTRICTS">全部属地</SelectItem>
-                <SelectItem v-for="d in districtOptions" :key="d" :value="d">{{ d }}</SelectItem>
-              </SelectContent>
-            </Select>
-            <ReuseAdvancedFilters v-if="!isNarrow" />
-          </div>
-          <div class="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="企业列表操作">
-            <Button as-child variant="outline" size="sm">
-              <a :href="exportUrl"><ExternalLink class="size-3.5" aria-hidden="true" />{{ LEDGER_EXPORT_LABEL }}</a>
-            </Button>
-          </div>
-        </div>
-        <DisclosurePanel v-if="isNarrow" compact :heading-level="2" title="更多筛选与排序">
-          <div class="flex flex-wrap items-center gap-2"><ReuseAdvancedFilters /></div>
-        </DisclosurePanel>
-
+          </template>
+          <template #sort>
+            <TableSortSettings v-model="rules" :labels="orderLabels" :fields="ledgerOrderFields" />
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+              @configure="configure" @reset="reset" @select-user="selectUser" />
+          </template>
+          <template #actions>
+            <LedgerExportLink :key="exportUrl" :href="exportUrl" />
+          </template>
+        </TableToolbar>
+        <TableActiveSorts v-model="rules" :labels="orderLabels" />
         <ActiveFilterBar :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
       </template>
 
@@ -502,6 +485,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
       <TableFailureState v-if="error" title="企业列表暂时无法加载" :compact="!!displayedResult" :pending="isLoading" :description="failureDescription" @retry="retry" />
       <RosterEnterpriseListTable
         v-if="!error || displayedResult"
+        :columns="visible" :rules="displayedRules" @sort="sortColumn"
         :rows="rows"
         :loading="isLoading"
         :has-error="!!error && !displayedResult"

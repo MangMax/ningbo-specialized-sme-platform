@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { chooseCalendarPeriod } from '../../support/calendar-period'
 // Component/composable seam only: these are not actual Nuxt/browser evidence.
 import { DOMWrapper, mount, flushPromises } from '@vue/test-utils'
@@ -173,7 +174,9 @@ it('filters by known IDs, pages with server cursors, fetches details on demand a
   expect(calls.find((c) => c.url === '/api/logs')!.options.query).toMatchObject({
     taskId: 'task-182', module: 'sme-roster', source: 'task'
   })
-  expect(wrapper.get('#log-module').text()).toContain('优质中小企业')
+  const dialog = await openTableFilters(wrapper)
+  expect(dialog.get('#log-module').text()).toContain('优质中小企业')
+  await closeTableFilters(dialog)
   expect(wrapper.get('[data-log-field="module"]').text()).toBe('优质中小企业')
   expect(calls.some((c) => c.url.endsWith(event.id))).toBe(false)
   await wrapper.get('[data-table-next]').trigger('click')
@@ -340,9 +343,10 @@ it('composes filter and policy controls in shared fields while preserving every 
   const { default: Filters } = await import('../../../layers/core/app/components/logs/LogFilters.vue')
   const wrapper = mount(Filters, { props: { filter: { requestId: 'req-180' } }, attachTo: document.body })
   wrappers.push(wrapper)
-  expect(wrapper.findAll('[data-slot="field-group"]')).toHaveLength(2)
-  expect(wrapper.findAll('[data-slot="field"]')).toHaveLength(13)
-  for (const label of wrapper.findAll('label[for]')) {
+  const dialog = await openTableFilters(wrapper)
+  expect(dialog.findAll('[data-slot="field-group"]')).toHaveLength(2)
+  expect(dialog.findAll('[data-slot="field"]')).toHaveLength(13)
+  for (const label of dialog.findAll('label[for]')) {
     expect(document.getElementById(label.attributes('for')!)).not.toBeNull()
     expect(label.element.closest('[data-slot="field"]')).not.toBeNull()
   }
@@ -1279,6 +1283,7 @@ it('renders independent desktop columns and keeps long operation, route, outcome
   wrappers.push(wrapper)
   await flushPromises()
   const scroller = wrapper.get('[data-testid=log-table-scroll]')
+  expect(scroller.get<HTMLElement>('[data-slot="table-container"]').element.style.minWidth).toBe('940px')
   const header = scroller.get('.data-table thead').text()
   for (const label of ['时间', '级别', '来源', '操作', '目标', '结果', '失败码', '耗时', 'HTTP 状态', '详情'])
     expect(header).toContain(label)
@@ -1456,13 +1461,17 @@ it('keeps the current cursor page and drafts across log and configuration tabs w
   })
   wrappers.push(wrapper)
   await flushPromises()
-  expect(wrapper.get('#log-source').text()).toContain('OCR 识别')
-  expect(wrapper.get('#log-outcome').text()).toContain('部分完成')
+  const dialog = await openTableFilters(wrapper)
+  expect(dialog.get('#log-source').text()).toContain('OCR 识别')
+  expect(dialog.get('#log-outcome').text()).toContain('部分完成')
+  await closeTableFilters(dialog)
   expect(wrapper.find('#log-retention-days').exists()).toBe(false)
   await wrapper.get('[aria-label="第 2 页"]').trigger('click')
   await flushPromises()
   expect(calls.filter(c => c.url === '/api/logs').at(-1)!.options.query.cursor).toBe('next-2')
-  await wrapper.get('#log-operation').setValue('draft.operation')
+  const draft = await openTableFilters(wrapper)
+  await draft.get('#log-operation').setValue('draft.operation')
+  await closeTableFilters(draft)
   const reads = calls.filter(c => c.url === '/api/logs').length
   await wrapper.findAll('[role=tab]').find(t => t.text() === '日志配置')!.trigger('keydown', { key: 'Enter' })
   await flushPromises()
@@ -1474,7 +1483,9 @@ it('keeps the current cursor page and drafts across log and configuration tabs w
   await wrapper.findAll('[role=tab]').find(t => t.text() === '运行日志')!.trigger('keydown', { key: 'Enter' })
   await flushPromises()
   expect(wrapper.get('[data-testid=table-pagination]').text()).toContain('第 2 页')
-  expect((wrapper.get('#log-operation').element as HTMLInputElement).value).toBe('draft.operation')
+  const restored = await openTableFilters(wrapper)
+  expect((restored.get('#log-operation').element as HTMLInputElement).value).toBe('draft.operation')
+  await closeTableFilters(restored)
   expect(calls.filter(c => c.url === '/api/logs')).toHaveLength(reads)
   await wrapper.findAll('[role=tab]').find(t => t.text() === '日志配置')!.trigger('keydown', { key: 'Enter' })
   await flushPromises()
@@ -1979,15 +1990,16 @@ it('navigates both log time calendars without applying and submits chosen month 
   const wrapper = mount(Filters, { props: { filter: { from: '2026-10-18T10:04:05Z', to: '2026-10-19T11:06:07Z' } }, attachTo: document.body })
   wrappers.push(wrapper)
   await flushPromises()
+  const dialog = await openTableFilters(wrapper)
   for (const [id, year, month, day] of [['log-from', '2024', '2', '2024-02-29'], ['log-to', '2024', '4', '2024-04-30']]) {
-    await wrapper.get(`#${id}`).trigger('click'); await flushPromises()
+    await dialog.get(`#${id}`).trigger('click'); await flushPromises()
     await chooseCalendarPeriod('年份', year!)
     await chooseCalendarPeriod('月份', month!)
     expect(wrapper.emitted('apply')).toBeUndefined()
     document.querySelector<HTMLElement>(`[data-value="${day}"]`)!.click(); await flushPromises()
-    ;[...document.querySelectorAll('button')].find(button => button.textContent === '完成')!.click(); await flushPromises()
+    ;[...document.querySelectorAll('button')].findLast(button => button.textContent === '完成')!.click(); await flushPromises()
   }
-  await wrapper.get('form').trigger('submit')
+  await dialog.get('form').trigger('submit')
   expect(wrapper.emitted('apply')?.at(-1)).toEqual([{ from: '2024-02-29T10:04:05.000Z', to: '2024-04-30T11:06:07.000Z' }])
   vi.unstubAllEnvs()
 })

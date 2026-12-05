@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { describeTableSort, encodeTableSort, readTableSort } from '#core/lib/table-sort'
 import { clientRequestReference } from '#core/lib/client-logging/request-reference'
 import { computed, ref, watch } from 'vue'
 import TaskListPanel from '#core/app/components/tasks/TaskListPanel.vue'
@@ -33,6 +34,8 @@ const showsExportFilter = computed(() => tab.value === 'all' || tab.value === 's
 const state = computed(() => JOB_STATES.includes(scalar(route.query.state) as JobState) ? scalar(route.query.state) : 'all')
 const positive = (raw: unknown, fallback: number, max: number) => /^\d+$/.test(scalar(raw)) && Number(raw) > 0 ? Math.min(Number(raw), max) : fallback
 const page = computed(() => positive(route.query.page, 1, 1000000)), pageSize = computed(() => positive(route.query.pageSize, 25, 200))
+const sortLabels = { kind: '任务类型', id: '任务编号', state: '状态', createdAt: '创建时间' }
+const sorts = computed(() => readTableSort(route.query.sort, Object.keys(sortLabels)))
 const job = computed(() => scalar(route.query.job))
 const titleCode = computed(() => showsExportFilter.value && TASK_EXPORTS.some(t => t.titleCode === route.query.titleCode) ? scalar(route.query.titleCode) : 'all')
 const selectedExportTitle = computed(() => TASK_EXPORTS.find(entry => entry.titleCode === titleCode.value)?.label)
@@ -54,7 +57,7 @@ function clearFilters() {
 }
 
 const browserHeaders = rosterTaskBrowserHeaders
-const params = computed(() => ({ tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
+const params = computed(() => ({ sort: encodeTableSort(sorts.value), tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
 const key = computed(() => JSON.stringify([params.value]))
 const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<TaskList>(
   key,
@@ -64,6 +67,7 @@ const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<T
 // Only a list payload renders rows; anything partial shows as empty instead of
 // throwing mid-render.
 const rows = computed(() => Array.isArray(data.value?.rows) ? data.value.rows : [])
+const displayedSorts = computed(() => readTableSort(sourceKey.value && JSON.parse(sourceKey.value)[0]?.sort, Object.keys(sortLabels)))
 const stale = computed(() => sourceKey.value !== key.value)
 // The template handler starts a read; it does not wait for it.
 function reload() { void refresh() }
@@ -74,12 +78,14 @@ const readOnlyReason = computed(() => {
 })
 const failureDescription = computed(() => {
   if (!data.value || !sourceKey.value) return '筛选已保留，将自动退避重试，也可立即重新加载。'
-  const [source] = JSON.parse(sourceKey.value) as [{ tab: string; group?: string; state?: JobState; titleCode?: string }]
+  const [source] = JSON.parse(sourceKey.value) as [{ sort?: string; tab: string; group?: string; state?: JobState; titleCode?: string }]
   const sourceState = source.state ? TASK_STATES[source.state] : '全部状态'
   const targetState = state.value === 'all' ? '全部状态' : TASK_STATES[state.value as JobState]
   const titleLabel = (code?: string) => TASK_EXPORTS.find(t => t.titleCode === code)?.label ?? '全部称号'
   const filterLabel = ({ tab, group }: ReturnType<typeof resolveTaskFilters>) => group ? `${tab.label} / ${group.label}` : tab.label
-  return `保留上次结果（${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页）；请求目标为${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页。将在 ${retryIn.value / 1000} 秒后重试。`
+  const targetSort = encodeTableSort(sorts.value)
+  const order = source.sort === targetSort ? '' : `上次排序：${describeTableSort(source.sort, sortLabels)}；请求排序：${describeTableSort(targetSort, sortLabels)}。`
+  return `保留上次结果（${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页）；请求目标为${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页。${order}将在 ${retryIn.value / 1000} 秒后重试。`
 })
 function navigate(patch: Record<string, string | number | undefined>) { return router.push({ path: '/tasks', query: { ...route.query, ...patch } }) }
 function setTab(value: string | number) {
@@ -209,6 +215,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
       <p v-if="exportNotice && !job" :role="exportNotice.tone" :aria-live="exportNotice.tone === 'status' ? 'polite' : 'assertive'" data-testid="export-notice" class="text-sm break-words" :class="exportNotice.tone === 'alert' && 'text-destructive'">{{ exportNotice.text }}</p>
 
       <TaskListPanel
+        :sorts="sorts" :sort-labels="sortLabels" :displayed-sorts="displayedSorts" @sort="navigate({ sort: encodeTableSort($event), page: 1 })"
         :rows="rows" :data="data" :page="page" :page-size="pageSize"
         :loading="loading" :failed="failed" :stale="stale" :failure-description="failureDescription" :dated="dated"
         @reload="reload" @open-detail="openDetail" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })"
@@ -220,7 +227,8 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             </TabsList>
           </Tabs>
           <!-- 每个 Label+Select 自成一组：窄屏折行时标签不会留在上一行、控件掉到下一行 -->
-          <div data-testid="task-filters" class="flex flex-wrap items-center gap-2">
+        </template>
+        <template #filters>
             <div v-if="groups.length" class="flex items-center gap-2">
               <Label for="task-group" class="sr-only">分组</Label>
               <Select :model-value="group ?? 'all'" @update:model-value="navigate({ group: $event === 'all' ? undefined : String($event), titleCode: undefined, page: 1, job: undefined })">
@@ -238,8 +246,6 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
                 <SelectContent class="shadow-none"><SelectGroup><SelectItem value="all">全部状态</SelectItem><SelectItem v-for="s in JOB_STATES" :key="s" :value="s">{{ TASK_STATES[s] }}</SelectItem></SelectGroup></SelectContent>
               </Select>
             </div>
-            <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
-            <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
             <div v-if="showsExportFilter" class="flex min-w-0 items-center gap-2">
               <Label for="export-title-filter" class="sr-only">导出称号</Label>
               <Select :model-value="titleCode" @update:model-value="navigate({ titleCode: $event === 'all' ? undefined : String($event), page: 1, job: undefined })">
@@ -247,8 +253,12 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
                 <SelectContent class="shadow-none"><SelectGroup><SelectItem value="all">全部称号</SelectItem><SelectItem v-for="entry in TASK_EXPORTS" :key="entry.titleCode" :value="entry.titleCode">{{ entry.label }}</SelectItem></SelectGroup></SelectContent>
               </Select>
             </div>
-            <Button size="sm" variant="outline" class="ml-auto" :disabled="loading" @click="reload">刷新列表</Button>
-          </div>
+        </template>
+        <template #actions>
+            <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
+            <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
+            <Button size="sm" variant="outline" :disabled="loading" @click="reload">刷新列表</Button></template>
+        <template #conditions>
           <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         </template>
         <template #status="{ row }">

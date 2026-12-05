@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { PiniaColada } from '@pinia/colada'
 import { createPinia } from 'pinia'
@@ -60,9 +61,11 @@ async function render(path = '/lead-lists', data = catalog, rows: LeadRow[] = [
   await flushPromises()
   const ids = () => view.findAll('[data-lead-version]').map(link => link.attributes('data-lead-version'))
   const filter = async (id: string, value: string) => {
+    const dialog = await openTableFilters(view)
     const control = view.findAllComponents(Select).find(select => select.find(`#lead-catalog-${id}`).exists())
     expect(control).toBeDefined()
     control!.vm.$emit('update:modelValue', value)
+    await closeTableFilters(dialog)
     await flushPromises()
   }
   return { router, view, fetch, ids, filter }
@@ -259,5 +262,43 @@ it('retains the successful rows and page after a filter failure and retries the 
     expect(table().text()).not.toContain('鄞州企业')
     expect(table().text()).toContain('镇海企业')
     expect(fetch).toHaveBeenLastCalledWith('/api/lead-lists/versions/1', { query: { page: 1, pageSize: 25, sourceId: 2, linked: 'all' } })
+  } finally { view.unmount() }
+})
+
+it('sorts the whole filtered catalog before pagination and keeps the order on return', async () => {
+  const { view, ids } = await render('/lead-lists?listType=service&pageSize=1')
+  try {
+    await view.get('th button[aria-label="按获取日期排序"]').trigger('click')
+    await flushPromises()
+    expect(ids()).toEqual(['3'])
+    await view.get('[data-lead-version="3"]').trigger('click')
+    await flushPromises()
+    await view.findAll('a').find(link => link.text().includes('返回名单目录'))!.trigger('click')
+    await flushPromises()
+    expect(ids()).toEqual(['3'])
+  } finally { view.unmount() }
+})
+
+it('offers only applicable columns for a single-original version', async () => {
+  const { view } = await render('/lead-lists?version=1')
+  try {
+    const toolbar = view.get('[aria-label="名单企业"]').element.closest('.paginated-table-card')!
+    toolbar.querySelector<HTMLButtonElement>('button[aria-label="配置列"]')!.click()
+    await flushPromises()
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('[role="checkbox"][aria-label="企业名称"]')).toBeTruthy()
+    expect(dialog.querySelector('[role="checkbox"][aria-label="来源原件"]')).toBeNull()
+  } finally { view.unmount() }
+})
+
+it('expands all active sort levels without changing the sorted catalog', async () => {
+  const { view, ids } = await render('/lead-lists?catalogSort=channel:asc,listType:asc,series:desc')
+  try {
+    const before = ids()
+    const expand = view.get('button[aria-label="展开全部 3 级排序"]')
+    await expand.trigger('click')
+    expect(expand.attributes('aria-expanded')).toBe('true')
+    expect(view.get('[aria-label="已应用的排序"]').text()).toContain('3. 名单降序')
+    expect(ids()).toEqual(before)
   } finally { view.unmount() }
 })

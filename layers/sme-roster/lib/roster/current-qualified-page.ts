@@ -12,6 +12,7 @@ export interface CurrentQualifiedFilter {
   validYear?: number
   maintenanceYear?: number
   maintenanceBatch?: number
+  sorts?: string
   sort?: 'id_asc' | 'name_asc' | 'name_desc'
   page?: number
   pageSize?: number

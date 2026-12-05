@@ -723,3 +723,9 @@ COMMENT ON COLUMN business.platform_export_row.city IS '城市原值。';
 COMMENT ON COLUMN business.platform_export_row.reg_status IS '登记状态原值。';
 COMMENT ON COLUMN business.platform_export_row.raw_fields IS '整行原值 JSON。';
 COMMENT ON COLUMN business.platform_export_row.created_at IS '创建时间。';
+
+SELECT to_regclass('business.enterprise_indicator_value') IS NOT NULL AS has_indicator_tables \gset
+\if :has_indicator_tables
+\ir economic-indicator-comments.sql
+\ir indicator-calculation-comments.sql
+\endif

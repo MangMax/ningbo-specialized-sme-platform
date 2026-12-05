@@ -82,7 +82,7 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
     const { filter, exportReady } = listOptions?.(q) ?? { exportReady: false }
     const kinds = tab.id === 'all' ? undefined : getTaskFilterKinds(tab.id, group?.id)
     const { data, rows } = await db.transaction(async tx => {
-      const data = await listPostgresTaskCenter(tx, { page, pageSize, state, kinds, filter })
+      const data = await listPostgresTaskCenter(tx, { page, pageSize, state, kinds, filter, sort: q.sort })
       return { data, rows: await projectSummaries(tx, data.rows, authorizedFor, false, writable) }
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
     const counts: TaskList['counts'] = { ...Object.fromEntries(getTaskTabs().map(({ id }) => [id, 0])), all: 0 }

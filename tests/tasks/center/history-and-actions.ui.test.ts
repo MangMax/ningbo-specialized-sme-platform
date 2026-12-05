@@ -22,6 +22,7 @@
 //
 // The drawer is a **real** Reka Sheet: it teleports into document.body, so the
 // detail is read from `document`, not from the wrapper.
+import { openTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
@@ -430,14 +431,15 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   })
   const wrapper = await mountPage({ viewport: 'mobile' })
   const tabs = wrapper.findAll('[role="tab"]')
-  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单'])
+  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单', '经济指标'])
   expect(wrapper.text()).toContain('legacy-import')
   const roster = tabs[2]!
   await roster.trigger('mousedown', { button: 0 })
   await settle()
   expect(roster.attributes('aria-selected')).toBe('true')
   expect(wrapper.text()).not.toContain('legacy-import')
-  const group = wrapper.get('[aria-label="任务分组"]')
+  const dialog = await openTableFilters(wrapper)
+  const group = dialog.get('[aria-label="任务分组"]')
   await group.trigger('pointerdown', { button: 0, pointerType: 'mouse' })
   await group.trigger('click')
   await settle()

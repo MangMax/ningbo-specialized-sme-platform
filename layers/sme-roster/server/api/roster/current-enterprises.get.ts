@@ -18,6 +18,7 @@ defineRouteMeta({ openAPI: {
     { name: 'validYear', in: 'query', schema: { type: 'integer', minimum: 1000, maximum: 9999 }, description: '仅 innovative_sme 已确认 queryBusList 来源行 date-only rddqrq 的有效年份；缺失或矛盾不匹配，不是生命周期 dueYear。' },
     { name: 'maintenanceYear', in: 'query', schema: { type: 'integer', minimum: 1000, maximum: 9999 }, description: '仅 innovative_sme 已确认 queryBusList 来源行在 whpcyear 为空时，取 YYYY-N 型 whpc 的年份前缀。' },
     { name: 'maintenanceBatch', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 15 }, description: '必须同时提供 maintenanceYear；当前已验证返回字段不支持正向批次事实，保持未知，不生成批次选项或确定命中。' },
+    { name: 'sorts', in: 'query', description: '按优先级列出字段和方向，如 district:asc,name:desc。空值最后，同值按企业 ID。', schema: { type: 'string' } },
     { name: 'sort', in: 'query', schema: { type: 'string', enum: ['id_asc', 'name_asc', 'name_desc'], default: 'id_asc' } },
     { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000000, default: 1 } },
     { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 25 } },

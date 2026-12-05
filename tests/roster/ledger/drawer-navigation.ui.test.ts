@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
@@ -72,9 +73,10 @@ it.each([1280, 390])('keeps ledger export and filters available at %ipx', async 
   expect(exportLink.pathname).toBe('/api/roster/export')
   expect(exportLink.searchParams.get('q')).toBe('精密')
   expect(exportLink.searchParams.get('district')).toBe('鄞州区')
-  expect(actions.find('button').exists()).toBe(false)
-  expect(view.find('[aria-label="按属地筛选"]').exists()).toBe(true)
-  expect(view.text().includes('更多筛选与排序')).toBe(width <= 639)
+  expect(actions.find('button[aria-label="配置列"]').exists()).toBe(true)
+  expect(view.find('[aria-label="按区县筛选"]').exists()).toBe(false)
+  const dialog = await openTableFilters(view)
+  expect(dialog.get('[aria-label="按区县筛选"]').isVisible()).toBe(true)
 })
 
 it('opens the drawer in history and returns to the filtered ledger before leaving it', async () => {
@@ -88,7 +90,9 @@ it('opens the drawer in history and returns to the filtered ledger before leavin
   expect(router.currentRoute.value).toMatchObject({ path: '/roster', query: { q: '精密', district: '鄞州区' } })
   expect(router.currentRoute.value.query.expand).toBeUndefined()
   expect(view.text()).not.toContain('关闭抽屉')
-  expect(view.get('input').element.value).toBe('精密')
+  const dialog = await openTableFilters(view)
+  expect(dialog.get('input').element.value).toBe('精密')
+  await closeTableFilters(dialog)
   router.forward()
   await flushPromises()
   expect(view.text()).toContain('关闭抽屉')
@@ -118,9 +122,40 @@ it('shows a zero count only after a confirmed empty result and retains it across
   await flushPromises()
   expect(view.getComponent(TablePagination).text()).toContain('共 0 家')
   expect(view.getComponent(TablePagination).props('loading')).toBe(false)
-  await view.get('input').setValue('断开')
+  const dialog = await openTableFilters(view)
+  await dialog.get('input').setValue('断开')
+  await closeTableFilters(dialog)
   await vi.waitFor(() => expect(view.getComponent(TableFailureState).text()).toContain('企业列表暂时无法加载'))
   expect(view.getComponent(TablePagination).text()).toContain('共 0 家')
   expect(view.getComponent(TablePagination).props('loading')).toBe(true)
   expect(view.text()).toContain('没有匹配的企业')
+})
+
+it('opens a retained enterprise in the successful source and sort context after a failed search', async () => {
+  const { view, router } = await openLedger('/roster?source=jxj&sorts=district:asc,name:desc')
+  const dialog = await openTableFilters(view)
+  await dialog.get('input').setValue('断开')
+  await closeTableFilters(dialog)
+  await vi.waitFor(() => expect(view.findComponent(TableFailureState).exists()).toBe(true))
+  await view.get('[data-testid="enterprise-name-trigger"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ source: 'jxj', sorts: 'district:asc,name:desc', expand: '13' })
+})
+
+it('保留当前名单和筛选，允许用同一导出地址重试失败下载', async () => {
+  const { view, router } = await openLedger('/roster?district=鄞州区&sorts=name:desc')
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 500 }))
+  vi.stubGlobal('fetch', request)
+  const anchor = view.get('[aria-label="企业列表操作"] a')
+  const url = anchor.attributes('href')
+  await anchor.trigger('click')
+  await flushPromises()
+  expect(view.get('[role="alert"]').text()).toContain('导出失败')
+  expect(view.get('[data-testid="enterprise-name-trigger"]').text()).toBe('精密企业')
+  expect(router.currentRoute.value.query).toEqual({ district: '鄞州区', sorts: 'name:desc' })
+  request.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  expect(anchor.text()).toBe('重试导出')
+  await anchor.trigger('click')
+  await flushPromises()
+  expect(request.mock.calls.map(call => call[0])).toEqual([url, url])
 })

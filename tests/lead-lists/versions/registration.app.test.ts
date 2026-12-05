@@ -254,6 +254,9 @@ it('appends verified originals atomically and preserves review, pagination and p
     { id: two.id, enterpriseId: target.id }])
   const lateId = appended.sources[0].id
   expect(await read('?sourceId=' + lateId + '&linked=unlinked&page=2&pageSize=25')).toMatchObject({ total: 26, page: 2, rows: [{ sourceId: lateId, rowNumber: 26 }] })
+  const sorted = '?sourceId=' + lateId + '&linked=unlinked&sort=linked:asc,rowNumber:desc&pageSize=25'
+  expect((await read(sorted)).rows.map((row: { rowNumber: number }) => row.rowNumber)).toEqual(Array.from({ length: 25 }, (_, i) => 26 - i))
+  expect(await read(sorted + '&page=2')).toMatchObject({ total: 26, page: 2, rows: [{ sourceId: lateId, rowNumber: 1 }] })
   expect(await read('/identities')).toContainEqual(['name:鄞州企业', 2])
   expect(await (await app.request(path + '/sources/' + lateId + '/download')).text()).toBe('镇海')
   expect((await app.request(endpoint + '/' + (first.id + 100) + '/sources/' + lateId + '/download')).status).toBe(404)
