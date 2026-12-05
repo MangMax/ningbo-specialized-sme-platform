@@ -15,11 +15,11 @@ it('retains export retry feedback while pending and ignores late downloads and f
       downloads.push(pending)
       return pending.promise
     }
-    return Promise.resolve({ total: 0, asOf: 1000, rows: [] })
+    return Promise.resolve({ total: 0, rows: [] })
   })
   const create = vi.fn()
   vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create }))
-  const page = mount(Page, { global: { stubs: { RosterTitleBadge: true } } })
+  const page = mount(Page)
   const download = () => page.findAll('button').find(b => b.text() === '导出全部结果')!.trigger('click')
   try {
     await flushPromises()

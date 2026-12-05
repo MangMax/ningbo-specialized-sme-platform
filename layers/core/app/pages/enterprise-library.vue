@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toggleTableSort } from '#core/lib/table-sort'
 import { useQuery } from '@pinia/colada'
 import { ArrowDown, ArrowDownUp, ArrowUp, Search } from '@lucide/vue'
 import EnterpriseLibraryFiltersPanel from '#core/app/components/enterprise-library/EnterpriseLibraryFilters.vue'
@@ -168,10 +169,7 @@ function reset() {
 }
 
 function sortColumn(field: EnterpriseLibrarySortField) {
-  const current = sorts.value.find(rule => rule.field === field)
-  sorts.value = current
-    ? sorts.value.map(rule => rule.field === field ? { ...rule, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
-    : [...sorts.value, { field, direction: 'asc' }]
+  sorts.value = toggleTableSort(sorts.value, field)
   page.value = 1
 }
 
@@ -274,14 +272,14 @@ function restoreSourceFocus() {
             <TableRow v-for="row in rows" :key="row.id">
               <template v-for="field in visible" :key="field">
                 <th v-if="field === 'name'" scope="row" class="px-3 py-2.5 text-left align-middle font-medium whitespace-normal">
-                  <button
+                  <Button variant="link" size="xs"
                     type="button"
-                    class="hover:text-primary cursor-pointer text-left font-medium wrap-anywhere hover:underline focus-visible:underline focus-visible:outline-none"
+                    class="h-auto max-w-full justify-start px-0 text-left text-foreground whitespace-normal wrap-anywhere hover:text-primary"
                     :aria-label="`查看资料：${row.name}`"
                     @click="openSource(row, $event)"
                   >
                     {{ row.name }}
-                  </button>
+                  </Button>
                   <span v-if="(visible.includes('uscc') && row.uscc) || (visible.includes('district') && row.districtName)" class="text-muted-foreground mt-0.5 flex flex-wrap gap-x-2 text-table font-normal @min-[48rem]:hidden">
                     <span v-if="visible.includes('uscc') && row.uscc" class="tabular-nums">{{ row.uscc }}</span>
                     <span v-if="visible.includes('district') && row.districtName">{{ row.districtName }}</span>

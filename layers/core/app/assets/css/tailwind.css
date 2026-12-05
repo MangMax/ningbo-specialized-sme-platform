@@ -485,6 +485,12 @@
   .workspace-list > :not(.workspace-list-body, .paginated-table-card) {
     flex-shrink: 0;
   }
+  .table-control-row {
+    @apply flex min-w-0 flex-wrap items-center gap-2;
+  }
+  .table-business-actions {
+    @apply flex min-w-0 flex-wrap items-center gap-2 sm:ml-auto;
+  }
   .table-toolbar {
     @apply shrink-0 space-y-0 border-b p-3 sm:px-4;
   }

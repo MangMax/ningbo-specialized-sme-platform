@@ -21,7 +21,7 @@ function apply() {
 </script>
 
 <template>
-  <Button variant="outline" size="sm" aria-label="排序" title="排序" @click="edit"><ListOrdered aria-hidden="true" /><span class="hidden sm:inline">排序</span></Button>
+  <Button variant="outline" size="sm" aria-label="排序" title="排序" @click="edit"><ListOrdered aria-hidden="true" />排序{{ rules.length ? ' · ' + rules.length : '' }}</Button>
   <ModalDialog v-model:open="open" title="多级排序">
     <TableSortRules v-model="draft" :fields="fields" :labels="labels" />
     <template #footer>

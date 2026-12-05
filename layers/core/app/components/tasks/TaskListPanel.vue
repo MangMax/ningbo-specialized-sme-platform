@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import { primaryAriaSort, toggleTableSort } from '#core/lib/table-sort'
@@ -42,7 +43,7 @@ defineEmits<{
   pageSize: [size: number]
 }>()
 
-defineSlots<{ status(props: { row: TaskSummary }): unknown; toolbar?(): unknown }>()
+defineSlots<{ status(props: { row: TaskSummary }): unknown; toolbar?(): unknown; filters?(): unknown; actions?(): unknown; conditions?(): unknown }>()
 
 function taskStateVariant(state: TaskSummary['state']) {
   if (state === 'done') return 'success'
@@ -65,10 +66,21 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
   <DataTableCard filter-scroll toolbar-label="任务列表筛选与操作">
     <template #toolbar>
       <slot name="toolbar" />
-      <div class="flex flex-wrap items-center gap-2">
-        <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="$emit('sort', $event)" />
-        <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
-      </div>
+      <TableToolbar data-testid="task-filters">
+        <template #filters>
+          <slot name="filters" />
+        </template>
+        <template #sort>
+          <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="$emit('sort', $event)" />
+        </template>
+        <template #columns>
+          <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
+        </template>
+        <template #actions>
+          <slot name="actions" />
+        </template>
+      </TableToolbar>
+      <slot name="conditions" />
       <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="$emit('sort', $event)" />
     </template>
 
@@ -85,7 +97,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
         <TableBody>
           <TableRow v-for="row in rows" :key="row.id" :data-task-row="row.id">
             <template v-for="field in visible" :key="field">
-              <TableCell v-if="field === 'kind'"><div class="flex flex-col gap-1"><button type="button" class="hover:text-primary w-fit cursor-pointer text-left font-medium hover:underline focus-visible:underline focus-visible:outline-none" @click="$emit('openDetail', row.id)">{{ row.label }}</button><span class="text-muted-foreground font-mono text-xs break-all">{{ row.id }}</span><span v-if="row.error" class="text-destructive max-w-xs text-xs">{{ row.error }}</span></div></TableCell>
+              <TableCell v-if="field === 'kind'"><div class="flex flex-col gap-1"><Button variant="link" size="xs" type="button" class="h-auto max-w-full justify-start px-0 text-left text-foreground whitespace-normal wrap-anywhere hover:text-primary" @click="$emit('openDetail', row.id)">{{ row.label }}</Button><span class="text-muted-foreground font-mono text-xs break-all">{{ row.id }}</span><span v-if="row.error" class="text-destructive max-w-xs text-xs">{{ row.error }}</span></div></TableCell>
               <TableCell v-else-if="field === 'state'"><div class="flex flex-col items-start gap-1"><Badge :variant="taskStateVariant(row.state)" class="whitespace-nowrap">{{ TASK_STATES[row.state] ?? row.state }}</Badge><slot name="status" :row="row" /></div></TableCell>
               <TableCell v-else-if="field === 'progress'"><TaskProgress v-if="row.progress?.stage" :progress="row.progress" /></TableCell>
               <TableCell v-else-if="field === 'createdAt'" class="text-muted-foreground text-xs"><time v-if="row.createdAt" :datetime="row.createdAt">{{ dated(row.createdAt) }}</time></TableCell>

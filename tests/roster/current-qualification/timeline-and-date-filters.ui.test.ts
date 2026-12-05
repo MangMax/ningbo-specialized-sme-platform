@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { chooseCalendarPeriod } from '../../support/calendar-period'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -77,6 +78,7 @@ it.each([false, true])('retains new-filter source identity and detail return par
 it('applies a complete recognition range to the URL, removes its chip, and resets dependent filters', async () => {
   const {wrapper,router,calls}=await setup({validYear:'2027',maintenanceYear:'2023',maintenanceBatch:'2'})
   expect(wrapper.find('input[type="date"]').exists()).toBe(false)
+  const dialog = await openTableFilters(wrapper)
   const pickers=wrapper.findAllComponents(DatePicker)
   expect(pickers).toHaveLength(2)
   for (const [index, month, date] of [[0, '1', '2024-01-01'], [1, '12', '2024-12-31']] as const) {
@@ -91,10 +93,11 @@ it('applies a complete recognition range to the URL, removes its chip, and reset
     await flushPromises()
   }
   await flushPromises()
-  const apply=wrapper.findAll('button').find(button => button.text()==='应用时间')!
+  const apply=dialog.findAll('button').find(button => button.text()==='应用时间')!
   await apply.trigger('click'); await flushPromises()
   expect(router.currentRoute.value.query).toMatchObject({recognitionFrom:'2024-01-01',recognitionTo:'2024-12-31',validYear:'2027',maintenanceYear:'2023',maintenanceBatch:'2'})
   expect(calls.at(-1)).toMatchObject({recognitionFrom:'2024-01-01',recognitionTo:'2024-12-31',validYear:'2027',maintenanceYear:'2023',maintenanceBatch:'2'})
+  await closeTableFilters(dialog)
   const chip=wrapper.get('button[aria-label$="认定时间：2024-01-01 至 2024-12-31"]')
   await chip.trigger('click'); await flushPromises()
   expect(router.currentRoute.value.query.recognitionFrom).toBeUndefined()
@@ -119,6 +122,7 @@ it('selects a date through the shared calendar popover and emits a date-only val
 
 it('clears the dependent batch when the existing maintenance-year select changes', async () => {
   const {wrapper,router}=await setup({maintenanceYear:'2023',maintenanceBatch:'2'})
+  await openTableFilters(wrapper)
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护年份筛选"]').exists())!.vm.$emit('update:modelValue','2025')
   await flushPromises()
   expect(router.currentRoute.value.query).toMatchObject({maintenanceYear:'2025'})
@@ -136,17 +140,16 @@ it('keeps current eligibility distinct from unverified validity and maintenance 
 
 it('discloses mobile filters, applies date and option URLs, keeps chips on collapse and restores route before reset', async () => {
   const { wrapper, router, calls } = await setup({ sort: 'name_asc' }, undefined, true)
-  const advanced = () => wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!
+  const advanced = () => wrapper.findAll('button').find(button => button.text() === '筛选')!
   expect(advanced().attributes('aria-expanded')).toBe('false')
-  expect(advanced().text()).toContain('已选 0 项')
-  expect(wrapper.find('[aria-label="按有效年份筛选"]').exists()).toBe(false)
-  expect(wrapper.findAllComponents(DatePicker)).toHaveLength(0)
-  expect(wrapper.find('input[placeholder="名称、曾用名或信用代码"]').exists()).toBe(true)
+  expect(wrapper.find('[aria-label="已选筛选条件"]').exists()).toBe(false)
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull()
+  expect(wrapper.find('input[placeholder="名称、曾用名或信用代码"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('当前显示：专精特新中小企业；有效企业')
   expect(wrapper.text()).not.toContain('排序：稳定企业标识')
-  await advanced().trigger('click'); await flushPromises()
+  const dialog = await openTableFilters(wrapper)
   expect(advanced().attributes('aria-expanded')).toBe('true')
-  expect(wrapper.findAll('[aria-label^="按"]').length).toBe(4)
+  expect(dialog.findAll('[aria-label^="按"]').length).toBe(4)
   expect(wrapper.find('[aria-label="排序方式"]').exists()).toBe(false)
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按有效年份筛选"]').exists())!.vm.$emit('update:modelValue', '2027')
   await flushPromises()
@@ -158,14 +161,14 @@ it('discloses mobile filters, applies date and option URLs, keeps chips on colla
   pickers[0]!.vm.$emit('update:modelValue', '2024-01-01')
   pickers[1]!.vm.$emit('update:modelValue', '2024-12-31')
   await flushPromises()
-  await wrapper.findAll('button').find(button => button.text() === '应用时间')!.trigger('click')
+  await dialog.findAll('button').find(button => button.text() === '应用时间')!.trigger('click')
   await flushPromises()
   const selected = { ...router.currentRoute.value.query }
   expect(selected).toMatchObject({ validYear: '2027', maintenanceYear: '2023', maintenanceBatch: '2', sort: 'name_asc', recognitionFrom: '2024-01-01', recognitionTo: '2024-12-31' })
   expect(calls.at(-1)).toMatchObject(selected)
-  await advanced().trigger('click'); await flushPromises()
+  await closeTableFilters(dialog)
   expect(advanced().attributes('aria-expanded')).toBe('false')
-  expect(advanced().text()).toContain('已选 4 项')
+  expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull()
   const chips = () => wrapper.get('[aria-label="已选筛选条件"]')
   expect(chips().text()).toContain('有效年份：2027')
   expect(chips().text()).toContain('维护批次：第 2 批')
@@ -176,14 +179,14 @@ it('discloses mobile filters, applies date and option URLs, keeps chips on colla
   await router.push({ path: '/current-enterprises', query: selected }); await flushPromises()
   expect(chips().text()).toContain('有效年份：2027')
   expect(advanced().attributes('aria-expanded')).toBe('false')
-  await advanced().trigger('click'); await flushPromises()
+  const restored = await openTableFilters(wrapper)
   expect(wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按有效年份筛选"]').exists())!.props('modelValue')).toBe('2027')
   expect(wrapper.findAllComponents(DatePicker)[0]!.props('modelValue')).toBe('2024-01-01')
+  await closeTableFilters(restored)
   await wrapper.findAll('button').find(button => button.text() === '清除筛选')!.trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.query).toEqual({ titleCode: 'specialized_sme', sort: 'name_asc' })
   expect(wrapper.find('[aria-label="已选筛选条件"]').exists()).toBe(false)
-  expect(advanced().text()).toContain('已选 0 项')
 })
 
  it.each([false, true])('keeps technical qualification provenance out of list rows (narrow=%s)', async narrow => {
@@ -213,23 +216,24 @@ it.each([['little_giant', '小巨人', false], ['specialized_sme', '专精特新
 
 it.each([false, true])('hides empty year and batch filters and redundant success descriptions (narrow=%s)', async narrow => {
   const { wrapper } = await setup({}, undefined, narrow, false)
-  if (narrow) {
-    await wrapper.findAll('button').find(button => button.text().startsWith('筛选、列与导出'))!.trigger('click')
-    await flushPromises()
-  }
-  for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(wrapper.find(`[aria-label="${label}"]`).exists()).toBe(false)
+  const dialog = await openTableFilters(wrapper)
+  for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(dialog.find(`[aria-label="${label}"]`).exists()).toBe(false)
   expect(wrapper.text()).not.toContain('按本库资格判定')
   expect(wrapper.text()).not.toContain('当前显示：')
   expect(wrapper.text()).not.toContain('正式认定仅有年份时')
 })
 it('offers batch filtering only after choosing a year and preserves clearing selected values without options', async () => {
   const { wrapper, router } = await setup()
-  expect(wrapper.find('[aria-label="按维护批次筛选"]').exists()).toBe(false)
+  const dialog = await openTableFilters(wrapper)
+  expect(dialog.find('[aria-label="按维护批次筛选"]').exists()).toBe(false)
   wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按维护年份筛选"]').exists())!.vm.$emit('update:modelValue', '2023')
   await flushPromises()
-  expect(wrapper.get('[aria-label="按维护批次筛选"]').attributes('disabled')).toBeUndefined()
+  expect(dialog.get('[aria-label="按维护批次筛选"]').attributes('disabled')).toBeUndefined()
+  await closeTableFilters(dialog)
   const other = await setup({validYear:'2029', maintenanceYear:'2025', maintenanceBatch:'1'}, undefined, false, false)
-  for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(other.wrapper.find(`[aria-label="${label}"]`).exists()).toBe(true)
+  const otherDialog = await openTableFilters(other.wrapper)
+  for (const label of ['按有效年份筛选', '按维护年份筛选', '按维护批次筛选']) expect(otherDialog.find(`[aria-label="${label}"]`).exists()).toBe(true)
+  await closeTableFilters(otherDialog)
   await other.wrapper.findAll('button').find(button => button.text() === '清除筛选')!.trigger('click'); await flushPromises()
   expect(other.router.currentRoute.value.query.validYear).toBeUndefined()
   expect(other.router.currentRoute.value.query.maintenanceYear).toBeUndefined()

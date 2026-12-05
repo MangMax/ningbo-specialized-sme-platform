@@ -23,11 +23,7 @@ export function describeOrder(rules: OrderRule<keyof typeof orderLabels>[]) {
   return rules.map(rule => orderLabels[rule.field] + (rule.direction === 'asc' ? '升序' : '降序')).join('、')
 }
 
-export function toggleOrder<Field extends string>(rules: OrderRule<Field>[], field: Field): OrderRule<Field>[] {
-  return rules.some(rule => rule.field === field)
-    ? rules.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
-    : [...rules, { field, direction: 'asc' }]
-}
+export { toggleTableSort as toggleOrder } from '../../../core/lib/table-sort'
 
 export function currentTableOrder(sorts: unknown, preset: unknown): OrderRule<typeof currentOrderFields[number]>[] {
   return readOrder(sorts, currentOrderFields) ?? (preset === 'name_asc' || preset === 'name_desc'

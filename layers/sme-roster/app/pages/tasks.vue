@@ -227,7 +227,8 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             </TabsList>
           </Tabs>
           <!-- 每个 Label+Select 自成一组：窄屏折行时标签不会留在上一行、控件掉到下一行 -->
-          <div data-testid="task-filters" class="flex flex-wrap items-center gap-2">
+        </template>
+        <template #filters>
             <div v-if="groups.length" class="flex items-center gap-2">
               <Label for="task-group" class="sr-only">分组</Label>
               <Select :model-value="group ?? 'all'" @update:model-value="navigate({ group: $event === 'all' ? undefined : String($event), titleCode: undefined, page: 1, job: undefined })">
@@ -245,8 +246,6 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
                 <SelectContent class="shadow-none"><SelectGroup><SelectItem value="all">全部状态</SelectItem><SelectItem v-for="s in JOB_STATES" :key="s" :value="s">{{ TASK_STATES[s] }}</SelectItem></SelectGroup></SelectContent>
               </Select>
             </div>
-            <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
-            <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
             <div v-if="showsExportFilter" class="flex min-w-0 items-center gap-2">
               <Label for="export-title-filter" class="sr-only">导出称号</Label>
               <Select :model-value="titleCode" @update:model-value="navigate({ titleCode: $event === 'all' ? undefined : String($event), page: 1, job: undefined })">
@@ -254,8 +253,12 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
                 <SelectContent class="shadow-none"><SelectGroup><SelectItem value="all">全部称号</SelectItem><SelectItem v-for="entry in TASK_EXPORTS" :key="entry.titleCode" :value="entry.titleCode">{{ entry.label }}</SelectItem></SelectGroup></SelectContent>
               </Select>
             </div>
-            <Button size="sm" variant="outline" class="ml-auto" :disabled="loading" @click="reload">刷新列表</Button>
-          </div>
+        </template>
+        <template #actions>
+            <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
+            <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
+            <Button size="sm" variant="outline" :disabled="loading" @click="reload">刷新列表</Button></template>
+        <template #conditions>
           <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         </template>
         <template #status="{ row }">

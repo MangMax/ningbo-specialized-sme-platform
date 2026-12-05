@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
@@ -73,8 +74,9 @@ it.each([1280, 390])('keeps ledger export and filters available at %ipx', async 
   expect(exportLink.searchParams.get('q')).toBe('精密')
   expect(exportLink.searchParams.get('district')).toBe('鄞州区')
   expect(actions.find('button[aria-label="配置列"]').exists()).toBe(true)
-  expect(view.find('[aria-label="按区县筛选"]').exists()).toBe(true)
-  expect(view.text().includes('更多筛选')).toBe(width <= 639)
+  expect(view.find('[aria-label="按区县筛选"]').exists()).toBe(false)
+  const dialog = await openTableFilters(view)
+  expect(dialog.get('[aria-label="按区县筛选"]').isVisible()).toBe(true)
 })
 
 it('opens the drawer in history and returns to the filtered ledger before leaving it', async () => {
@@ -88,7 +90,9 @@ it('opens the drawer in history and returns to the filtered ledger before leavin
   expect(router.currentRoute.value).toMatchObject({ path: '/roster', query: { q: '精密', district: '鄞州区' } })
   expect(router.currentRoute.value.query.expand).toBeUndefined()
   expect(view.text()).not.toContain('关闭抽屉')
-  expect(view.get('input').element.value).toBe('精密')
+  const dialog = await openTableFilters(view)
+  expect(dialog.get('input').element.value).toBe('精密')
+  await closeTableFilters(dialog)
   router.forward()
   await flushPromises()
   expect(view.text()).toContain('关闭抽屉')
@@ -118,7 +122,9 @@ it('shows a zero count only after a confirmed empty result and retains it across
   await flushPromises()
   expect(view.getComponent(TablePagination).text()).toContain('共 0 家')
   expect(view.getComponent(TablePagination).props('loading')).toBe(false)
-  await view.get('input').setValue('断开')
+  const dialog = await openTableFilters(view)
+  await dialog.get('input').setValue('断开')
+  await closeTableFilters(dialog)
   await vi.waitFor(() => expect(view.getComponent(TableFailureState).text()).toContain('企业列表暂时无法加载'))
   expect(view.getComponent(TablePagination).text()).toContain('共 0 家')
   expect(view.getComponent(TablePagination).props('loading')).toBe(true)
@@ -127,7 +133,9 @@ it('shows a zero count only after a confirmed empty result and retains it across
 
 it('opens a retained enterprise in the successful source and sort context after a failed search', async () => {
   const { view, router } = await openLedger('/roster?source=jxj&sorts=district:asc,name:desc')
-  await view.get('input').setValue('断开')
+  const dialog = await openTableFilters(view)
+  await dialog.get('input').setValue('断开')
+  await closeTableFilters(dialog)
   await vi.waitFor(() => expect(view.findComponent(TableFailureState).exists()).toBe(true))
   await view.get('[data-testid="enterprise-name-trigger"]').trigger('click')
   await flushPromises()

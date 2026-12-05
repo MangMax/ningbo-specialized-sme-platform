@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { createHash } from 'node:crypto'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -119,6 +120,7 @@ it.each(states)("single_table_status_and_timeline_$id", async ({ id, label, time
   expect(view.findAllComponents(TablePagination)).toHaveLength(0)
   expect(view.text()).not.toContain('共 0')
   // Exercise the actual select model: changing state resets page, preserving search.
+  const dialog = await openTableFilters(view)
   view.findAllComponents(Select).find(select => select.find('[aria-label="按有效状态筛选"]').exists())!.vm.$emit('update:modelValue', id)
   await flushPromises()
   expect(router.currentRoute.value.query).toEqual({ titleCode: 'innovative_sme', status: id, q: 'synthetic_408', pageSize: '1' })
@@ -129,7 +131,8 @@ it.each(states)("single_table_status_and_timeline_$id", async ({ id, label, time
   expect(view.findAll('tbody tr')).toHaveLength(1)
   expect(view.get('tbody tr').text()).toContain('synthetic_408_' + id)
   expect(view.get('[data-testid="current-enterprise-card"]').text()).toContain('synthetic_408_' + id)
-  expect(view.get('[aria-label="按有效状态筛选"]').text()).toContain(id === 'effective' ? '有效' : label)
+  expect(dialog.get('[aria-label="按有效状态筛选"]').text()).toContain(id === 'effective' ? '有效' : label)
+  await closeTableFilters(dialog)
   expect(view.find('ul[aria-label="企业资格查询结果"]').exists()).toBe(true)
   expect(view.find('p[aria-live="polite"]').exists()).toBe(false)
   expect(view.find('[aria-label="已公布待核企业"]').exists()).toBe(false)
@@ -187,7 +190,9 @@ it("effective_row_with_review_gaps_keeps_unknown_timeline_facts_without_pending_
   response.rows[0]!.qualificationAssessment.snapshotId = digest([scope, titles])
   const before = JSON.stringify(response)
   requests[0]!.result.resolve(response); await flushPromises()
-  expect(view.get('[aria-label="按有效状态筛选"]').text()).toContain('有效')
+  const dialog = await openTableFilters(view)
+  expect(dialog.get('[aria-label="按有效状态筛选"]').text()).toContain('有效')
+  await closeTableFilters(dialog)
   for (const surface of [view.get('tbody tr'), view.get('[data-testid="current-enterprise-card"]')]) {
     expect(surface.findAll('ol li').map(step => step.text())).toEqual(['2025 认定', '→年份未记录 复核（结论待核）'])
     expect(surface.text()).not.toContain('2022 复核')
@@ -344,7 +349,8 @@ it.each([false, true])('route_search_sync_does_not_navigate_after_unmount_narrow
 it('mounted_search_debounces_and_preserves_scope_then_cancels_pending_input_on_unmount', async () => {
   const { view, router } = await setup({ status: 'expired', district: '鄞州区' })
   const push = vi.spyOn(router, 'push')
-  const search = view.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]')
+  const dialog = await openTableFilters(view)
+  const search = dialog.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]')
   await search.setValue('  synthetic_search  ')
   expect(push).not.toHaveBeenCalled()
   await new Promise(resolve => setTimeout(resolve, 350))

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
@@ -103,17 +104,21 @@ onMounted(refresh)
   <WorkspacePage title="经济指标" description="查看企业各年度、各口径的已采用指标。">
     <DataTableCard :body-busy="loading" toolbar-label="年度指标操作">
       <template #toolbar>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-medium">年度指标</h2>
-          <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <div class="flex items-center gap-2"><AdoptedIndicatorFilters :filters="filters" @apply="applyFilters" />
-              <Button size="sm" variant="outline" @click="editSort"><ListOrdered aria-hidden="true" />排序{{ sorts.length ? ' · ' + sorts.length : '' }}</Button>
-              <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
-            </div>
-            <div class="flex items-center gap-2"><Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
-              <Button size="sm" @click="selecting = true">管理指标材料</Button></div>
-          </div>
-        </div>
+        <TableToolbar>
+          <template #filter-trigger>
+            <AdoptedIndicatorFilters :filters="filters" @apply="applyFilters" />
+          </template>
+          <template #sort>
+            <Button size="sm" variant="outline" @click="editSort"><ListOrdered aria-hidden="true" />排序{{ sorts.length ? ' · ' + sorts.length : '' }}</Button>
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name','amount']" @configure="configure" @select-user="selectUser" @reset="reset" />
+          </template>
+          <template #actions>
+            <Button as-child size="sm" variant="outline"><NuxtLink to="/indicator-workbook">Excel 批量录入</NuxtLink></Button>
+            <Button size="sm" @click="selecting = true">管理指标材料</Button>
+          </template>
+        </TableToolbar>
         <ActiveFilterBar :items="chips" @remove="removeFilter" @clear="applyFilters({})" />
         <TableActiveSorts wrap v-model="sorts" :labels="columnLabels" />
       </template>

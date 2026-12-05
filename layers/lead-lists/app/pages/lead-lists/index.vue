@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { ArrowLeft, Check, Download, FileStack, FileText, Minus, Plus } from '@lucide/vue'
@@ -300,7 +301,6 @@ useHead({ title: '线索名单' })
                     </ul>
                   </PopoverContent>
                 </Popover>
-                <LeadListExport :key="`m-${displayed.id}`" :version-id="displayed.id" :secondary-download="Boolean(selectedRows.length)" :disabled="!showingActive || Boolean(detail.error.value)" />
               </div>
             </div>
             <div v-if="displayed" class="min-w-0 flex-1 space-y-0.5 sm:border-l sm:pl-3">
@@ -361,10 +361,7 @@ useHead({ title: '线索名单' })
                 </ul>
               </PopoverContent>
             </Popover>
-            <LeadListExport :key="displayed.id" :version-id="displayed.id" :secondary-download="Boolean(selectedRows.length)" :disabled="!showingActive || Boolean(detail.error.value)" />
-            <Button :variant="selectedRows.length || route.query.exportJob ? 'outline' : 'default'" size="sm" :disabled="!canSupplement" @click="appending = true">
-              <Plus aria-hidden="true" />追加原件与行
-            </Button>
+
           </div>
         </div>
 
@@ -393,39 +390,48 @@ useHead({ title: '线索名单' })
           >{{ source.sourceLabel || source.fileName }} · {{ source.linkedRowCount }}/{{ source.rowCount }}</Button>
         </div>
 
-        <div v-if="displayed" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-          <TableColumnSettings :user="user" :order="settingsOrder" :hidden="settingsHidden" :labels="rowLabels" :required-fields="['name']"
-            @configure="configureRows" @reset="resetRowColumns" @select-user="selectUser" />
-          <LeadSortSettings v-model="sorts" :fields="rowSortFields" :labels="rowLabels" />
-          <template v-if="!selectedRows.length">
+        <TableToolbar v-if="displayed">
+          <template #filters>
             <SingleSelectFilter
               v-if="displayed.sourceCount > 1"
               v-model="sourceFilter"
               :options="sourceSelectOptions"
               :placeholder="`全部原件（${displayed.sourceCount}）`"
               ariaLabel="按原件筛选"
-              class="h-8 sm:hidden"
-            />
+              class="h-8"
+              />
             <SingleSelectFilter v-model="linkedFilter" :options="linkedOptions" placeholder="全部关联状态" ariaLabel="按关联状态筛选" class="h-8" />
-            <Button v-if="activeSource && activeSource.fileAvailable" variant="ghost" size="sm" class="h-8 px-2 text-xs text-primary" as-child>
-              <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${activeSource.id}/download`" :aria-label="`下载${activeSource.fileName}`" download>
-                <Download class="size-3.5" aria-hidden="true" />下载当前原件
-              </a>
-            </Button>
-            <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
-            <div class="ml-auto flex flex-wrap items-center gap-1.5">
-              <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
-                {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-              </Button>
-              <Button :variant="route.query.exportJob ? 'outline' : 'default'" size="sm" class="sm:hidden" :disabled="!canSupplement" @click="appending = true">
-                <Plus aria-hidden="true" />追加原件与行
-              </Button>
-            </div>
           </template>
-          <Button v-else-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" class="ml-auto" :disabled="!canSupplement" @click="selectVersion">
-            {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
-          </Button>
-        </div>
+          <template #sort>
+            <LeadSortSettings v-model="sorts" :fields="rowSortFields" :labels="rowLabels" />
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="settingsOrder" :hidden="settingsHidden" :labels="rowLabels" :required-fields="['name']"
+              @configure="configureRows" @reset="resetRowColumns" @select-user="selectUser" />
+          </template>
+          <template #actions>
+            <template v-if="!selectedRows.length">
+              <Button v-if="activeSource && activeSource.fileAvailable" variant="ghost" size="sm" class="h-8 px-2 text-xs text-primary" as-child>
+                <a :href="`/api/lead-lists/versions/${displayed.id}/sources/${activeSource.id}/download`" :aria-label="`下载${activeSource.fileName}`" download>
+                  <Download class="size-3.5" aria-hidden="true" />下载当前原件
+                </a>
+              </Button>
+              <span role="status" class="sr-only">已选 0 行<template v-if="unlinkedCount > batchLimit"> · 每批最多 {{ batchLimit }} 行</template></span>
+              <div class="ml-auto flex flex-wrap items-center gap-1.5">
+                <Button v-if="unlinkedCount" variant="outline" size="sm" :disabled="!canSupplement" @click="selectVersion">
+                  {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+                </Button>
+              </div>
+            </template>
+            <Button v-else-if="unlinkedCount > selectedRows.length" variant="outline" size="sm" class="ml-auto" :disabled="!canSupplement" @click="selectVersion">
+              {{ unlinkedCount > batchLimit ? `选择前 ${batchLimit} 行` : '全选本版本未关联行' }}
+            </Button>
+            <LeadListExport :key="displayed.id" :version-id="displayed.id" :secondary-download="Boolean(selectedRows.length)" :disabled="!showingActive || Boolean(detail.error.value)" />
+            <Button :variant="selectedRows.length || route.query.exportJob ? 'outline' : 'default'" size="sm" :disabled="!canSupplement" @click="appending = true">
+              <Plus aria-hidden="true" />追加原件与行
+            </Button>
+          </template>
+        </TableToolbar>
         <TableActiveSorts v-if="displayed" v-model="sorts" :labels="rowLabels" />
         <ActiveFilterBar v-if="displayed" compact :items="activeFilters" @remove="key => key === 'source' ? sourceFilter = 'all' : linkedFilter = 'all'" @clear="clearFilters" />
 

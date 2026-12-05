@@ -96,7 +96,6 @@ async function load() {
   }
 }
 
-const mobileFiltersOpen = ref(false)
 const filters = [
   { key: 'q', field: enterpriseQuery, label: (value: string) => `企业：${value.trim()}` },
   { key: 'title', field: titleRaw, label: (value: string) => `称号：${titleLabel(value)}` },
@@ -169,33 +168,27 @@ const emptyTitle = computed(() => resultView.value === 'records' ? '没有匹配
     <template #actions><NuxtLink to="/current-enterprises" class="text-muted-foreground inline-flex items-center gap-1 text-xs hover:underline">当前有效企业查询</NuxtLink></template>
     <DataTableCard toolbar-label="平台认定目录筛选与操作" :body-busy="loading">
       <template #toolbar>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative w-full min-w-0 sm:w-44">
-            <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
-            <Input v-model="enterpriseQuery" size="sm" class="bg-card pl-8 pointer-coarse:min-h-11" placeholder="搜索企业名称或信用代码" aria-label="企业名称或信用代码" />
-          </div>
-          <Select :model-value="view" @update:model-value="changeView($event as 'records' | 'isolated')">
-            <SelectTrigger size="sm" class="bg-card w-26 pointer-coarse:min-h-11 sm:w-26" aria-label="目录视图"><SelectValue>{{ view === 'records' ? '目录记录' : '隔离观察' }}</SelectValue></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="records">目录记录</SelectItem>
-              <SelectItem value="isolated">隔离观察</SelectItem>
-            </SelectContent>
-          </Select>
-          <div id="archive-source-filters" class="order-2 w-full grid-cols-2 gap-2 empty:hidden max-sm:[&>:last-child:nth-child(odd)]:col-span-2 sm:contents"
-            :class="mobileFiltersOpen ? 'grid' : 'hidden'">
+        <PlatformArchiveControls v-model="sorts" :table="table">
+          <template #filters>
+            <div class="relative w-full min-w-0 sm:w-44">
+              <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
+              <Input v-model="enterpriseQuery" size="sm" class="bg-card pl-8 pointer-coarse:min-h-11" placeholder="搜索企业名称或信用代码" aria-label="企业名称或信用代码" />
+            </div>
+            <Select :model-value="view" @update:model-value="changeView($event as 'records' | 'isolated')">
+              <SelectTrigger size="sm" class="bg-card w-26 pointer-coarse:min-h-11 sm:w-26" aria-label="目录视图"><SelectValue>{{ view === 'records' ? '目录记录' : '隔离观察' }}</SelectValue></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="records">目录记录</SelectItem>
+                <SelectItem value="isolated">隔离观察</SelectItem>
+              </SelectContent>
+            </Select>
             <RosterPlatformFilterSelect v-if="filterOptions.titles.length || titleRaw" v-model="titleRaw" :options="filterOptions.titles" label="称号" placeholder="全部称号" :disabled="optionsLoading || optionsError" :format-label="titleLabel" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.validityDates.length || validityDateInput" v-model="validityDateInput" :options="filterOptions.validityDates" label="有效期" placeholder="全部有效期" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="view === 'records' && (filterOptions.years.length || maintenanceYear)" v-model="maintenanceYear" :options="filterOptions.years" label="维护年" placeholder="全部维护年" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.batches.length || maintenanceBatch" v-model="maintenanceBatch" :options="filterOptions.batches" label="维护批次" placeholder="全部批次" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-32" />
             <RosterPlatformFilterSelect v-if="filterOptions.districts.length || district" v-model="district" :options="filterOptions.districts" label="属地" placeholder="全部属地" :disabled="optionsLoading || optionsError" class="w-full pointer-coarse:min-h-11 sm:w-24" />
-          </div>
-          <div class="order-1 ml-auto flex sm:order-none shrink-0 items-center gap-1.5">
-            <Button v-if="Object.values(filterOptions).some(values => values.length)" size="sm" variant="outline" class="sm:hidden"
-              aria-controls="archive-source-filters" :aria-expanded="mobileFiltersOpen" @click="mobileFiltersOpen = !mobileFiltersOpen">筛选</Button>
-            <PlatformArchiveControls v-model="sorts" :table="table" />
-          </div>
-          <span v-if="data && !rows.length" class="text-muted-foreground text-table tabular-nums" aria-live="polite">共 {{ total.toLocaleString('zh-CN') }} {{ resultUnit }}</span>
-        </div>
+          </template>
+        </PlatformArchiveControls>
+        <span v-if="data && !rows.length" class="text-muted-foreground text-table tabular-nums" aria-live="polite">共 {{ total.toLocaleString('zh-CN') }} {{ resultUnit }}</span>
         <ActiveFilterBar compact :items="sortChips" aria-label="已应用的排序" clear-label="清除排序" :show-clear-min="2" @remove="removeSort" @clear="sorts = []" />
         <ActiveFilterBar compact :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         <p v-if="optionsError" role="alert" class="text-destructive flex items-center gap-2 text-sm">筛选选项加载失败<Button variant="ghost" size="sm" :disabled="optionsLoading" @click="reloadOptions">重试</Button></p>

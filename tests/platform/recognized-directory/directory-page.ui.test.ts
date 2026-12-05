@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Page from '../../../layers/sme-roster/app/pages/platform-recognized-directory.vue'
@@ -112,9 +113,10 @@ describe('平台认定目录页面', () => {
     try {
       await flushPromises()
       expect(optionsFetch).toHaveBeenCalledWith('/api/platform/filter-options', expect.objectContaining({query:{source:'recognized-directory',view:'records'}}))
-      expect(view.findAll('input')).toHaveLength(1)
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('甲')
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('甲合成')
+      const dialog = await openTableFilters(view)
+      expect(dialog.findAll('input')).toHaveLength(1)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('甲')
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('甲合成')
       expect(fetch).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(299);expect(fetch).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1);await flushPromises()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { GitCompareArrows } from '@lucide/vue'
 import { ENTERPRISE_LIST_TITLE, PLATFORM_INTERFACES, PLATFORM_QUERY_STATUSES, PLATFORM_RDJBS } from '#sme-roster/lib/labels'
@@ -134,10 +135,12 @@ const identity = (row: PlatformQueriesResult['rows'][number]) => JSON.stringify(
         </BreadcrumbList>
       </Breadcrumb>
     </template>
-    <section v-if="queryId === undefined" class="bg-card grid grid-cols-2 gap-2 rounded-lg border p-3 sm:flex sm:items-center" aria-label="查询历史筛选">
-      <PlatformFilterSelect v-model="interfaceFilter" label="查询来源" placeholder="全部来源" :options="Object.keys(PLATFORM_INTERFACES)" :format-label="value => label(PLATFORM_INTERFACES, value)" class="w-full sm:w-40" />
-      <PlatformFilterSelect v-model="statusFilter" label="查询状态" placeholder="全部状态" :options="Object.keys(PLATFORM_QUERY_STATUSES)" :format-label="value => label(PLATFORM_QUERY_STATUSES, value)" class="w-full sm:w-32" />
-    </section>
+    <TableToolbar v-if="queryId === undefined" class="bg-card rounded-lg border p-3 sm:px-4" aria-label="查询历史筛选">
+      <template #filters>
+        <PlatformFilterSelect v-model="interfaceFilter" label="查询来源" placeholder="全部来源" :options="Object.keys(PLATFORM_INTERFACES)" :format-label="value => label(PLATFORM_INTERFACES, value)" class="w-full sm:w-40" />
+        <PlatformFilterSelect v-model="statusFilter" label="查询状态" placeholder="全部状态" :options="Object.keys(PLATFORM_QUERY_STATUSES)" :format-label="value => label(PLATFORM_QUERY_STATUSES, value)" class="w-full sm:w-32" />
+      </template>
+    </TableToolbar>
     <div class="relative" :class="{ 'min-h-6': isLoading }">
       <TableLoadingStatus kind="platform-query" :loading="isLoading" label="正在加载平台查询历史…" />
       <p v-if="data || queryKey || enterpriseId || queryId" class="text-muted-foreground wrap-anywhere text-xs" aria-live="polite">

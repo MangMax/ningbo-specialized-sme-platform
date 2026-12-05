@@ -12,7 +12,7 @@ import FilterChip from './FilterChip.vue'
  */
 const props = withDefaults(
   defineProps<{
-    items: readonly { key: string; label: string; removeLabel?: string }[]
+    items: readonly { key: string; label: string; editable?: boolean; removeLabel?: string }[]
     compact?: boolean
     clearLabel?: string
     /** 生效条件达到这个数量才出现整体清除按钮。 */
@@ -25,6 +25,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   remove: [key: string]
+  edit: [key: string]
   clear: []
 }>()
 
@@ -52,7 +53,7 @@ const showClear = computed(() => props.items.length >= props.showClearMin)
       <FilterChip
         v-for="item in items"
         :key="item.key"
-        :label="item.label"
+        :label="item.label" :editable="item.editable" @edit="emit('edit', item.key)"
         :remove-label="item.removeLabel"
         :disabled="disabled"
         @remove="emit('remove', item.key)"

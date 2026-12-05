@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import { primaryAriaSort, toggleTableSort } from '#core/lib/table-sort'
@@ -18,7 +19,7 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import { Button } from '#core/app/components/ui/button'
 import { CardTitle } from '#core/app/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '#core/app/components/ui/dialog'
+import ModalDialog from '#core/app/components/ModalDialog.vue'
 import { Field, FieldError, FieldLabel } from '#core/app/components/ui/field'
 import { Input } from '#core/app/components/ui/input'
 import { Table, TableBody, TableCaption, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
@@ -198,18 +199,27 @@ useHead({ title: '字典管理' })
           </Button>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <CardTitle id="dictionary-detail-title" as="h2" tabindex="-1" class="text-lg">{{ label }}</CardTitle>
-            <Button v-if="editable" size="sm" :disabled="saving || !list.data.value" @click="edit()"><Plus aria-hidden="true" />新增选项</Button>
-            <Button v-else-if="active === 'series'" as-child variant="outline" size="sm"><NuxtLink to="/lead-lists">线索名单</NuxtLink></Button>
+
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <Input v-model="search" type="search" size="sm" :aria-label="`搜索${label}条目`"
-              :placeholder="hasCode ? '搜索条目名称或编码' : '搜索条目名称'" class="min-w-32 flex-1 sm:max-w-xs" />
-            <Button variant="outline" size="sm" :disabled="list.isLoading.value" @click="list.refetch()">刷新</Button>
-            <TableSortSettings v-model="sorts" :labels="columnLabels" />
-            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
-              @configure="configure" @select-user="selectUser" @reset="reset" />
-            <span v-if="saved" role="status" class="text-sm">{{ saved }}</span>
-          </div>
+          <TableToolbar>
+            <template #filters>
+              <Input v-model="search" type="search" size="sm" :aria-label="`搜索${label}条目`"
+                :placeholder="hasCode ? '搜索条目名称或编码' : '搜索条目名称'" class="min-w-32 flex-1 sm:max-w-xs" />
+            </template>
+            <template #sort>
+              <TableSortSettings v-model="sorts" :labels="columnLabels" />
+            </template>
+            <template #columns>
+              <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+                @configure="configure" @select-user="selectUser" @reset="reset" />
+            </template>
+            <template #actions>
+              <Button variant="outline" size="sm" :disabled="list.isLoading.value" @click="list.refetch()">刷新</Button>
+              <Button v-if="editable" size="sm" :disabled="saving || !list.data.value" @click="edit()"><Plus aria-hidden="true" />新增选项</Button>
+              <Button v-else-if="active === 'series'" as-child variant="outline" size="sm"><NuxtLink to="/lead-lists">线索名单</NuxtLink></Button>
+            </template>
+          </TableToolbar>
+          <span v-if="saved" role="status" class="text-sm">{{ saved }}</span>
           <TableActiveSorts v-model="sorts" :labels="columnLabels" />
         </template>
 
@@ -264,26 +274,22 @@ useHead({ title: '字典管理' })
       </DataTableCard>
     </div>
 
-    <Dialog :open="Boolean(editing)" @update:open="value => { if (!value && !saving) editing = undefined }">
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{{ editing?.entry ? '编辑' : '新增' }}{{ editing?.label }}</DialogTitle>
-          <DialogDescription v-if="editing?.entry">更新名称后，已有记录将显示新名称。</DialogDescription>
-          <DialogDescription v-else class="sr-only">输入选项名称并保存。</DialogDescription>
-        </DialogHeader>
-        <form class="flex flex-col gap-4" @submit.prevent="save">
+    <ModalDialog :open="Boolean(editing)" :prevent-close="saving"
+      :title="(editing?.entry ? '编辑' : '新增') + (editing?.label ?? '')"
+      :description="editing?.entry ? '更新名称后，已有记录将显示新名称。' : '输入选项名称并保存。'"
+      :hide-description="!editing?.entry" @update:open="value => { if (!value) editing = undefined }">
+      <form id="dictionary-entry" @submit.prevent="save">
           <Field class="gap-1.5" :data-invalid="Boolean(error)">
             <FieldLabel for="dictionary-entry-name">名称</FieldLabel>
             <Input id="dictionary-entry-name" v-model="name" maxlength="120" :disabled="saving" :aria-invalid="Boolean(error)"
               :aria-describedby="error ? 'dictionary-entry-error' : undefined" @update:model-value="error = ''" />
             <FieldError v-if="error" id="dictionary-entry-error">{{ error }}</FieldError>
           </Field>
-          <DialogFooter>
+      </form>
+      <template #footer>
             <Button type="button" variant="outline" :disabled="saving" @click="editing = undefined">取消</Button>
-            <Button type="submit" :disabled="saving">{{ saving ? '正在保存…' : '保存' }}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            <Button type="submit" form="dictionary-entry" :disabled="saving">{{ saving ? '正在保存…' : '保存' }}</Button>
+      </template>
+    </ModalDialog>
   </WorkspacePage>
 </template>

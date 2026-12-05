@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { shouldNuxtScrollToTop, useEvidencePreviewScrollRestore } from '#sme-roster/lib/roster/evidence-preview-return'
-import { createReusableTemplate, useMediaQuery, watchDebounced } from '@vueuse/core'
+import { createReusableTemplate, watchDebounced } from '@vueuse/core'
 import { Search } from '@lucide/vue'
 import LedgerExportLink from '#sme-roster/app/components/LedgerExportLink.vue'
 import {
@@ -33,11 +34,11 @@ import RosterEnterpriseListTable, {
 } from '#sme-roster/app/components/EnterpriseListTable.vue'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import RosterOrderPanel from '#sme-roster/app/components/RosterOrderPanel.vue'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
 import { ledgerOrderFields, ledgerTableOrder, orderLabels, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
-import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import MultiSelectFilter from '#core/app/components/MultiSelectFilter.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import { Input } from '#core/app/components/ui/input'
@@ -61,7 +62,6 @@ definePageMeta({ scrollToTop: (to, from) => shouldNuxtScrollToTop(to.fullPath, f
 
 const route = useRoute()
 const router = useRouter()
-const isNarrow = useMediaQuery('(max-width: 639px)')
 const [DefineAdvancedFilters, ReuseAdvancedFilters] = createReusableTemplate()
 
 /** 参数集合的规范串:比对「地址栏 ⇄ 页面状态」是否已经一致,避免来回写地址。 */
@@ -426,55 +426,58 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
 
     <DataTableCard filter-scroll toolbar-label="企业列表筛选">
       <template #toolbar>
-        <div class="flex min-w-0 flex-wrap items-start gap-2">
-          <div data-testid="ledger-filters" class="flex min-w-0 flex-wrap items-center gap-2">
-            <div class="relative w-full sm:w-72">
-              <Search
-                class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <Input
-                v-model="search"
-                size="sm"
-                class="bg-card pl-8 shadow-none"
-                placeholder="企业名称、曾用名或信用代码"
-                aria-label="按企业名称、已确认曾用名或统一社会信用代码搜索"
-              />
+        <TableToolbar role="group" aria-label="企业列表操作">
+          <template #filters>
+            <div data-testid="ledger-filters" class="flex min-w-0 flex-wrap items-center gap-2">
+              <div class="relative w-full sm:w-72">
+                <Search
+                  class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+                  aria-hidden="true"
+                  />
+                <Input
+                  v-model="search"
+                  size="sm"
+                  class="bg-card pl-8 shadow-none"
+                  placeholder="企业名称、曾用名或信用代码"
+                  aria-label="按企业名称、已确认曾用名或统一社会信用代码搜索"
+                  />
+              </div>
+              <MultiSelectFilter
+                v-model="state.title"
+                :options="titleOptions"
+                placeholder="全部称号"
+                summary-prefix="称号"
+                class="w-28 shadow-none"
+                />
+              <Select v-model="districtModel">
+                <SelectTrigger
+                  size="sm"
+                  class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-28 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
+                  :data-active="state.district !== ''"
+                  aria-label="按区县筛选"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent class="shadow-none">
+                  <SelectItem :value="ALL_DISTRICTS">全部区县</SelectItem>
+                  <SelectItem v-for="d in districtOptions" :key="d" :value="d">{{ d }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <ReuseAdvancedFilters />
             </div>
-            <MultiSelectFilter
-              v-model="state.title"
-              :options="titleOptions"
-              placeholder="全部称号"
-              summary-prefix="称号"
-              class="w-28 shadow-none"
-            />
-            <Select v-model="districtModel">
-              <SelectTrigger
-                size="sm"
-                class="bg-card data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground w-28 shadow-none active:scale-[0.98] transition-transform duration-150 ease-snap motion-reduce:transition-none motion-reduce:active:scale-100"
-                :data-active="state.district !== ''"
-                aria-label="按区县筛选"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent class="shadow-none">
-                <SelectItem :value="ALL_DISTRICTS">全部区县</SelectItem>
-                <SelectItem v-for="d in districtOptions" :key="d" :value="d">{{ d }}</SelectItem>
-              </SelectContent>
-            </Select>
-            <ReuseAdvancedFilters v-if="!isNarrow" />
-          </div>
-          <div class="ml-auto flex flex-wrap items-center justify-end gap-2" role="group" aria-label="企业列表操作">
+          </template>
+          <template #sort>
+            <TableSortSettings v-model="rules" :labels="orderLabels" :fields="ledgerOrderFields" />
+          </template>
+          <template #columns>
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
-            @configure="configure" @reset="reset" @select-user="selectUser" />
+              @configure="configure" @reset="reset" @select-user="selectUser" />
+          </template>
+          <template #actions>
             <LedgerExportLink :key="exportUrl" :href="exportUrl" />
-          </div>
-        </div>
-        <DisclosurePanel v-if="isNarrow" compact :heading-level="2" title="更多筛选">
-          <div class="flex flex-wrap items-center gap-2"><ReuseAdvancedFilters /></div>
-        </DisclosurePanel>
-
-        <RosterOrderPanel v-model="rules" :fields="ledgerOrderFields" />
+          </template>
+        </TableToolbar>
+        <TableActiveSorts v-model="rules" :labels="orderLabels" />
         <ActiveFilterBar :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
       </template>
 

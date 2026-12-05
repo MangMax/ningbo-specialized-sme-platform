@@ -350,9 +350,13 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
       >
         <template #toolbar>
           <LogFilters :filter="filter" @apply="apply">
-            <template #actions>
+            <template #sort>
               <TableSortSettings v-model="sorts" :labels="logSortLabels" />
+            </template>
+            <template #columns>
               <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" @configure="configure" @select-user="selectUser" @reset="reset" />
+            </template>
+            <template #actions>
               <Button v-if="activeTab === 'logs'" type="button" variant="outline" size="sm" :disabled="loading" @click="fresh">刷新最新日志</Button>
             </template>
           </LogFilters>

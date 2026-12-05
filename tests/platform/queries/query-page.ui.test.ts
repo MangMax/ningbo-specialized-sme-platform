@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters } from '../../support/table-filter-dialog'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -99,6 +100,7 @@ it('filters query summaries by collection interface and status while retaining t
   const w = mount(Page, { global: { stubs: { NuxtLink: true } } })
   wrappers.push(w)
   await flushPromises()
+  await openTableFilters(w)
   const controls = w.findAllComponents({ name: 'PlatformFilterSelect' })
   expect(controls).toHaveLength(2)
   controls[0]!.vm.$emit('update:modelValue', 'apply_list')

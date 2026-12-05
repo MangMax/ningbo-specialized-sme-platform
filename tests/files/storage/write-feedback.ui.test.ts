@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref, watch } from 'vue'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -131,12 +132,15 @@ describe('文件页写路径操作反馈', () => {
   it('keeps platform file operations separate from roster fields and filters', async () => {
     const headers = () => view.findAll('thead th').map(header => header.text())
     expect(headers()).toEqual(['文件名', '大小', '操作'])
+    const dialog = await openTableFilters(view)
     expect(view.findAllComponents({ name: 'MultiSelectFilter' })).toHaveLength(0)
+    await closeTableFilters(dialog)
     expect(fetch).toHaveBeenCalledWith('/api/file-library', expect.anything())
     expect(button(view, '上传文件')).toBeDefined()
 
     view.unmount()
     view = mount(RosterFilesPage, { attachTo: document.body, global: { stubs } })
+    await openTableFilters(view)
     const rosterFilters = view.findAllComponents({ name: 'MultiSelectFilter' })
     expect(rosterFilters.map(filter => filter.props('placeholder'))).toEqual(['全部来源', '全部分类状态', '全部解析状态'])
     rosterFilters[0]!.vm.$emit('update:modelValue', ['jxj'])

@@ -22,8 +22,10 @@ export function describeTableSort(raw: unknown, labels: Record<string, string>) 
 }
 
 export function toggleTableSort<F extends string>(rules: TableSort<F>[], field: F): TableSort<F>[] {
-  if (!rules.some(rule => rule.field === field)) return [...rules, { field, direction: 'asc' }]
-  return rules.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
+  const current = rules.find(rule => rule.field === field)
+  if (current?.direction === 'desc') return rules.filter(rule => rule.field !== field)
+  if (!current) return [...rules, { field, direction: 'asc' }]
+  return rules.map(rule => rule.field === field ? { field, direction: 'desc' } : rule)
 }
 
 export function primaryAriaSort(rules: readonly TableSort[], field: string) {

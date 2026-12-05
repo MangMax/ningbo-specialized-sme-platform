@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import TableSortHeading from '#core/app/components/TableSortHeading.vue'
 import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import TableColumnSettings from '../TableColumnSettings.vue'
@@ -380,34 +381,38 @@ watch([selections, q, page, pageSize], async (values, previous) => {
   <WorkspacePage :title="title">
     <DataTableCard filter-scroll toolbar-class="gap-3">
       <template #toolbar>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="relative min-w-0 flex-1 basis-52 sm:max-w-xs">
-            <Search
-              class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
-              aria-hidden="true"
-            />
-            <Input v-model="search" type="search" size="sm" class="pl-8" aria-label="搜索文件名" placeholder="搜索文件名" />
-          </div>
-          <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <TableToolbar>
+          <template #filters>
+            <div class="relative min-w-0 flex-1 basis-52 sm:max-w-xs">
+              <Search
+                class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+                aria-hidden="true"
+                />
+              <Input v-model="search" type="search" size="sm" class="pl-8" aria-label="搜索文件名" placeholder="搜索文件名" />
+            </div>
+            <MultiSelectFilter
+              v-for="filter in criteria"
+              :key="filter.key"
+              :model-value="selections[filter.key] ?? []"
+              :options="[...filter.options]"
+              :placeholder="filter.placeholder"
+              :summary-prefix="filter.label"
+              :class="filter.width"
+              @update:model-value="setFilter(filter.key, $event)"
+              />
+          </template>
+          <template #sort>
             <TableSortSettings :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
+          </template>
+          <template #columns>
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
+          </template>
+          <template #actions>
             <slot name="toolbar-actions" />
             <Button v-if="allowRemoval" variant="ghost" size="sm" @click="deleting = null; deleteFailure = ''; deleteOpen = true">恢复隔离文件</Button>
             <Button size="sm" @click="uploading = true"><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
-          </div>
-        </div>
-        <div v-if="criteria.length" class="flex flex-wrap items-center gap-2">
-          <MultiSelectFilter
-            v-for="filter in criteria"
-            :key="filter.key"
-            :model-value="selections[filter.key] ?? []"
-            :options="[...filter.options]"
-            :placeholder="filter.placeholder"
-            :summary-prefix="filter.label"
-            :class="filter.width"
-            @update:model-value="setFilter(filter.key, $event)"
-          />
-        </div>
+          </template>
+        </TableToolbar>
 
         <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
         <ActiveFilterBar
@@ -490,14 +495,14 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                   </TableCell>
                   <template v-for="field in visible" :key="field">
                     <TableCell v-if="field === 'name'">
-                      <button
+                      <Button variant="link" size="xs"
                         type="button"
-                        class="hover:text-primary block cursor-pointer text-left whitespace-normal wrap-anywhere font-medium hover:underline focus-visible:underline focus-visible:outline-none"
+                        class="h-auto max-w-full justify-start px-0 text-left text-foreground whitespace-normal wrap-anywhere hover:text-primary"
                         :title="`${row.displayName}\n磁盘文件名:${row.filename}\n${row.relPath}`"
                         @click="openPreview(row)"
                       >
                         {{ row.displayName }}
-                      </button>
+                      </Button>
                     </TableCell>
                     <TableCell v-else-if="field === 'bytes'" class="text-muted-foreground text-right text-xs tabular-nums">{{ sizeOf(row) }}</TableCell>
                     <component v-else-if="category?.cells" :is="category.cells" :file="row" :field="field" />

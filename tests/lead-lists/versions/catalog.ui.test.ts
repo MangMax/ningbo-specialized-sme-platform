@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { PiniaColada } from '@pinia/colada'
 import { createPinia } from 'pinia'
@@ -60,9 +61,11 @@ async function render(path = '/lead-lists', data = catalog, rows: LeadRow[] = [
   await flushPromises()
   const ids = () => view.findAll('[data-lead-version]').map(link => link.attributes('data-lead-version'))
   const filter = async (id: string, value: string) => {
+    const dialog = await openTableFilters(view)
     const control = view.findAllComponents(Select).find(select => select.find(`#lead-catalog-${id}`).exists())
     expect(control).toBeDefined()
     control!.vm.$emit('update:modelValue', value)
+    await closeTableFilters(dialog)
     await flushPromises()
   }
   return { router, view, fetch, ids, filter }

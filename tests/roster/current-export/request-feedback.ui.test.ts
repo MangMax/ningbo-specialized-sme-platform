@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { mount, flushPromises } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPinia } from 'pinia'
@@ -47,8 +48,10 @@ it.each(['q', 'district'] as const)('default URL pending export keeps failure vi
   expect(submit().attributes('aria-label')).toBe('导出该称号全量名单：专精特新“小巨人”')
   await submit().trigger('click')
   const body = fetcher.raw.mock.calls[0]![1].body
-  if (filter === 'q') await wrapper.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]').setValue('宁波')
+  const dialog = await openTableFilters(wrapper)
+  if (filter === 'q') await dialog.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]').setValue('宁波')
   else wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按区县筛选"]').exists())!.vm.$emit('update:modelValue', '鄞州区')
+  await closeTableFilters(dialog)
   await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ titleCode: 'little_giant', [filter]: filter === 'q' ? '宁波' : '鄞州区' }))
   reject(new Error('lost export receipt')); await flushPromises()
   expect(wrapper.get('[role="alert"]').text()).toContain('提交尚未确认')
@@ -65,8 +68,10 @@ it.each(['q', 'district'] as const)('default URL pending export opens accepted t
   expect(router.currentRoute.value.fullPath).toBe('/current-enterprises')
   expect(submit().attributes('aria-label')).toBe('导出该称号全量名单：专精特新“小巨人”')
   await submit().trigger('click')
-  if (filter === 'q') await wrapper.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]').setValue('宁波')
+  const dialog = await openTableFilters(wrapper)
+  if (filter === 'q') await dialog.get('input[aria-label="搜索企业名称、已确认曾用名或统一社会信用代码"]').setValue('宁波')
   else wrapper.findAllComponents(Select).find(select => select.find('[aria-label="按区县筛选"]').exists())!.vm.$emit('update:modelValue', '鄞州区')
+  await closeTableFilters(dialog)
   await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ titleCode: 'little_giant', [filter]: filter === 'q' ? '宁波' : '鄞州区' }))
   resolve({ status: 202, _data: { jobId: JOB } }); await flushPromises()
   expect(router.currentRoute.value).toMatchObject({ path: '/tasks', query: { tab: 'sme-roster', group: 'export', titleCode: 'little_giant', page: '1', job: JOB } })

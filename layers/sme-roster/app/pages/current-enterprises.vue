@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { createReusableTemplate, debounceFilter, useMediaQuery, watchWithFilter } from '@vueuse/core'
 import { useQuery } from '@pinia/colada'
@@ -11,9 +12,9 @@ import { NINGBO_DISTRICTS, NINGBO_INDEPENDENT_ZONES } from '#sme-roster/lib/doma
 import { captureQueryRequest, useRetainedQuerySnapshot } from '#core/app/composables/useRetainedQuerySnapshot'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
-import RosterOrderPanel from '#sme-roster/app/components/RosterOrderPanel.vue'
+import TableSortSettings from '#core/app/components/TableSortSettings.vue'
 import RosterColumnHead from '#sme-roster/app/components/RosterColumnHead.vue'
-import { currentOrderFields, currentTableOrder, describeOrder, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
+import { currentOrderFields, currentTableOrder, orderLabels, describeOrder, readOrder, toggleOrder, writeOrder } from '#sme-roster/lib/roster/table-order'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
@@ -26,7 +27,7 @@ import { Skeleton } from '#core/app/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '#core/app/components/ui/tabs'
 import RosterCurrentQualificationTimeline from '#sme-roster/app/components/CurrentQualificationTimeline.vue'
-import DisclosurePanel from '#core/app/components/DisclosurePanel.vue'
+import TableActiveSorts from '#core/app/components/TableActiveSorts.vue'
 import RosterCurrentRosterExportEntry from '#sme-roster/app/components/CurrentRosterExportEntry.vue'
 import DatePicker from '#core/app/components/DatePicker.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
@@ -35,7 +36,6 @@ import TablePagination from '#core/app/components/TablePagination.vue'
 
 const route = useRoute(), router = useRouter()
 const isNarrow = useMediaQuery('(max-width: 639px)')
-const advancedOpen = shallowRef(false)
 // Reuse the same controls in the desktop toolbar and mobile disclosure.
 const [DefineFilters, ReuseFilters] = createReusableTemplate()
 const [DefineDates, ReuseDates] = createReusableTemplate()
@@ -156,7 +156,6 @@ const filterItems = computed(() => activeFilters.value.map(({ key, label }) => (
 function removeFilter(key: string) {
   activeFilters.value.find((filter) => filter.key === key)?.clear()
 }
-const advancedFilterCount = computed(() => activeFilters.value.filter(filter => filter.key !== 'q' && filter.key !== 'status').length)
 function clearFilters() {
   search.value = ''
   dateFrom.value = ''
@@ -198,38 +197,36 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
 
     <DataTableCard toolbar-class="max-sm:gap-1" filter-scroll toolbar-label="名单查询条件">
       <template #toolbar>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <Tabs v-model="titleModel" class="min-w-0 max-sm:w-full">
-            <TabsList class="h-auto max-w-full flex-wrap">
-              <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" :aria-label="TITLES[code]" class="h-auto min-h-8">{{ isNarrow ? TITLE_SHORT[code] : TITLES[code] }}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <TableColumnSettings v-if="!isNarrow" :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
-            @configure="configure" @reset="reset" @select-user="selectUser" />
-          <RosterCurrentRosterExportEntry v-if="!isNarrow" :title-code="title" class="ml-auto justify-end" />
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="relative min-w-0 flex-1 sm:flex-none sm:w-72">
-            <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
-            <Input v-model="search" size="sm" class="bg-card pl-8 shadow-none" placeholder="名称、曾用名或信用代码" aria-label="搜索企业名称、已确认曾用名或统一社会信用代码" />
-          </div>
-          <Select v-model="statusModel">
-            <SelectTrigger size="sm" class="bg-card w-24 sm:w-36 shadow-none" aria-label="按有效状态筛选"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectGroup><SelectItem v-for="(label, code) in CURRENT_STATUS_LABELS" :key="code" :value="code">{{ code === 'effective' ? '有效' : label }}</SelectItem></SelectGroup></SelectContent>
-          </Select>
-          <ReuseFilters v-if="!isNarrow" />
-        </div>
-        <ReuseDates v-if="!isNarrow" />
-        <DisclosurePanel v-else v-model:open="advancedOpen" keep-mounted compact :heading-level="2" :title="`筛选、列与导出（已选 ${advancedFilterCount} 项）`">
-          <div class="flex flex-col gap-3">
-            <div v-if="advancedOpen" class="flex flex-wrap items-center gap-2"><ReuseFilters /></div>
-            <ReuseDates v-if="advancedOpen" />
-            <div class="self-start"><TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
-              @configure="configure" @reset="reset" @select-user="selectUser" /></div>
+        <Tabs v-model="titleModel" class="min-w-0 max-sm:w-full">
+          <TabsList class="h-auto max-w-full flex-wrap">
+            <TabsTrigger v-for="code in CURRENT_TITLES" :key="code" :value="code" :aria-label="TITLES[code]" class="h-auto min-h-8">{{ isNarrow ? TITLE_SHORT[code] : TITLES[code] }}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <TableToolbar>
+          <template #filters>
+            <div class="relative min-w-0 flex-1 sm:flex-none sm:w-72">
+              <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
+              <Input v-model="search" size="sm" class="bg-card pl-8 shadow-none" placeholder="名称、曾用名或信用代码" aria-label="搜索企业名称、已确认曾用名或统一社会信用代码" />
+            </div>
+            <Select v-model="statusModel">
+              <SelectTrigger size="sm" class="bg-card w-24 sm:w-36 shadow-none" aria-label="按有效状态筛选"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectGroup><SelectItem v-for="(label, code) in CURRENT_STATUS_LABELS" :key="code" :value="code">{{ code === 'effective' ? '有效' : label }}</SelectItem></SelectGroup></SelectContent>
+            </Select>
+            <ReuseFilters />
+            <ReuseDates />
+          </template>
+          <template #sort>
+            <TableSortSettings v-model="rules" :labels="orderLabels" :fields="currentOrderFields" />
+          </template>
+          <template #columns>
+            <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="columnLabels" :required-fields="['name']"
+              @configure="configure" @reset="reset" @select-user="selectUser" />
+          </template>
+          <template #actions>
             <RosterCurrentRosterExportEntry :title-code="title" />
-          </div>
-        </DisclosurePanel>
-        <RosterOrderPanel v-model="rules" :fields="currentOrderFields" />
+          </template>
+        </TableToolbar>
+        <TableActiveSorts v-model="rules" :labels="orderLabels" />
         <ActiveFilterBar compact aria-label="已选筛选条件" :items="filterItems" @remove="removeFilter" @clear="clearFilters" />
       </template>
 

@@ -114,7 +114,6 @@ layers/core/server/utils/task-center-events.ts	Lagd6BSSVubIkv-zSxzdXpjlRp6bEHLP4
 layers/core/server/utils/task-center-events.ts	I30TKLnONzsBKhsE4UEz9vr5yBwA3vtBQn_uPardjyCc	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
 layers/core/server/utils/task-center-events.ts	C95VW2bZjCNwzbOXz1g0pNVJROWwf16ytRwhoS2HhNv4	Drizzle 0.45.4 无 PostgreSQL LISTEN 或通知事件订阅 API，专用连接只承接任务通知。
-layers/economic-indicators/server/utils/adopted-list.ts	TOYo9JaLWfeWzQXDm-Gk2IcwF2eKg2FAzynAaHxDPYDM,T-0O7LyFP3ccy0uxzNsUkcSAXiuY7BHl9u43JlayVVqw,TDiFGQy-kLyK7Kv-9urTM4pwIaeWuqTd5h0vUW1NOU2U,T_HuqQZVsO13JQo7iVCOH712bovOHw9bkmBu6LoyhUjk	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
 layers/economic-indicators/server/utils/indicator-store.ts	TI2jBAWtKk2I0XISZs-J2IW_k3WNChCsRDW27oVBVF4U	Drizzle 无事务级范围 advisory lock 构造器，首次采用时没有可锁定的决定行。
 layers/lead-lists/server/utils/postgres-version-reads.ts	TcY-9LkSmGJlX3doJI-Uar9iGrxg5YWgYi8Yd8jTLhiQ	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/lead-lists/server/utils/postgres-version-reads.ts	Tm1V0jrH7pbhIH6hwKZamRYkaVYQzYGNLu6AyWoAq1nU	Drizzle 0.45.4 无表达式 COLLATE 构造器，此处保留字节序比较。
@@ -493,4 +492,18 @@ layers/economic-indicators/server/utils/panorama-query.ts	T0qfI5HBCFxADMfAe2MR5X
 layers/economic-indicators/server/utils/panorama-query.ts	TXi5Ilj-9w9wPUd359bJl9jvSdcu2aMYjaTDqPMvDja0	Drizzle 无区间分类 CASE 构造器，精确十进制门槛区分全段命中、低于及跨界。
 layers/economic-indicators/server/utils/panorama-query.ts	T_HuqQZVsO13JQo7iVCOH712bovOHw9bkmBu6LoyhUjk	Drizzle 无 COALESCE 和数值乘法构造器，金额按可用边界统一单位排序。
 layers/economic-indicators/server/utils/panorama-query.ts	T13dyVPxxl969YY9Iz0eTgnGwZqFoLxsWcFJNMA7QGZE	Drizzle 的 asc/desc 没有 NULLS LAST 参数，避免重复求值同一采用指标子查询。
-layers/economic-indicators/server/utils/panorama-query.ts	TGRjiV4aXmcxKb7qw8OUTRDV1oB3W4JcxC6RwbG4BPuM	Drizzle inArray 展开逐项绑定；用单个 bigint[] 参数传递名录候选集合。
+layers/economic-indicators/server/utils/adopted-list.ts	T_HuqQZVsO13JQo7iVCOH712bovOHw9bkmBu6LoyhUjk	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
+layers/economic-indicators/server/utils/adopted-list.ts	T-0O7LyFP3ccy0uxzNsUkcSAXiuY7BHl9u43JlayVVqw	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
+layers/economic-indicators/server/utils/adopted-list.ts	TDiFGQy-kLyK7Kv-9urTM4pwIaeWuqTd5h0vUW1NOU2U	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
+layers/economic-indicators/server/utils/adopted-list.ts	TOYo9JaLWfeWzQXDm-Gk2IcwF2eKg2FAzynAaHxDPYDM	Drizzle 无精确十进制单位换算及区间边界 COALESCE 构造器，筛选与排序须在分页前由 PostgreSQL 完成。
+layers/economic-indicators/server/utils/panorama-filter.ts	T-0O7LyFP3ccy0uxzNsUkcSAXiuY7BHl9u43JlayVVqw	Drizzle 无 COALESCE 及十进制乘法构造器，在同一采用值上比较精确金额或区间边界。
+layers/economic-indicators/server/utils/panorama-filter.ts	TDiFGQy-kLyK7Kv-9urTM4pwIaeWuqTd5h0vUW1NOU2U	Drizzle 无 COALESCE 及十进制乘法构造器，在同一采用值上比较精确金额或区间边界。
+layers/economic-indicators/server/utils/panorama-filter.ts	TQW_gVTOV5bh2C23K4n6acSwfyBoC1Y31VYwJRBqarfU	Drizzle 无 CASE 单位换算构造器，年度条件使用 PostgreSQL 精确金额换算。
+layers/economic-indicators/server/utils/panorama-filter.ts	TKCdKxvjltuhwNzX4RxuXPYm4I5Mu3Hk_p8iHVAx5P0g	表达式数值常量使用参数绑定并显式转换为 PostgreSQL numeric。
+layers/economic-indicators/server/utils/panorama-filter.ts	TRRD-BrriVb5H_el8GcrcFWfszDqiLzzYh1hMiQbPLYs	表达式文本常量绑定为 text，以支持常量和字段比较。
+layers/economic-indicators/server/utils/panorama-filter.ts	TsoLQSNCjPHOtKiCquFX_iwMNZ4as66URGY7-aONmvYo	指标在运算前按展示单位换算，保留 numeric 精度。
+layers/economic-indicators/server/utils/panorama-filter.ts	TogsX6dn40OD4KBSsnUQbem6_m4GDuCVxOEaRDaqCsF8	年度指标使用单行标量子查询作为运算数，无匹配时返回 NULL。
+layers/economic-indicators/server/utils/panorama-filter.ts	TQYOb9sa2smMZYf11K3LE6Ey5SW-GaCBI6a5UPLOGKBA	表达式加法保留括号及 numeric 精度。
+layers/economic-indicators/server/utils/panorama-filter.ts	TM95FtYwQ0jPRvEi022_sQxUBKvytgDn25GHMRV35peU	表达式减法保留括号及 numeric 精度。
+layers/economic-indicators/server/utils/panorama-filter.ts	T4tSovDwUfIoBjSX5DXydKuGgWr10k9GJbZr0ZvQokac	表达式乘法保留括号及 numeric 精度。
+layers/economic-indicators/server/utils/panorama-filter.ts	TQgvdWwb6ajlInk1JMWRdgVCiI9IYvqyZcHV4PNuH8ls	表达式除法使用 NULLIF 排除零除数，允许其他或条件独立匹配。

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { openTableFilters, closeTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Page from '../../../layers/sme-roster/app/pages/platform-declarations.vue'
@@ -65,9 +66,10 @@ describe('申报记录页面', () => {
     try {
       await flushPromises()
       expect(optionsFetch).toHaveBeenCalledWith('/api/platform/filter-options', expect.objectContaining({query:{source:'declarations',view:'records'}}))
-      expect(view.findAll('input')).toHaveLength(1)
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('甲')
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('甲合成')
+      const dialog = await openTableFilters(view)
+      expect(dialog.findAll('input')).toHaveLength(1)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('甲')
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('甲合成')
       expect(fetch).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(299);expect(fetch).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1);await flushPromises()
@@ -125,8 +127,10 @@ describe('申报记录页面', () => {
     const view = mount(Page, { global: { stubs: { NuxtLink: linkStub } } })
     try {
       await flushPromises()
+      const dialog = await openTableFilters(view)
       view.findAllComponents(Select).find(item => item.find('[aria-label="申报记录视图"]').exists())!.vm.$emit('update:modelValue', 'isolated')
       await flushPromises()
+      await closeTableFilters(dialog)
       await view.findAll('th button').find(button => button.text().startsWith('原行'))!.trigger('click')
       await flushPromises()
       await view.get('tr[data-relation-id] a').trigger('click')
@@ -145,7 +149,9 @@ describe('申报记录页面', () => {
     const view = mountPage()
     try {
       await flushPromises()
-      await view.get('input[aria-label="企业名称或信用代码"]').setValue('无匹配企业')
+      const dialog = await openTableFilters(view)
+      await dialog.get('input[aria-label="企业名称或信用代码"]').setValue('无匹配企业')
+      await closeTableFilters(dialog)
       await vi.advanceTimersByTimeAsync(300)
       await flushPromises()
       await view.get('[data-slot="empty"] button').trigger('click')

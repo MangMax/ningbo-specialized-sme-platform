@@ -210,7 +210,7 @@
 
 ### 2.3 工具栏与筛选
 
-- 列表工具栏统一使用 `table-toolbar`，放在结果卡顶部。左侧放搜索、筛选和视图选择，右侧放当前列表的刷新、导出或上传。窄屏换行时各操作仍在同一卡内。行操作紧随对应记录，表格横向滚动时可固定行操作列。
+- 列表在结果卡顶部使用共享 `TableToolbar`。左侧按「筛选、排序、配置列」排列可用操作。「筛选」统一打开共享 ModalDialog，查询字段位于对话框内。刷新、导出、上传等列表操作在桌面靠右，在窄屏另起一行。行操作紧随对应记录，表格横向滚动时可固定行操作列。
 - 尺寸：列表工具栏控件统一 **32px（h-8）+ 12px 字号（`text-xs`，对齐 LobeUI `fontSizeSM`）+ 14px 图标（`size-3.5`）**——`Input size="sm"`、`SelectTrigger size="sm"`、`SingleSelectFilter`、`MultiSelectFilter`、`Button size="sm"`。搜索框、单值筛选、多值筛选、刷新/导出在同一行时等高且不压过 13px 表格正文。
 - 表单、弹窗、抽屉内常规控件统一 **36px（h-9）+ 13px 字号（`text-table`）**（`Input` / `SelectTrigger` / `Button` / `Textarea` 默认档）；菜单项（`SelectItem` / `DropdownMenuItem`）、标签页（`TabsTrigger`）、表单标签（`Label`）与侧栏导航（`SidebarMenuButton`）同样统一 **13px（`text-table`）**。
 - 筛选控件：单值用 `SingleSelectFilter`（内部是共享 `Select`）、多值用 `MultiSelectFilter`，**不写原生 `<select>`**；「不筛选」用哨兵值 `all`，由调用方翻译成「无该条件」。

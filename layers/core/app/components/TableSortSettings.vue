@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Field extends string = string">
 import { ListOrdered } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import type { TableSort } from '../../lib/table-sort'
@@ -6,10 +6,10 @@ import TableSortRules from './TableSortRules.vue'
 import ModalDialog from './ModalDialog.vue'
 import { Button } from './ui/button'
 
-const props = defineProps<{ labels: Record<string, string> }>()
-const rules = defineModel<TableSort[]>({ required: true })
+const props = defineProps<{ labels: Record<string, string>; fields?: readonly Field[] }>()
+const rules = defineModel<TableSort<Field>[]>({ required: true })
 const open = ref(false)
-const fields = computed(() => Object.keys(props.labels))
+const fields = computed(() => props.fields ?? Object.keys(props.labels) as Field[])
 </script>
 
 <template>

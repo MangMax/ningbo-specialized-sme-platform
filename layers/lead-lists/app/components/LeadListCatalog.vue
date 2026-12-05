@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { useMediaQuery } from '@vueuse/core'
-import { FileText, ListFilter, Plus } from '@lucide/vue'
+import { FileText, Plus } from '@lucide/vue'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import TableFailureState from '#core/app/components/TableFailureState.vue'
@@ -12,7 +12,6 @@ import { Badge } from '#core/app/components/ui/badge'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '#core/app/components/ui/empty'
 import { Field, FieldLabel } from '#core/app/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '#core/app/components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import type { LeadCatalog, LeadVersionSummary } from '../../lib/contracts'
 import TableColumnSettings from '#core/app/components/TableColumnSettings.vue'
@@ -29,9 +28,6 @@ const route = useRoute()
 const router = useRouter()
 const viewport = useTemplateRef('catalog-rows')
 const facetGroup = ref<FacetKey>('channel')
-const showDrawer = ref(false)
-const wide = useMediaQuery('(min-width: 64rem)')
-watch(wide, value => { if (value) showDrawer.value = false })
 
 const fields = [
   { key: 'listType', label: '名单类型', allLabel: '全部类型' },
@@ -156,7 +152,6 @@ watch(() => route.query.version, async (version, previous) => {
 </script>
 
 <template>
-  <!-- 宽屏「目录栏 | 结果卡」双栏；窄屏目录收进工具栏的筛选抽屉，侧栏整列隐藏。 -->
   <div
     class="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]"
     :class="showFilters && 'lg:grid-cols-[minmax(13rem,16rem)_minmax(0,1fr)]'"
@@ -167,41 +162,35 @@ watch(() => route.query.version, async (version, previous) => {
 
     <DataTableCard toolbar-class="gap-1.5 max-sm:p-2 sm:gap-2">
     <template #toolbar>
-      <div class="flex min-w-0 flex-wrap items-center gap-1 sm:gap-2">
-        <Sheet v-if="showFilters" v-model:open="showDrawer">
-          <SheetTrigger as-child>
-            <Button type="button" variant="outline" size="sm" aria-label="筛选" title="筛选" class="lg:hidden"><ListFilter aria-hidden="true" /><span class="hidden sm:inline">筛选</span></Button>
-          </SheetTrigger>
-          <SheetContent side="left" class="w-11/12 min-w-0 gap-0 sm:max-w-sm">
-            <SheetHeader class="shrink-0 border-b px-4 py-4">
-              <SheetTitle>名单筛选</SheetTitle>
-              <SheetDescription class="sr-only">按名单来源和类型筛选</SheetDescription>
-            </SheetHeader>
-            <LeadListFacetBrowser v-model:group="facetGroup" :groups="facets" :selected="selected" @select="setFilter" />
-            <div class="shrink-0 border-t p-3">
-              <Button type="button" class="w-full" @click="showDrawer = false">查看 {{ filtered.length.toLocaleString('zh-CN') }} 份名单</Button>
-            </div>
-          </SheetContent>
-        </Sheet>
-        <Field v-if="showFilters" class="min-w-24 max-w-52 flex-[1_1_6rem] gap-0">
-          <FieldLabel for="lead-catalog-series" class="sr-only">所属系列</FieldLabel>
-          <Select :model-value="filterValue(selected.series)" @update:model-value="setSeries">
-            <SelectTrigger id="lead-catalog-series" size="sm" class="w-full min-w-0 *:data-[slot=select-value]:min-w-0" aria-label="所属系列">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent class="max-w-(--reka-select-content-available-width)">
-              <SelectItem :value="all">全部系列</SelectItem>
-              <SelectItem v-for="option in seriesOptions" :key="option.value" :value="filterValue(option.value)">
-                <span class="min-w-0 wrap-anywhere">{{ option.label }}</span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </Field>
-        <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="catalogLabels" :required-fields="['series']"
-          @configure="configure" @reset="reset" @select-user="selectUser" />
-        <LeadSortSettings v-model="sorts" :fields="catalogFields" :labels="catalogLabels" />
-        <Button type="button" size="sm" class="ml-auto shrink-0" @click="emit('register')"><Plus aria-hidden="true" />新增名单</Button>
-      </div>
+      <TableToolbar>
+        <template #filters>
+          <Field class="min-w-24 max-w-52 flex-[1_1_6rem] gap-0">
+            <FieldLabel for="lead-catalog-series" class="sr-only">所属系列</FieldLabel>
+            <Select :model-value="filterValue(selected.series)" @update:model-value="setSeries">
+              <SelectTrigger id="lead-catalog-series" size="sm" class="w-full min-w-0 *:data-[slot=select-value]:min-w-0" aria-label="所属系列">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent class="max-w-(--reka-select-content-available-width)">
+                <SelectItem :value="all">全部系列</SelectItem>
+                <SelectItem v-for="option in seriesOptions" :key="option.value" :value="filterValue(option.value)">
+                  <span class="min-w-0 wrap-anywhere">{{ option.label }}</span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <LeadListFacetBrowser v-model:group="facetGroup" :groups="facets" :selected="selected" @select="setFilter" class="w-full basis-full" />
+        </template>
+        <template #sort>
+          <LeadSortSettings v-model="sorts" :fields="catalogFields" :labels="catalogLabels" />
+        </template>
+        <template #columns>
+          <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="catalogLabels" :required-fields="['series']"
+            @configure="configure" @reset="reset" @select-user="selectUser" />
+        </template>
+        <template #actions>
+          <Button type="button" size="sm" class="shrink-0" @click="emit('register')"><Plus aria-hidden="true" />新增名单</Button>
+        </template>
+      </TableToolbar>
       <TableActiveSorts v-model="sorts" :labels="catalogLabels" />
       <ActiveFilterBar compact
         aria-label="已选名单筛选条件"

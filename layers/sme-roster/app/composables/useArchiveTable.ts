@@ -1,3 +1,4 @@
+import { toggleTableSort } from '#core/lib/table-sort'
 import { computed, ref, type Ref } from 'vue'
 import { useTableColumns } from '#core/app/composables/useTableColumns'
 import { archiveColumns, type ArchiveSort, type ArchiveSource, type ArchiveView } from '../../lib/platform/archive-columns'
@@ -24,9 +25,7 @@ export function useArchiveTable(source: ArchiveSource, view: Ref<ArchiveView>) {
     sorts.value = sorts.value.filter(rule => rule.field !== field)
   }
   function toggleSort(field: string) {
-    sorts.value = sorts.value.some(rule => rule.field === field)
-      ? sorts.value.map(rule => rule.field === field ? { field, direction: rule.direction === 'asc' ? 'desc' : 'asc' } : rule)
-      : [...sorts.value, { field, direction: 'asc' }]
+    sorts.value = toggleTableSort(sorts.value, field)
   }
   return { tables, table, sorts, sortQuery, sortChips, removeSort, toggleSort }
 }

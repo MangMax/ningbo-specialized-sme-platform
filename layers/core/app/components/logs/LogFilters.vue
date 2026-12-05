@@ -1,18 +1,5 @@
-<!--
-  LogFilters —— 快速筛选与高级筛选在同一个 Card 表面里。
-
-  页面把本组件放进唯一一张筛选卡：顶部一行是级别/来源/模块/结果/操作与提交动作，
-  下方是「更多筛选」折叠区，二者共用这张卡的底色和边框，不再出现“裸工具条 +
-  独立白卡”两个表面。
-
-  桌面（≥sm）：字段与动作同一行，折叠区跨两列在下一行；
-  窄屏：字段 → 折叠区 → 动作。应用筛选只渲染一次，窄屏时排在折叠面板之后，
-  填完最后一个字段就能直接提交，不需要滚回顶部。
-
-  提交边界只有一个：所有字段一起在「应用筛选」或回车时生效。清理范围读的是已应用的
-  filter，不是草稿，所以草稿改动不会改变清理范围。
--->
 <script setup lang="ts">
+import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, type LogFilter } from '#core/lib/logging/contract'
 import { sourceLabel, outcomeLabel, logModuleLabel, getLogModuleOptions } from './logPresentation'
@@ -48,7 +35,6 @@ const choices = [
   { key: 'module', label: '模块', values: getLogModuleOptions() },
   { key: 'outcome', label: '结果', values: LOG_OUTCOMES }
 ]
-// 操作在工具栏里，不在折叠区内：折叠条只报它真正装着的条件。
 const advancedKeys = ['from', 'to', ...ids.map((i) => i.key)] as const
 const liveValues = computed(() => Object.keys(props.filter).filter((key) => key !== 'limit' && key !== 'cursor'))
 const appliedAdvanced = computed(
@@ -85,12 +71,15 @@ watch(
   },
   { immediate: true }
 )
+const filterOpen = ref(false)
+
 function apply() {
   const value: Record<string, string> = {}
   for (const key of ['operation', ...ids.map((i) => i.key), ...choices.map((i) => i.key)])
     if (draft[key] && draft[key] !== ':all') value[key] = draft[key]!.trim()
   for (const key of ['from', 'to']) if (draft[key]) value[key] = new Date(draft[key]!).toISOString()
   emit('apply', value)
+  filterOpen.value = false
 }
 function reset() {
   for (const key of ['operation', ...ids.map((i) => i.key)]) draft[key] = ''
@@ -99,86 +88,95 @@ function reset() {
   draft.to = ''
   advancedOpen.value = false
   emit('apply', {})
+  filterOpen.value = false
 }
 </script>
 <template>
-  <form
-    class="grid min-w-0 grid-cols-1 items-center gap-x-2 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]"
-    aria-label="日志筛选"
-    @submit.prevent="apply"
-  >
-    <FieldGroup
-      class="order-1 flex min-w-0 flex-row flex-wrap items-center gap-2 sm:col-start-1 sm:row-start-1"
-    >
-      <Field
-        v-for="choice in choices"
-        :key="choice.key"
-        orientation="horizontal"
-        class="shrink-0"
-        :class="choice.key === 'module' ? 'w-36 sm:w-40' : 'w-28 sm:w-32'"
+  <TableToolbar v-model:filter-open="filterOpen">
+    <template #filters>
+      <form id="log-filter-form"
+        class="grid w-full min-w-0 gap-3"
+        aria-label="日志筛选"
+        @submit.prevent="apply"
       >
-        <FieldLabel :for="`log-${choice.key}`" class="sr-only">{{ choice.label }}</FieldLabel>
-        <Select v-model="draft[choice.key]">
-          <SelectTrigger
-            :id="`log-${choice.key}`"
-            size="sm"
-            class="bg-card w-full shadow-none data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
-            :data-active="!!draft[choice.key] && draft[choice.key] !== ':all'"
+        <FieldGroup
+          class="flex flex-row flex-wrap gap-2"
+        >
+          <Field
+            v-for="choice in choices"
+            :key="choice.key"
+            orientation="horizontal"
+            class="shrink-0"
+            :class="choice.key === 'module' ? 'w-36 sm:w-40' : 'w-28 sm:w-32'"
           >
-            <SelectValue>{{ summary(choice) }}</SelectValue>
-          </SelectTrigger>
-          <SelectContent><SelectGroup>
-            <SelectItem value=":all">全部{{ choice.label }}</SelectItem>
-            <SelectItem v-for="value in choice.values" :key="value" :value="value">{{ choiceLabel(choice.key, value) }}</SelectItem>
-          </SelectGroup></SelectContent>
-        </Select>
-      </Field>
-      <Separator orientation="vertical" class="hidden h-5 sm:block" aria-hidden="true" />
-      <!-- 操作是这一行里唯一的自由文本：它吃掉剩余宽度，窄屏时独占一行。 -->
-      <Field orientation="horizontal" class="min-w-36 flex-1 sm:max-w-56">
-        <FieldLabel for="log-operation" class="sr-only">操作（精确匹配）</FieldLabel>
-        <Input
-          id="log-operation"
-          v-model="draft.operation"
-          maxlength="96"
-          class="bg-card h-8 shadow-none"
-          placeholder="操作，精确匹配"
-        />
-      </Field>
-    </FieldGroup>
-    <!-- 单一主操作：窄屏排在折叠面板之后（填完即可提交），桌面与字段同行。 -->
-    <div
-      class="bg-card order-3 flex w-full shrink-0 items-center gap-2 max-sm:sticky max-sm:bottom-0 max-sm:z-10 sm:col-start-2 sm:row-start-1 sm:w-auto"
-    >
-      <Button type="submit" size="sm" class="max-sm:flex-1">应用筛选</Button>
-      <Button v-if="showReset" type="button" variant="ghost" size="sm" @click="reset">重置</Button>
+            <FieldLabel :for="`log-${choice.key}`" class="sr-only">{{ choice.label }}</FieldLabel>
+            <Select v-model="draft[choice.key]">
+              <SelectTrigger
+                :id="`log-${choice.key}`"
+                size="sm"
+                class="bg-card w-full shadow-none data-[active=true]:border-primary/45 data-[active=true]:bg-accent data-[active=true]:text-accent-foreground"
+                :data-active="!!draft[choice.key] && draft[choice.key] !== ':all'"
+              >
+                <SelectValue>{{ summary(choice) }}</SelectValue>
+              </SelectTrigger>
+              <SelectContent><SelectGroup>
+                  <SelectItem value=":all">全部{{ choice.label }}</SelectItem>
+                  <SelectItem v-for="value in choice.values" :key="value" :value="value">{{ choiceLabel(choice.key, value) }}</SelectItem>
+                </SelectGroup></SelectContent>
+            </Select>
+          </Field>
+          <Separator orientation="vertical" class="hidden h-5 sm:block" aria-hidden="true" />
+          <Field orientation="horizontal" class="min-w-36 flex-1 sm:max-w-56">
+            <FieldLabel for="log-operation" class="sr-only">操作（精确匹配）</FieldLabel>
+            <Input
+              id="log-operation"
+              v-model="draft.operation"
+              maxlength="96"
+              class="bg-card h-8 shadow-none"
+              placeholder="操作，精确匹配"
+              />
+          </Field>
+        </FieldGroup>
+        <DisclosurePanel
+          v-model:open="advancedOpen"
+          keep-mounted
+          compact
+          :heading-level="2"
+          :title="advancedTitle"
+          trigger-class="px-0 py-2"
+          content-class="pt-1 pb-0"
+          class="min-w-0 border-t pt-2"
+        >
+          <FieldGroup class="grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+            <Field v-for="key in ['from', 'to']" :key="key">
+              <FieldLabel :for="`log-${key}`">{{ key === 'from' ? '开始时间' : '结束时间' }}（本地时间）</FieldLabel>
+              <DateTimePicker
+                :id="`log-${key}`"
+                :model-value="draft[key] ?? ''"
+                :label="key === 'from' ? '开始时间' : '结束时间'"
+                @update:model-value="draft[key] = $event"
+                />
+            </Field>
+            <Field v-for="id in ids" :key="id.key">
+              <FieldLabel :for="`log-${id.key}`">{{ id.label }}（精确匹配）</FieldLabel>
+              <Input :id="`log-${id.key}`" v-model="draft[id.key]" maxlength="128" />
+            </Field>
+          </FieldGroup>
+        </DisclosurePanel>
+      </form>
+    </template>
+    <template #filter-footer>
+      <Button v-if="showReset" type="button" variant="ghost" @click="reset">重置</Button>
+      <Button type="submit" form="log-filter-form">应用筛选</Button>
+    </template>
+    <template #sort>
+      <slot name="sort" />
+    </template>
+    <template #columns>
+      <slot name="columns" />
+    </template>
+    <template #actions>
       <slot name="actions" />
-    </div>
-    <DisclosurePanel
-      v-model:open="advancedOpen"
-      keep-mounted
-      compact
-      :heading-level="2"
-      :title="advancedTitle"
-      trigger-class="px-0 py-2"
-      content-class="pt-1 pb-0"
-      class="order-2 min-w-0 border-t pt-2 sm:col-span-2 sm:row-start-2"
-    >
-      <FieldGroup class="grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
-        <Field v-for="key in ['from', 'to']" :key="key">
-          <FieldLabel :for="`log-${key}`">{{ key === 'from' ? '开始时间' : '结束时间' }}（本地时间）</FieldLabel>
-          <DateTimePicker
-            :id="`log-${key}`"
-            :model-value="draft[key] ?? ''"
-            :label="key === 'from' ? '开始时间' : '结束时间'"
-            @update:model-value="draft[key] = $event"
-          />
-        </Field>
-        <Field v-for="id in ids" :key="id.key">
-          <FieldLabel :for="`log-${id.key}`">{{ id.label }}（精确匹配）</FieldLabel>
-          <Input :id="`log-${id.key}`" v-model="draft[id.key]" maxlength="128" />
-        </Field>
-      </FieldGroup>
-    </DisclosurePanel>
-  </form>
+    </template>
+  </TableToolbar>
 </template>
