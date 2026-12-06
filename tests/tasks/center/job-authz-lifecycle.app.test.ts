@@ -236,6 +236,18 @@ it('enforces #952 REST authz, SSE revocation, real artifact bytes, schedule name
     lastReopenedById: null,
     lastReopenedVia: null,
   })
+  const executionActor = {
+    type: 'job_worker', id: 'worker:roster_export_cleanup', via: 'job_runner',
+    initiatedByType: 'admin', initiatedById: 'fixture-admin-u1',
+  }
+  const query = new URLSearchParams({ taskId: cleanupId, source: 'task', operation: 'task.finished' })
+  await expect.poll(async () => {
+    const list = await fetch(`${rwBase}/api/logs?${query}`, { headers: logsHeaders })
+    const { rows } = await list.json()
+    if (!rows?.length) return null
+    const detail = await fetch(`${rwBase}/api/logs/${rows[0].id}`, { headers: logsHeaders })
+    return detail.json()
+  }).toMatchObject({ taskId: cleanupId, outcome: 'success', actor: executionActor })
   expect((await fetch(`${rwBase}/api/task-center/${cleanupId}/retry`, {
     method: 'POST',
     headers: autoHeaders,
