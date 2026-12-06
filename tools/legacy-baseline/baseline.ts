@@ -224,7 +224,7 @@ export function selectLatestMentoringRoundDetails(
 export function evaluateLegacyExportRows(
   snapshot: FrozenLegacySnapshot,
   contract: LegacySqlContract,
-  options: { includeEciExpansion: boolean },
+  options: { includeEciExpansion: boolean, sortBy?: 'raw_joined' | 'canonical_key' },
 ): LegacyExportRow[] {
   const latestEm = selectLatestMentoringByCreditCode(snapshot.mentoringRows)
   const latestRounds = selectLatestMentoringRoundDetails(snapshot.mentoringDetailAiRows)
@@ -273,10 +273,11 @@ export function evaluateLegacyExportRows(
     }
   }
 
-  if (options.includeEciExpansion) {
+  const sortMode = options.sortBy ?? (options.includeEciExpansion ? 'raw_joined' : 'canonical_key')
+  if (sortMode === 'raw_joined') {
     out.sort((a, b) => a.ezsId - b.ezsId || (a.eciId ?? 0) - (b.eciId ?? 0))
   } else {
-    out.sort((a, b) => (a.normalizedCreditCode ?? '').localeCompare(b.normalizedCreditCode ?? '', 'en') || a.ezsId - b.ezsId)
+    out.sort((a, b) => (a.normalizedCreditCode ?? '').localeCompare(b.normalizedCreditCode ?? '', 'en') || a.ezsId - b.ezsId || (a.eciId ?? 0) - (b.eciId ?? 0))
   }
   return out
 }

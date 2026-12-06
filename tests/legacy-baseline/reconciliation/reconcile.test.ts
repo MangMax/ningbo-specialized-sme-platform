@@ -90,12 +90,14 @@ function buildComplexSnapshot(): FrozenLegacySnapshot {
 
 function toDataset(snapshot: FrozenLegacySnapshot, includeEciExpansion: boolean): ExportTableDataset {
   const contract = parseLegacyExportSql(SQL_FIXTURE, 2026)
-  const rows = evaluateLegacyExportRows(snapshot, contract, { includeEciExpansion })
+  const rows = evaluateLegacyExportRows(snapshot, contract, { includeEciExpansion, sortBy: 'raw_joined' })
   return {
     headers: contract.activeHeaders,
     rows: rows.map(r => ({
       enterpriseKey: r.normalizedCreditCode ? `USCC:${r.normalizedCreditCode}` : `BLANK_EZS_ID:${r.ezsId}`,
       rowId: `${r.ezsId}:${r.eciId ?? 0}`,
+      ezsId: r.ezsId,
+      eciId: r.eciId,
       cells: r.cells,
     })),
   }
@@ -209,5 +211,93 @@ describe('one-enterprise-per-row, latest-mentoring, and cell-level reconciliatio
     expect(res.summary.enterpriseSet.bothSidesMissingCount).toBe(1)
     expect(res.summary.duplicateKeys.bothSidesDuplicateKeyCount).toBe(1)
     expect(res.summary.duplicateKeys.candidateDuplicateKeyCount).toBe(1)
+  })
+
+  it('catches row-order swaps, number-vs-string type changes, missing-field vs NULL, large-decimal precision loss, invalid ECI expansion, and unexpected shared keys', () => {
+    const h = 'v'
+    const row = (key: string, value: unknown, rowId = key) => ({
+      enterpriseKey: key,
+      rowId,
+      cells: { [h]: value },
+    })
+    const tbl = (rows: ExportTableDataset['rows']): ExportTableDataset => ({ headers: [h], rows })
+    const A = row('A', 1, '1:1')
+    const B = row('B', 2, '2:1')
+    const opt = { expectedEnterpriseKeys: ['A', 'B'] }
+
+    // 1. Row order swap
+    const rowSwap = reconcileExportDatasets(tbl([A, B]), tbl([B, A]), opt)
+    expect(rowSwap.summary.passed).toBe(false)
+    expect(rowSwap.summary.rowOrder.exactMatch).toBe(false)
+
+    // 2. Number vs string type mismatch
+    const changedType = reconcileExportDatasets(tbl([A, B]), tbl([row('A', '1', '1:1'), B]), opt)
+    expect(changedType.summary.passed).toBe(false)
+    expect(changedType.summary.cellComparison.totalDiffCount).toBe(1)
+    expect(changedType.summary.cellComparison.diffCountsByKind.type_mismatch).toBe(1)
+
+    // 3. Missing field vs explicit NULL
+    const missingAndNull = reconcileExportDatasets(
+      tbl([{ ...A, cells: { [h]: null } }, B]),
+      tbl([{ ...A, cells: {} }, B]),
+      opt,
+    )
+    expect(missingAndNull.summary.passed).toBe(false)
+    expect(missingAndNull.summary.cellComparison.totalDiffCount).toBe(1)
+    expect(missingAndNull.summary.cellComparison.diffCountsByKind.missing_field_vs_null).toBe(1)
+
+    // 4. Large decimal beyond IEEE-754 safe integer precision (2^53)
+    const preciseDecimal = reconcileExportDatasets(
+      tbl([row('A', '9007199254740992.00', '1:1'), B]),
+      tbl([row('A', '9007199254740992.01', '1:1'), B]),
+      { ...opt, headerValueKinds: new Map([[h, 'exact']]) },
+    )
+    expect(preciseDecimal.summary.passed).toBe(false)
+    expect(preciseDecimal.summary.cellComparison.totalDiffCount).toBe(1)
+    expect(preciseDecimal.summary.cellComparison.diffCountsByKind.numeric_value_mismatch).toBe(1)
+
+    // 5. Unrelated duplicate with non-matching rule hash AND different value AND same ECI key must NOT be waived
+    const unrelatedDup = reconcileExportDatasets(
+      tbl([A, row('A', 999, '1:1'), B]),
+      tbl([A, B]),
+      {
+        ...opt,
+        knownLegacyRules: [{
+          id: 'eci',
+          category: 'eci_expansion_duplicate',
+          enterpriseKeyHash: 'not-A',
+          description: 'narrow rule for a different enterprise',
+        }],
+      },
+    )
+    expect(unrelatedDup.summary.passed).toBe(false)
+    expect(unrelatedDup.summary.duplicateKeys.knownLegacyDuplicateCount).toBe(0)
+    expect(unrelatedDup.summary.duplicateKeys.newRegressionDuplicateCount).toBe(1)
+
+    // 6. Duplicate with distinct ECI keys but differing cell values must NOT be waived
+    const differingValueDup = reconcileExportDatasets(
+      tbl([A, row('A', 999, '1:2'), B]),
+      tbl([A, B]),
+      {
+        ...opt,
+        knownLegacyRules: [{
+          id: 'eci-all',
+          category: 'eci_expansion_duplicate',
+          description: 'general eci expansion rule',
+        }],
+      },
+    )
+    expect(differingValueDup.summary.passed).toBe(false)
+    expect(differingValueDup.summary.duplicateKeys.knownLegacyDuplicateCount).toBe(0)
+    expect(differingValueDup.summary.duplicateKeys.newRegressionDuplicateCount).toBe(1)
+
+    // 7. Unexpected shared key outside expectedEnterpriseKeys must fail
+    const unexpectedShared = reconcileExportDatasets(
+      tbl([A, B, row('C', 1, '3:1')]),
+      tbl([A, B, row('C', 1, '3:1')]),
+      opt,
+    )
+    expect(unexpectedShared.summary.passed).toBe(false)
+    expect(unexpectedShared.summary.enterpriseSet.unexpectedSharedCount).toBe(1)
   })
 })
