@@ -5,6 +5,7 @@
  * `node scripts/generate-logging-route-templates.mjs` after a route change.
  */
 export const APPLICATION_LOG_ROUTES: ReadonlySet<string> = new Set([
+  "/api/**",
   "/api/**:unmatched",
   "/api/auth/**",
   "/api/core/dictionaries/:kind",
