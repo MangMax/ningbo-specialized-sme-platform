@@ -1,11 +1,13 @@
 import { createMcpHandler, type McpTool } from '@nuxtjs/mcp-toolkit/server'
 import { defineEventHandler } from 'h3'
-import { FULL_ADMIN_SESSION_PERMISSIONS, type AdminPrincipal } from '../../layers/core/server/utils/auth-contract'
+import type { AdminPrincipal } from '../../layers/core/server/utils/auth-contract'
 import {
+  MCP_TOOL_AUTH_POLICIES,
   filterVisibleMcpTools,
   prepareAuthorizedMcpJsonRpc,
   rewriteMcpResponseCursors,
-} from '../../layers/core/server/utils/mcp-authorization'
+} from '../../server/mcp-access-policy'
+import { TEST_MCP_ADMIN_PRINCIPAL } from './mcp-definition'
 import { extractApiKeyHeader } from '../../layers/core/server/utils/auth-principal'
 
 /** Mount the selected business tools on an isolated H3 router for transport tests. */
@@ -13,15 +15,7 @@ export function fixtureMcpEndpoint(tools: McpTool[], token: string, principalOve
   const server = { name: 'isolated-business-tools', version: '1' }
   const handler = createMcpHandler({ ...server, tools })
   const toolNames = tools.map(tool => tool.name!).filter(Boolean)
-  const defaultPrincipal: AdminPrincipal = principalOverride ?? {
-    type: 'admin',
-    id: 'fixture-admin',
-    name: 'Fixture Admin',
-    email: 'fixture-admin@local.test',
-    via: 'api_key',
-    keyId: 'fixture-key',
-    permissions: { ...FULL_ADMIN_SESSION_PERMISSIONS },
-  }
+  const defaultPrincipal = principalOverride ?? TEST_MCP_ADMIN_PRINCIPAL
 
   return defineEventHandler(async event => {
     const extracted = extractApiKeyHeader(event.req.headers)
@@ -43,6 +37,7 @@ export function fixtureMcpEndpoint(tools: McpTool[], token: string, principalOve
     }
 
     event.context.authPrincipal = defaultPrincipal
+    event.context.mcpToolPolicies = MCP_TOOL_AUTH_POLICIES
     const visible = [...filterVisibleMcpTools(toolNames, defaultPrincipal)]
     event.req.headers.set('x-mcp-tools', visible.join(','))
 

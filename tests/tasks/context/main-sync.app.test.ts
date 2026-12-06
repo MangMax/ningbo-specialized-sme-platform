@@ -92,17 +92,36 @@ it('adopts persisted jobs with an immutable own task context and does not reattr
   await applicationLogs().flush()
   expect((await applicationLogs().list({ taskId: rolledBackId })).rows).toEqual([])
 })
-it('adopts legacy queued jobs without inventing request identity', async () => {
+it('adopts an administrator’s queued job without inventing request identity', async () => {
   const id = newJobId()
+  let captured: unknown
+  let executionPrincipal: unknown
   registerJob({
     kind: 'legacy-adopt', status: 'ready', summary: 'synthetic', parse: params => ({ ok: true, params }),
-    postgres: { async run(ctx) { expect(ctx.logContext).toEqual({ module: null, taskId: id }); return { result: null } } },
+    postgres: {
+      async run(ctx) {
+        captured = ctx.logContext
+        executionPrincipal = ctx.executionPrincipal
+        return { result: null }
+      },
+    },
   })
   await db().transaction(tx => stageJob(tx, { id, kind: 'legacy-adopt', params: {}, initiator: fixtureInitiator }))
   startJobs(root)
-  expect((await terminal(id)).state).toBe('done')
+  const adopted = await terminal(id)
+  expect(adopted).toMatchObject({
+    state: 'done', initiatedByType: 'admin', initiatedById: fixtureInitiator.id, initiatedVia: 'api_key',
+  })
+  const worker = { type: 'job_worker', id: 'worker:legacy-adopt', via: 'job_runner' }
+  expect(executionPrincipal).toEqual({ ...worker, initiatedBy: fixtureInitiator })
+  const actor = { ...worker, initiatedByType: 'admin', initiatedById: fixtureInitiator.id }
+  expect(captured).toEqual({ module: null, taskId: id, actor })
   await applicationLogs().flush()
   const rows = (await applicationLogs().list({ taskId: id })).rows
   expect(rows.map(row => row.operation).sort()).toEqual(['task.finished', 'task.started'])
-  expect(rows.every(row => row.requestId === undefined && row.traceId === undefined)).toBe(true)
+  for (const row of rows) {
+    expect(row.actor).toEqual(actor)
+    expect(row.requestId).toBeUndefined()
+    expect(row.traceId).toBeUndefined()
+  }
 })
