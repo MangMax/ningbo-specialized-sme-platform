@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { createApp, createRouter, toNodeListener, defineEventHandler } from 'h3'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { storedFile } from '../../../db/postgresql/file-tables'
@@ -12,6 +13,8 @@ import { importBatch } from '../../../db/postgresql/import-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import { eventCorrectionAudit, officialEvidenceRowRevision } from '../../../db/postgresql/official-evidence-tables'
 import { fileDeclaration669, rosterFileClassification } from '../../../db/postgresql/roster-file-tables'
+import { fixtureKeyActor, fixtureSessionActor } from '../../support/admin-auth'
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 const dir = mkdtempSync('/tmp/sync671-')
@@ -23,6 +26,7 @@ const pdf = Buffer.from(
 const sha256 = createHash('sha256').update(pdf).digest('hex')
 const recordedAt = '2025-01-01T00:00:00Z'
 let server: ReturnType<typeof createServer>
+let sessionCookie: string
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir })
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', runtime.url)
@@ -33,6 +37,8 @@ beforeAll(async () => {
     apiToken: 'test671',
     filesDir: dir,
   }))
+  const { middleware, cookie } = await fixtureRestSession('test671')
+  sessionCookie = cookie
   const { fileEventSyncRoute } = await import('../../../layers/sme-roster/server/utils/file-event-sync-route')
   const app = createApp(),
     router = createRouter()
@@ -40,13 +46,13 @@ beforeAll(async () => {
     router.post(`/api/files/:id/event-sync/${action}`, fileEventSyncRoute(action))
     router.post(`/api/files/:id/event-sync/browser-${action}`, fileEventSyncRoute(action, true))
   }
-  app.use(router)
+  app.use(middleware).use(router)
   server = createServer(toNodeListener(app))
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
 }, 30_000)
 afterAll(async () => {
   if (server) await new Promise<void>((r) => server.close(() => r()))
-  try { await closePostgresDirectoryDb(); runtime?.close() }
+  try { await closePostgresAuthDb(); await closePostgresDirectoryDb(); runtime?.close() }
   finally { rmSync(dir, { recursive: true, force: true }) }
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
@@ -107,7 +113,9 @@ it('preflights and atomically fills only unknown formal coordinates over public 
   })
   expect((await db.select().from(recordEvidence).where(eq(recordEvidence.id, evidence.id)))[0]).toEqual(evidence)
   expect(await db.select().from(officialEvidenceRowRevision).where(eq(officialEvidenceRowRevision.evidenceId, evidence.id))).toEqual([originalPublishedRow])
-  expect(await db.select().from(eventCorrectionAudit).where(eq(eventCorrectionAudit.eventId, event.id))).toHaveLength(1)
+  const audits = await db.select().from(eventCorrectionAudit).where(eq(eventCorrectionAudit.eventId, event.id))
+  expect(audits).toHaveLength(1)
+  expect(audits[0]).toMatchObject({ actorType: fixtureKeyActor.type, actorId: fixtureKeyActor.id })
 })
 
 it('replays each completed chunk as its original immutable receipt after later chunks', async () => {
@@ -433,18 +441,26 @@ it('requires public auth and browser origin plus explicit write capability, with
   const f = await sample()
   expect((await f.post('preflight', f.request, {})).status).toBe(401)
   const business = { idempotencyKey: 'browser-test', basis: '浏览器核实附件1' }
-  expect((await f.post('browser-preflight', business, {})).status).toBe(403)
+  expect((await f.post('browser-preflight', business, {})).status).toBe(401)
+  expect((await f.post('browser-preflight', business, { cookie: sessionCookie })).status).toBe(403)
   expect(
     (
       await f.post('browser-preflight', business, {
+        cookie: sessionCookie,
         origin: 'https://foreign.invalid',
       })
     ).status,
   ).toBe(403)
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  expect((await f.post('browser-preflight', f.request, { origin })).status).toBe(400)
-  expect((await f.post('browser-preflight', business, { origin })).status).toBe(200)
-
+  const sessionHeaders = { cookie: sessionCookie, origin }
+  expect((await f.post('browser-preflight', f.request, sessionHeaders)).status).toBe(400)
+  const plan = await f.post('browser-preflight', business, sessionHeaders)
+  expect(plan.status).toBe(200)
+  const committed = await f.post('browser-commit', { request: business, planHash: plan.body.planHash, chunk: 0 }, sessionHeaders)
+  expect(committed.status).toBe(200)
+  const audits = await db.select().from(eventCorrectionAudit).where(eq(eventCorrectionAudit.eventId, f.event.id))
+  expect(audits).toHaveLength(1)
+  expect(audits[0]).toMatchObject({ actorType: fixtureSessionActor.type, actorId: fixtureSessionActor.id })
 })
 it('rejects 3001 source members explicitly instead of truncating the plan', async () => {
   const f = await sample()

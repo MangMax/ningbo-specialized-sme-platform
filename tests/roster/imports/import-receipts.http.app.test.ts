@@ -381,7 +381,11 @@ describe('import receipts through real HTTP and MCP on isolated PostgreSQL', () 
   })
   it('exposes all receipt reads in OpenAPI without replacing the original-body commit schema', async () => {
     const spec = await (await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))).json()
-    for (const suffix of ['', '/items', '/history']) expect(spec.paths[`/api/roster/import/receipts${suffix}`].get.security).toEqual([{ bearerAuth: [] }])
+    const credentials = [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }]
+    for (const suffix of ['', '/items', '/history']) {
+      expect(spec.paths[`/api/roster/import/receipts${suffix}`].get.security).toHaveLength(credentials.length)
+      expect(spec.paths[`/api/roster/import/receipts${suffix}`].get.security).toEqual(expect.arrayContaining(credentials))
+    }
     expect(spec.paths['/api/roster/import/receipts/request']).toBeUndefined()
     const required = spec.paths['/api/roster/import/commit'].post.requestBody.content['application/json'].schema.required
     expect(required).toEqual(['idempotencyKey', 'sourceKind', 'sourceIdentity', 'payload'])

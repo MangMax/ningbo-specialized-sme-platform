@@ -4,7 +4,7 @@ import { supplementPostgresAnnouncement } from '../../../../../utils/announcemen
 import { usePostgresRosterDb } from '../../../../../utils/postgres-roster-db'
 
 defineRouteMeta({ openAPI: {
-  tags: ['名录'], summary: '从同源页面预检或提交公布名单', security: [],
+  tags: ['名录'], summary: '从同源页面预检或提交公布名单',
   description: '只在可写模式接受同源 JSON 请求。按原行序提交核对决定；先用 preflight: true 预检，提交时带回预检返回的 officialEvidencePlanHash（如有）。',
   requestBody: { required: true, content: { 'application/json': { schema: {
     type: 'object', required: ['sourceDigest', 'basis', 'rows'],

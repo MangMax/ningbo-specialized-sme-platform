@@ -2,6 +2,7 @@ import { onResponse } from 'nitro/h3'
 import { registeredCredentials } from '../lib/app-modules'
 import { extendCredentialOpenApi, type CredentialOpenApiDocument } from '../layers/core/server/utils/credential-openapi'
 import { extendFileOpenApi, type FileOpenApiDocument } from '../layers/core/server/utils/file-openapi'
+import { extendRestAuthOpenApi, type RestAuthOpenApiDocument } from '../layers/core/server/utils/rest-auth-policy'
 import { jobSpecs } from '../layers/core/server/utils/job-spec-registry'
 import { serverFileCategories } from '../layers/core/server/utils/file-category-runtime'
 import { extendRosterImportOpenApi, type RosterImportOpenApiDocument } from '../layers/sme-roster/server/modules/sme-roster/roster-import-openapi'
@@ -9,7 +10,7 @@ import { extendRosterImportOpenApi, type RosterImportOpenApiDocument } from '../
 type JobParamsContent = {
   content?: { 'application/json'?: { schema?: { properties?: { params?: { description?: string } } } } }
 }
-type DevelopmentOpenApiDocument = FileOpenApiDocument & CredentialOpenApiDocument & RosterImportOpenApiDocument & {
+type DevelopmentOpenApiDocument = FileOpenApiDocument & CredentialOpenApiDocument & RosterImportOpenApiDocument & RestAuthOpenApiDocument & {
   paths?: { '/api/jobs'?: { post?: { requestBody?: JobParamsContent } } }
 }
 
@@ -20,6 +21,7 @@ export default onResponse(async response => {
   extendFileOpenApi(document, serverFileCategories)
   extendCredentialOpenApi(document, [...registeredCredentials.values()])
   extendRosterImportOpenApi(document)
+  extendRestAuthOpenApi(document)
   const params = document.paths?.['/api/jobs']?.post?.requestBody?.content?.['application/json']?.schema?.properties?.params
   if (params) {
     const descriptions = jobSpecs()
