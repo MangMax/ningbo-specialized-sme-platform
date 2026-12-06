@@ -507,3 +507,15 @@ layers/economic-indicators/server/utils/panorama-filter.ts	TQYOb9sa2smMZYf11K3LE
 layers/economic-indicators/server/utils/panorama-filter.ts	TM95FtYwQ0jPRvEi022_sQxUBKvytgDn25GHMRV35peU	表达式减法保留括号及 numeric 精度。
 layers/economic-indicators/server/utils/panorama-filter.ts	T4tSovDwUfIoBjSX5DXydKuGgWr10k9GJbZr0ZvQokac	表达式乘法保留括号及 numeric 精度。
 layers/economic-indicators/server/utils/panorama-filter.ts	TQgvdWwb6ajlInk1JMWRdgVCiI9IYvqyZcHV4PNuH8ls	表达式除法使用 NULLIF 排除零除数，允许其他或条件独立匹配。
+tools/legacy-baseline/baseline.ts	LTzTduPD_1QwEA_NAyHKmoJ69jpCyT72jIeK_gwL2IZg	离线只读工具经 DBX MCP 对原始旧库导出 SQL 包裹只读键集分页，不修改查询语义。
+tools/legacy-baseline/baseline.ts	CUgdXk8xh0iqHbvKjAB6nScxa2M_YWhF3pRMzWwfGfKI	离线只读工具调用受只读守卫保护的 DbxReadOnlyClient.query 分页拉取原 SQL 参考结果。
+tools/legacy-baseline/cli.ts	LSPCZL29uywzfHox7dtmA64kqYXMgxYSi3c6Rw8ANB_w	离线只读参考提取器通过 default_transaction_read_only=on 包装只读 psql JSON 输出。
+tools/legacy-baseline/cli.ts	L5AM99xRj2uvQnE4Hpb5OdST6yW7YSNlBwK3GEUGmVTU	离线只读提取非生产参考副本 business.enterprise 用于 #944 身份对照。
+tools/legacy-baseline/cli.ts	LEQxtnAR_1JTGFlOorbJK-N7tdcJFd830u5J7pnOJNtw	离线只读提取非生产参考副本 business.enterprise_alias 用于 #944 身份对照。
+tools/legacy-baseline/cli.ts	L0VZWT7JXgsLcyyb1Zm9ViGX0KHjtJTrjr0FxXGX4drg	离线只读提取非生产参考副本 business.enterprise_merge 用于 #944 合并归并。
+tools/legacy-baseline/cli.ts	LMMr_vj2VLt7lZAHDy5vMVOQLzObW0Ula51y3ssJRH-E	离线只读提取非生产参考副本 business.lead_list_version 用于 #944 名单版本核对。
+tools/legacy-baseline/cli.ts	LUSycQseY0pInadSneNIJh6oboAoVoJ-ecpjqQQhKziU	离线只读提取非生产参考副本 business.lead_list_version_source 用于 #944 原件归属核对。
+tools/legacy-baseline/cli.ts	Lsz8kz0Nyo0RIefcr4GywqWLnpEtmtrOhQwI9eSr4-Y8	离线只读提取非生产参考副本 business.lead_list_row 用于 #944 名单原行归属核对。
+tools/legacy-baseline/cli.ts	LgQqGQ4rnAdXvjkVdWx6BBbCy9EHXtLSvq379TfgnurQ	离线只读提取非生产参考副本 business.stored_file 校验文件存在性。
+tools/legacy-baseline/dbx-client.ts	C_zGi1ykLHGDnvug80az3q7BOJ8FlTfXswI8wR4Qwp80	离线只读 DBX MCP 客户端封装 queryObjects 转发到受只读守卫保护的 dbx_query。
+tools/legacy-baseline/dbx-client.ts	LeBIrTTQrH6lvQDVg5vpapcKXwlh2dqv0fIFRN9Qdqa0	离线只读 DBX 客户端按自增主键键集分页读取冻结旧库副本表。

@@ -17,6 +17,12 @@ export const postgresTestFiles = [
 ]
 const owners = {
   "经济指标 · 年度营收": ["economic-indicators/revenue", "economic-indicators/panorama", "economic-indicators/workbook"],
+  "基线对账 · 离线只读工具": [
+    "legacy-baseline/baseline",
+    "legacy-baseline/identity",
+    "legacy-baseline/field-catalog",
+    "legacy-baseline/reconciliation"
+  ],
   "线索 · 版本名单": ["lead-lists/versions"],
   "名录 · 导入与证据": [
     "roster/imports",
