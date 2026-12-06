@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest'
+import {
+  evaluateLegacyExportRows,
+  type FrozenLegacySnapshot,
+} from '../../../tools/legacy-baseline/baseline.ts'
+import {
+  reconcileExportDatasets,
+  type ExportTableDataset,
+} from '../../../tools/legacy-baseline/reconcile.ts'
+import { parseLegacyExportSql } from '../../../tools/legacy-baseline/sql-contract.ts'
+
+const SQL_FIXTURE = `
+SELECT
+    ezs.enterprise_name AS \`企业名称\`,
+    ezs.credit_code AS \`统一社会信用代码\`,
+    ezs.revenue_scale_lastyear AS \`2024营收规模（万）\`,
+    ezs.business_income_lastyear AS \`2024年营业收入（区间）\`,
+    ezs.remark AS \`备注\`,
+    r1.mentoring_time AS \`辅导时间（第一轮）\`,
+    r1.issue_description AS \`存在问题（第一轮）\`,
+    r2.issue_description AS \`存在问题（第二轮）\`
+FROM enterprise_zjtx_summary AS ezs
+LEFT JOIN enterprise_mentoring AS em
+    ON em.id = (
+        SELECT em2.id
+        FROM enterprise_mentoring AS em2
+        WHERE em2.social_credit_code = ezs.credit_code
+          AND em2.declare_year IS NOT NULL
+        ORDER BY em2.declare_year DESC, em2.id DESC
+        LIMIT 1
+    )
+LEFT JOIN enterprise_mentoring_detail_ai AS r1
+    ON r1.id = (
+        SELECT ai1.id
+        FROM enterprise_mentoring_detail_ai AS ai1
+        WHERE ai1.enterprise_mentoring_id = em.id
+          AND ai1.mentoring_round = 1
+        ORDER BY ai1.mentoring_time DESC, ai1.id DESC
+        LIMIT 1
+    )
+LEFT JOIN enterprise_mentoring_detail_ai AS r2
+    ON r2.id = (
+        SELECT ai2.id
+        FROM enterprise_mentoring_detail_ai AS ai2
+        WHERE ai2.enterprise_mentoring_id = em.id
+          AND ai2.mentoring_round = 2
+        ORDER BY ai2.mentoring_time DESC, ai2.id DESC
+        LIMIT 1
+    )
+LEFT JOIN enterprise_cultivation_info AS eci
+    ON eci.credit_code = ezs.credit_code
+`
+
+function buildComplexSnapshot(): FrozenLegacySnapshot {
+  return {
+    metadata: {
+      connectionName: 'local',
+      database: 'nb_zjtx',
+      capturedAt: '2026-12-06T00:00:00.000Z',
+      statisticalYear: 2026,
+    },
+    schemaColumns: [],
+    summaryRows: [
+      // Enterprise 1: multi-library in eci (expands to 2 rows in raw SQL) + tied mentoring_time in round 1
+      { id: 1, enterprise_name: '合成多库企业', credit_code: 'USCC_A', revenue_scale_lastyear: '1200.50', business_income_lastyear: '1000万-5000万', remark: null },
+      // Enterprise 2: latest declare_year (2027) has NO rounds -> shadows 2026 round 1 (empty round in latest year)
+      { id: 2, enterprise_name: '合成最新年空轮次企业', credit_code: 'USCC_B', revenue_scale_lastyear: '500.00', business_income_lastyear: '4000万以下', remark: '正常备注' },
+      // Enterprise 3: blank credit_code
+      { id: 3, enterprise_name: '合成无码企业', credit_code: null, revenue_scale_lastyear: null, business_income_lastyear: null, remark: null },
+    ],
+    mentoringRows: [
+      { id: 10, social_credit_code: 'USCC_A', declare_year: 2026 },
+      { id: 20, social_credit_code: 'USCC_B', declare_year: 2026 },
+      { id: 21, social_credit_code: 'USCC_B', declare_year: 2027 },
+    ],
+    mentoringDetailAiRows: [
+      // Tied mentoring_time on round 1 -> id 102 wins over id 101
+      { id: 101, enterprise_mentoring_id: 10, mentoring_round: 1, mentoring_time: '2026-04-01 10:00:00', issue_description: '旧ID问题', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+      { id: 102, enterprise_mentoring_id: 10, mentoring_round: 1, mentoring_time: '2026-04-01 10:00:00', issue_description: '新ID问题胜出', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+      // Round 1 exists on 2026 (em.id=20), but 2027 (em.id=21) has NO rounds -> must output NULL!
+      { id: 201, enterprise_mentoring_id: 20, mentoring_round: 1, mentoring_time: '2026-02-01', issue_description: '被2027空申报遮蔽', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+    ],
+    cultivationInfoRows: [
+      { id: 1, credit_code: 'USCC_A' },
+      { id: 2, credit_code: 'USCC_A' },
+      { id: 3, credit_code: 'USCC_B' },
+    ],
+  }
+}
+
+function toDataset(snapshot: FrozenLegacySnapshot, includeEciExpansion: boolean): ExportTableDataset {
+  const contract = parseLegacyExportSql(SQL_FIXTURE, 2026)
+  const rows = evaluateLegacyExportRows(snapshot, contract, { includeEciExpansion })
+  return {
+    headers: contract.activeHeaders,
+    rows: rows.map(r => ({
+      enterpriseKey: r.normalizedCreditCode ? `USCC:${r.normalizedCreditCode}` : `BLANK_EZS_ID:${r.ezsId}`,
+      rowId: `${r.ezsId}:${r.eciId ?? 0}`,
+      cells: r.cells,
+    })),
+  }
+}
+
+describe('one-enterprise-per-row, latest-mentoring, and cell-level reconciliation (#946)', () => {
+  it('passes on identical frozen snapshot while separating known legacy eci expansion from new regressions', () => {
+    const snap = buildComplexSnapshot()
+    const rawJoined = toDataset(snap, true)
+    const onePerRow = toDataset(snap, false)
+
+    // Verify latest-year empty-round shadowing and tied-time id DESC winner
+    const rowA = onePerRow.rows.find(r => r.enterpriseKey === 'USCC:USCC_A')
+    expect(rowA?.cells['存在问题（第一轮）']).toBe('新ID问题胜出')
+    const rowB = onePerRow.rows.find(r => r.enterpriseKey === 'USCC:USCC_B')
+    expect(rowB?.cells['存在问题（第一轮）']).toBeNull()
+
+    // Raw joined has 4 rows (1 extra from eci), one-per-row has 3 rows
+    expect(rawJoined.rows.length).toBe(4)
+    expect(onePerRow.rows.length).toBe(3)
+
+    // Without known legacy rule, baseline eci duplicate is flagged as regression
+    const strictResult = reconcileExportDatasets(rawJoined, onePerRow)
+    expect(strictResult.summary.passed).toBe(false)
+    expect(strictResult.summary.duplicateKeys.baselineDuplicateKeyCount).toBe(1)
+    expect(strictResult.summary.duplicateKeys.newRegressionDuplicateCount).toBe(1)
+
+    // With known legacy eci rule, known legacy duplicate is separated and reconciliation passes with 0 cell diffs
+    const knownRuleResult = reconcileExportDatasets(rawJoined, onePerRow, {
+      expectedEnterpriseKeys: ['USCC:USCC_A', 'USCC:USCC_B', 'BLANK_EZS_ID:3'],
+      knownLegacyRules: [{
+        id: 'legacy-eci-expansion',
+        category: 'eci_expansion_duplicate',
+        description: 'eci 1:N expansion in legacy SQL',
+      }],
+    })
+    expect(knownRuleResult.summary.passed).toBe(true)
+    expect(knownRuleResult.summary.duplicateKeys.knownLegacyDuplicateCount).toBe(1)
+    expect(knownRuleResult.summary.duplicateKeys.newRegressionDuplicateCount).toBe(0)
+    expect(knownRuleResult.summary.cellComparison.totalDiffCount).toBe(0)
+  })
+
+  it('catches single-cell mutations across numeric, NULL-vs-empty-string, interval, header order, and separates known vs new diffs', () => {
+    const snap = buildComplexSnapshot()
+    const baseline = toDataset(snap, false)
+    const mutated: ExportTableDataset = {
+      headers: [...baseline.headers],
+      rows: baseline.rows.map(r => ({
+        ...r,
+        cells: { ...r.cells },
+      })),
+    }
+
+    const rowA = mutated.rows.find(r => r.enterpriseKey === 'USCC:USCC_A')!
+    rowA.cells['2024营收规模（万）'] = '1200.51' // numeric value mismatch
+    rowA.cells['2024年营业收入（区间）'] = '5000万-1亿' // interval mismatch
+    rowA.cells['备注'] = '' // NULL vs empty string
+
+    const res = reconcileExportDatasets(baseline, mutated, {
+      knownLegacyRules: [{
+        id: 'known-interval-diff',
+        category: 'cell_header_exception',
+        header: '2024年营业收入（区间）',
+        description: 'Known interval format rule',
+      }],
+    })
+
+    expect(res.summary.passed).toBe(false)
+    expect(res.summary.cellComparison.totalDiffCount).toBe(3)
+    expect(res.summary.cellComparison.knownLegacyDiffCount).toBe(1)
+    expect(res.summary.cellComparison.newRegressionDiffCount).toBe(2)
+    expect(res.summary.cellComparison.diffCountsByKind.numeric_value_mismatch).toBe(1)
+    expect(res.summary.cellComparison.diffCountsByKind.interval_mismatch).toBe(1)
+    expect(res.summary.cellComparison.diffCountsByKind.null_vs_empty_string).toBe(1)
+
+    // Summary must NOT leak raw enterprise names or raw cell values
+    const serializedSummary = JSON.stringify(res.summary)
+    expect(serializedSummary).not.toContain('合成多库企业')
+    expect(serializedSummary).not.toContain('1200.51')
+    expect(serializedSummary).not.toContain('5000万-1亿')
+  })
+
+  it('catches both-sides-missing keys, both-sides-duplicate keys, candidate-only duplicate, and header order drift', () => {
+    const snap = buildComplexSnapshot()
+    const baseline = toDataset(snap, false)
+    const candidate: ExportTableDataset = {
+      // Swap first two headers
+      headers: [baseline.headers[1]!, baseline.headers[0]!, ...baseline.headers.slice(2)],
+      rows: [
+        ...baseline.rows.map(r => ({ ...r, cells: { ...r.cells } })),
+        // Deliberately duplicate USCC_B on candidate side
+        { ...baseline.rows[1]!, cells: { ...baseline.rows[1]!.cells } },
+      ],
+    }
+    // Also duplicate USCC_B on baseline side to verify both-sides-duplicate detection!
+    const baselineWithDup: ExportTableDataset = {
+      headers: baseline.headers,
+      rows: [
+        ...baseline.rows,
+        { ...baseline.rows[1]!, cells: { ...baseline.rows[1]!.cells } },
+      ],
+    }
+
+    const res = reconcileExportDatasets(baselineWithDup, candidate, {
+      expectedEnterpriseKeys: ['USCC:USCC_A', 'USCC:USCC_B', 'BLANK_EZS_ID:3', 'USCC:MISSING_ON_BOTH'],
+    })
+
+    expect(res.summary.passed).toBe(false)
+    expect(res.summary.headerOrder.exactMatch).toBe(false)
+    expect(res.summary.headerOrder.orderMismatches.length).toBe(2)
+    expect(res.summary.enterpriseSet.bothSidesMissingCount).toBe(1)
+    expect(res.summary.duplicateKeys.bothSidesDuplicateKeyCount).toBe(1)
+    expect(res.summary.duplicateKeys.candidateDuplicateKeyCount).toBe(1)
+  })
+})
