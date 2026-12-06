@@ -11,16 +11,17 @@ vi.mock('../../../layers/core/lib/logging', async importOriginal => ({
 vi.mock('../../../layers/sme-roster/server/utils/roster-import-logging', () => ({ logImportFailure: f.failure }))
 import preflightTool from '../../../layers/sme-roster/server/mcp/tools/preflight_roster_batch'
 import commitTool from '../../../layers/sme-roster/server/mcp/tools/save_roster_batch'
-import { isMcpWriteTool } from '../../../server/mcp-access-policy'
+import { MCP_TOOL_AUTH_POLICIES } from '../../../server/mcp-access-policy'
 import { ImportReceiptError } from '../../../layers/sme-roster/server/utils/import-receipt-model'
 const input = { idempotencyKey: 'fixture-180', sourceKind: 'platform_export', sourceIdentity: 'fixture180', payload: { exportSnapshot: {} } }
 beforeEach(() => { vi.clearAllMocks(); f.execute.mockResolvedValue({ status: 'preflight' }); vi.stubGlobal('createError', createError); vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: '/fixture' })) })
 afterEach(() => vi.unstubAllGlobals())
 const preflight = capturedTool(preflightTool), commit = capturedTool(commitTool)
 const tools = [['preflight', preflight], ['commit', commit]] as const
-it('retains distinct tool schemas and the commit-only access policy', () => {
+it('retains distinct tool schemas and requires business:write on both preflight and commit', () => {
   expect(preflight.name).toBe('preflight_roster_batch'); expect(commit.name).toBe('save_roster_batch')
-  expect(isMcpWriteTool(preflight.name)).toBe(false); expect(isMcpWriteTool(commit.name)).toBe(true)
+  expect(MCP_TOOL_AUTH_POLICIES[preflight.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'business:write' } })
+  expect(MCP_TOOL_AUTH_POLICIES[commit.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'business:write' } })
   expect(preflight.annotations?.readOnlyHint).toBe(true); expect(commit.annotations?.readOnlyHint).toBe(false)
   expect(Object.keys(preflight.inputSchema.shape)).toEqual(['idempotencyKey', 'sourceKind', 'sourceIdentity', 'sourceSha256', 'payload'])
   expect(Object.keys(commit.inputSchema.shape)).toEqual(Object.keys(preflight.inputSchema.shape))

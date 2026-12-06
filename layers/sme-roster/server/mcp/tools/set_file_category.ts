@@ -1,8 +1,9 @@
 import { requestLogContext } from '../../../../core/lib/logging'
 import { legacyFileMaintenanceControlShape } from '../../../../core/server/utils/file-maintenance-contract'
-import { parseFileMaintenanceOptions } from '../../../../core/server/utils/file-maintenance-shared'
+import { hasFileMaintenanceControls, parseFileMaintenanceOptions } from '../../../../core/server/utils/file-maintenance-shared'
 import { z } from 'zod'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { mcpTextActor } from '../../../../core/server/utils/mcp-authorization'
 import { TITLE_ORDER } from '#sme-roster/lib/labels'
 import { fileRefShape, requirePostgresFileRef } from '../../../../core/server/utils/file-agent-reference'
 import { maintainPostgresFile } from '../../../../core/server/utils/file-maintenance-postgres'
@@ -38,7 +39,7 @@ export default defineApplicationMcpTool({
     '分类补齐后 `categoryState` 会自动从 `unset` 升为 `set`;清空则会退回 `unset`。返回改后的整行,可直接核对结果。',
     '改不到:`relPath` / `bytes` / `sha256` 等磁盘事实,以及台账记录 —— 那些不在本 tool 的范围内。',
     '原载荷保留 legacy blind-write 适配：不要求控制字段，不推断操作者或确认依据；实际写入推进维护修订。若提供现代控制字段，四项必须齐全。',
-    '**需要鉴权**(Authorization: Bearer <NUXT_MCP_TOKEN>)。',
+    '**需要鉴权**（管理员 MCP `files:write` 权限）。',
   ].join('\n'),
   inputSchema: z.object({
     ...fileRefShape,
@@ -69,7 +70,10 @@ export default defineApplicationMcpTool({
       if (input[key] !== undefined) meta[key] = input[key]
     }
 
-    const options = parseFileMaintenanceOptions(input)
+    const normalizedInput = hasFileMaintenanceControls(input)
+      ? { ...input, actor: mcpTextActor(event) }
+      : input
+    const options = parseFileMaintenanceOptions(normalizedInput)
     const context = requestLogContext(event)
     const pg = usePostgresFileDb()
     const file = await requirePostgresFileRef(pg, input)

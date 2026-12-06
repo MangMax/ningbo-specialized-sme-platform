@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { assertEnterpriseDetailSnapshotEqual } from '../../roster/assertions/enterprise-detail-snapshot'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
 import { nativeAppAdapter } from '../../support/native-app'
+import { issueFixtureApiKey } from '../../support/admin-auth'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import { eq } from 'drizzle-orm'
@@ -19,7 +20,8 @@ const dir = mkdtempSync(join(tmpdir(), 'ocr-lifecycle-106-'))
 const root = join(dir, 'files')
 mkdirSync(root)
 const restKey = 'ocr-lifecycle-test-rest-key'
-const mcpToken = 'synthetic-mcp-106'
+let mcpToken = ''
+let mcpReadonlyToken = ''
 const app = nativeAppAdapter({
   dir,
   token: restKey,
@@ -27,7 +29,7 @@ const app = nativeAppAdapter({
     args: [join(cwd, '.output/server/index.mjs')],
     env: {
       NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port),
-      NUXT_API_TOKEN: '', NUXT_MCP_TOKEN: mcpToken,
+      NUXT_API_TOKEN: '',
       NUXT_OCR_TOKEN: '', PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN: '', MIIT_COOKIE: '', MIIT_COOKIE_FILE: '',
     },
   }),
@@ -73,6 +75,9 @@ beforeAll(async () => {
   db = app.db
   file = await seedFile('synthetic.pdf', minimalPdf({ pages: 6 }))
   await app.start()
+  const session = await app.signInAdmin()
+  mcpToken = (await issueFixtureApiKey(app.url(''), 'mcp_ingestion', 'ocr-lifecycle-mcp', session)).key
+  mcpReadonlyToken = (await issueFixtureApiKey(app.url(''), 'mcp_readonly', 'ocr-lifecycle-mcp-ro', session)).key
 }, 120_000)
 afterAll(async () => {
   try { await app.close() }
@@ -162,7 +167,7 @@ it('authenticated stable-ID REST pages share MCP write validation and exact read
   const denied = await pageRequest('PUT', 4, { markdown: 'four' }, null)
   expect(denied.status).toBe(401)
   expect((await pageRequest('GET', 4, undefined, null)).status).toBe(401)
-  expect((await pageRequest('PUT', 4, { markdown: 'four' }, mcpToken)).status).toBe(401)
+  expect((await pageRequest('PUT', 4, { markdown: 'four' }, mcpToken)).status).toBe(403)
   const saved = await pageRequest('PUT', 4, { markdown: 'four', expectedVersion: null })
   expect(saved.status).toBe(200)
   const read = await pageRequest('GET', 4)
@@ -175,8 +180,9 @@ it('authenticated stable-ID REST pages share MCP write validation and exact read
   expect((await pageRequest('GET', 4)).status).toBe(404)
   const unauthorizedMcp = await rpc('tools/call', { name: 'delete_ocr_result', arguments: { fileId: file.id, page: 1 } }, null)
   expect(unauthorizedMcp.status).toBe(401)
-  expect((await rpc('tools/call', { name: 'delete_ocr_result', arguments: { fileId: file.id, page: 1 } }, restKey)).status).toBe(401)
-  expect((await listTools(null)).tools.map((t: any) => t.name)).not.toContain('delete_ocr_result')
+  expect((await rpc('tools/call', { name: 'delete_ocr_result', arguments: { fileId: file.id, page: 1 } }, restKey)).status).toBe(403)
+  expect((await rpc('tools/list', {}, null)).status).toBe(401)
+  expect((await listTools(mcpReadonlyToken)).tools.map((t: any) => t.name)).not.toContain('delete_ocr_result')
   expect((await listTools()).tools.map((t: any) => t.name)).toContain('delete_ocr_result')
 })
 

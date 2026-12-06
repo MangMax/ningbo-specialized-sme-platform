@@ -13,7 +13,7 @@ import { enterprise, enterpriseAlias, enterpriseAliasAudit } from '../../../db/p
 import { record as ledgerRecord, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import { sourceDocument } from '../../../db/postgresql/official-evidence-tables'
 import { rosterLegacyMember } from '../../../db/postgresql/roster-selection-tables'
-import { registerFixtureAdmin } from '../../support/admin-auth'
+import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild, spawnCompiledApp } from '../../support/owned-process.mjs'
 
@@ -28,6 +28,8 @@ let rel: { id: number }
 let query: { id: number }
 let url: string
 let stop: () => Promise<void>
+let mcpIngestionKey: { id: string; key: string }
+let mcpReadonlyKey: { id: string; key: string }
 let openapi: { paths: Record<string, any> }
 beforeAll(async () => {
   openapi = await readDevelopmentDiscovery()
@@ -45,14 +47,16 @@ beforeAll(async () => {
 
   const port = await reserveLoopbackPort()
   const cwd = resolve(import.meta.dirname, '../../..')
-  const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_MCP_TOKEN: apiKey } })
+  const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   let logs = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { logs = (logs + data).slice(-8000) })
   url = `http://127.0.0.1:${port}`
   stop = () => stopOwnedChild(child)
   try {
     await waitForHttp(url + '/api/health', { timeoutMs: 60000, child })
-
+    const session = await signInFixtureAdmin(url)
+    mcpIngestionKey = await issueFixtureApiKey(url, 'mcp_ingestion', 'alias-mcp-ing', session)
+    mcpReadonlyKey = await issueFixtureApiKey(url, 'mcp_readonly', 'alias-mcp-ro', session)
   }
   catch (error) { await stop(); throw new Error(`${error}\n${logs}`) }
 }, 180_000)
@@ -95,14 +99,15 @@ it('corrects and withdraws without changing original facts then explicitly resto
   expect(JSON.stringify(queryHistory)).not.toContain('SECRET_RAW_QUERY')
 })
 
-async function rpc(method: string, params: Record<string, unknown>, token = true) {
-  const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: 'Bearer test-alias-token' } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 99, method, params }) })
+async function rpc(method: string, params: Record<string, unknown>, auth: boolean | 'readonly' = true) {
+  const token = auth === true ? mcpIngestionKey.key : auth === 'readonly' ? mcpReadonlyKey.key : ''
+  const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 99, method, params }) })
   const raw = await res.text()
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw
   return { status: res.status, body: JSON.parse(payload) }
 }
-function listTools(authorized = true) {
-  return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
+function listTools(auth: boolean | 'readonly' = true) {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, auth)).body.result)
 }
 
 async function call(name: string, args: Record<string, unknown>) {
@@ -114,9 +119,11 @@ async function call(name: string, args: Record<string, unknown>) {
 it('exposes authenticated MCP lifecycle tools and equivalent bounded REST reads with public OpenAPI', async () => {
   const discovery = await listTools()
   expect(discovery.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['list_enterprise_aliases', 'get_enterprise_alias', 'get_enterprise_alias_history', 'maintain_enterprise_alias']))
-  const publicTools = await listTools(false)
+  expect((await rpc('tools/list', {}, false)).status).toBe(401)
+  const publicTools = await listTools('readonly')
   expect(publicTools.tools.map((t: { name: string }) => t.name)).not.toContain('maintain_enterprise_alias')
   expect((await rpc('tools/call', { name: 'maintain_enterprise_alias', arguments: {} }, false)).status).toBe(401)
+  expect((await rpc('tools/call', { name: 'maintain_enterprise_alias', arguments: {} }, 'readonly')).status).toBe(403)
   const row = (await db.insert(enterpriseAlias).values({ createdAt: '2026-10-19T00:00:00Z', enterpriseId: ent.id, name: 'MCP生命周期原名', nameNorm: 'MCP生命周期原名', sourceKind: 'manual' }).returning())[0]!
   const args = { enterpriseId: ent.id, aliasId: row.id }
   const confirmed = await call('maintain_enterprise_alias', { ...args, ...decision('confirm', 1, 'mcp-confirm') })

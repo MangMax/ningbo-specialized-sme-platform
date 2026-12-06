@@ -1,4 +1,4 @@
-import { fixtureKeyActor, registerFixtureAdmin } from '../../support/admin-auth'
+import { fixtureSessionTextActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -27,15 +27,24 @@ let pool: pg.Pool
 let db: ReturnType<typeof drizzle>
 const apiHeaders = { authorization: 'Bearer synthetic-api-token' }
 let service: { baseUrl: string; stop(): Promise<void> }
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpIngestionKey: { id: string; key: string }
+let mcpReadonlyKey: { id: string; key: string }
 let serverOutput = ''
 let seq = 0
-async function rest(path: string, method = 'GET', body?: unknown, token: string | false = 'synthetic-api-token') {
-  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+async function rest(path: string, method = 'GET', body?: unknown, token?: string | false) {
+  const headers: Record<string, string> = token === undefined
+    ? session.headers
+    : { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const raw = await res.text()
   return { status: res.status, body: (() => { try { return JSON.parse(raw) } catch { return raw } })() as any }
 }
-async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call', protocolVersion = '2025-06-18') {
-  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
+async function rpc(name: string, args: unknown, token?: string | false, method = 'tools/call', protocolVersion = '2025-06-18') {
+  const headers: Record<string, string> = token === undefined
+    ? { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion }
+    : { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion, ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { status: res.status, body, value: body.result?.content?.[0]?.text ? (() => { try { return JSON.parse(body.result.content[0].text) } catch { return body.result.content[0].text } })() : body.result }
@@ -49,11 +58,11 @@ async function modernControls(id: number) {
   const state = await rest(`${id}/maintenance`)
   return { expectedRevision: state.body.revision ?? 0, idempotencyKey: `fixture-command-${++seq}`, actor: 'fixture-agent', basis: 'Synthetic public-seam fixture command' }
 }
-async function modernRest(path: string, method: string, body: Record<string, unknown> = {}, token: string | false = 'synthetic-api-token') {
+async function modernRest(path: string, method: string, body: Record<string, unknown> = {}, token?: string | false) {
   const id = Number(path.split('/')[0])
   return rest(path, method, { ...await modernControls(id), ...body }, token)
 }
-async function writeRpc(name: string, args: Record<string, unknown>, token: string | false = 'synthetic-mcp-token') {
+async function writeRpc(name: string, args: Record<string, unknown>, token?: string | false) {
   const id = Number(args.fileId ?? fileIds.get(String(args.relPath)))
   return rpc(name, { ...await modernControls(id), ...args }, token)
 }
@@ -78,7 +87,12 @@ beforeAll(async () => {
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'nuxt-build'), ...runtime.env, NUXT_DB_READONLY: '0', NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: root, NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { serverOutput = (serverOutput + data).slice(-12000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
+  try {
+    await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    mcpIngestionKey = await issueFixtureApiKey(service.baseUrl, 'mcp_ingestion', 'file-maint-mcp', session)
+    mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'file-maint-mcp-ro', session)
+  } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
 }, 90000)
 afterAll(async () => {
   try {
@@ -250,7 +264,7 @@ describe("file maintenance public transports", () => {
       expect((await rest(`${f.id}`, 'DELETE', part)).status).toBe(400)
       expect((await rest(`${f.id}/restore`, 'POST', part)).status).toBe(400)
       for (const version of ['2025-06-18', '2025-11-25']) {
-        const update = await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        const update = await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part }, mcpIngestionKey.key, 'tools/call', version)
         expect(update.status).toBe(200)
         if (version === '2025-06-18') {
           expect(update.body).toMatchObject({ jsonrpc: '2.0', error: { code: -32602, message: expect.stringContaining('Invalid input:') } })
@@ -259,7 +273,7 @@ describe("file maintenance public transports", () => {
           expect(update.body.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('Invalid input:') }] })
           expect(update.body).not.toHaveProperty('error')
         }
-        const category = await rpc('set_file_category', { fileId: f.id, year: 2025, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        const category = await rpc('set_file_category', { fileId: f.id, year: 2025, ...part }, mcpIngestionKey.key, 'tools/call', version)
         expect(category.status).toBe(200)
         expect(category.body.result).toMatchObject({ isError: true })
       }
@@ -399,14 +413,15 @@ describe("file maintenance public transports", () => {
     const f = await file()
     for (const [method, path, body] of [['PATCH', `${f.id}`, { year: 2026 }], ['DELETE', `${f.id}`, {}], ['POST', `${f.id}/restore`, {}]] as const) {
       expect((await modernRest(path, method, body, false)).status).toBe(401)
-      expect((await modernRest(path, method, body, 'synthetic-mcp-token')).status).toBe(401)
+      expect((await modernRest(path, method, body, mcpIngestionKey.key)).status).toBe(403)
     }
     for (const name of ['update_file', 'remove_file', 'restore_file']) {
       expect((await rpc(name, { fileId: f.id, patch: { year: 2026 } }, false)).status).toBe(401)
-      expect((await rpc(name, { fileId: f.id }, 'synthetic-api-token')).status).toBe(401)
+      expect((await rpc(name, { fileId: f.id }, 'synthetic-api-token')).status).toBe(403)
     }
-    const publicTools = (await listTools(false)).tools.map((tool: any) => tool.name)
-    const privateTools = (await listTools('synthetic-mcp-token')).tools.map((tool: any) => tool.name)
+    expect((await rpc('', {}, false, 'tools/list')).status).toBe(401)
+    const publicTools = (await listTools(mcpReadonlyKey.key)).tools.map((tool: any) => tool.name)
+    const privateTools = (await listTools(mcpIngestionKey.key)).tools.map((tool: any) => tool.name)
     for (const name of ['update_file', 'remove_file', 'restore_file']) { expect(publicTools).not.toContain(name); expect(privateTools).toContain(name) }
     const before = await rest(`${f.id}/maintenance`)
     expect(before.body).toMatchObject({ revision: 0, total: 0, file: { year: 2024, removedAt: null } })
@@ -444,7 +459,7 @@ describe("file maintenance public transports", () => {
     const readback = await rest(`${f.id}/maintenance?pageSize=1`)
     expect(readback.body).toMatchObject({ revision: 2, total: 2, page: 1, pageSize: 1 })
     expect(readback.body.rows).toHaveLength(1)
-    expect(readback.body.rows[0]).toMatchObject({ action: 'update', actor: fixtureKeyActor.id, basis: 'Checked original notice', before: { year: 2024 }, after: { year: 2025 }, revision: 1 })
+    expect(readback.body.rows[0]).toMatchObject({ action: 'update', actor: fixtureSessionTextActor, basis: 'Checked original notice', before: { year: 2024 }, after: { year: 2025 }, revision: 1 })
     const secondPage = await rest(`${f.id}/maintenance?pageSize=1&page=2`)
     expect(secondPage.body.rows[0].revision).toBe(2)
   })

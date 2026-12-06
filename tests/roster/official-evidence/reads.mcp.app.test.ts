@@ -1,4 +1,4 @@
-import { registerFixtureAdmin } from '../../support/admin-auth'
+import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readPostgresOfficialPlanFacts } from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 import { execFileSync } from 'node:child_process'
@@ -27,7 +27,9 @@ for(const name of ['files','incoming','logs','tmp']) mkdirSync(join(dir,name))
 writeFileSync(join(dir,'emptydotenv'),'')
 const text='synthetic transport official source\n',sha256=createHash('sha256').update(text).digest('hex')
 writeFileSync(join(filesDir,'notice.txt'),text)
-const apiToken='synthetic-c-api',mcpToken='synthetic-c-mcp',trace:unknown[]=[]
+const apiToken='synthetic-c-api',trace:unknown[]=[]
+let mcpToken=''
+let mcpReadonlyToken=''
 let discovery: unknown
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pgPool: pg.Pool
@@ -50,12 +52,15 @@ beforeAll(async()=>{
   const cwd=resolve(import.meta.dirname,'../../..'),port=await reserveLoopbackPort()
   const env:Record<string,string>={}
   for(const key of ['PATH','HOME','USER','LOGNAME','SHELL','LANG','LC_ALL']) if(process.env[key]!==undefined) env[key]=process.env[key]!
-  Object.assign(env,{TMPDIR:join(dir,'tmp'),...postgres.env,NUXT_FILES_DIR:filesDir,NUXT_INCOMING_DIR:join(dir,'incoming'),NUXT_LOG_DIR:join(dir,'logs'),NUXT_CURATED_PATH:join(dir,'curated.json'),NUXT_RECONCILE_PATH:join(dir,'reconcile.json'),NUXT_API_TOKEN:apiToken,NUXT_MCP_TOKEN:mcpToken,CI:'1'})
+  Object.assign(env,{TMPDIR:join(dir,'tmp'),...postgres.env,NUXT_FILES_DIR:filesDir,NUXT_INCOMING_DIR:join(dir,'incoming'),NUXT_LOG_DIR:join(dir,'logs'),NUXT_CURATED_PATH:join(dir,'curated.json'),NUXT_RECONCILE_PATH:join(dir,'reconcile.json'),NUXT_API_TOKEN:apiToken,CI:'1'})
   child=spawnCompiledApp(port,{cwd,stdio:['ignore','pipe','pipe'],env})
   let output='';for(const stream of [child.stdout,child.stderr]) stream?.on('data',data=>{output+=String(data);writeFileSync(join(dir,'nuxt.log'),output)})
   base=`http://127.0.0.1:${port}`
   writeFileSync(join(dir,'owned-launch.json'),JSON.stringify({pid:child.pid,port,envKeys:Object.keys(env),cwd,args:child.spawnargs,defaultBuildDir:join(cwd,'.nuxt')},null,2))
   await waitForHttp(base+'/api/health',{timeoutMs:60000,child})
+  const session=await signInFixtureAdmin(base)
+  mcpToken=(await issueFixtureApiKey(base,'mcp_ingestion','official-reads-mcp',session)).key
+  mcpReadonlyToken=(await issueFixtureApiKey(base,'mcp_readonly','official-reads-mcp-ro',session)).key
 },90000)
 afterAll(async()=>{
   try {
@@ -140,9 +145,10 @@ async function seed(merge=false,transport:'http'|'mcp'='http') {
 }
 function query(args:Record<string,string|number>) {return new URLSearchParams(Object.entries(args).map(([k,v])=>[k,String(v)])).toString()}
 
-it('discovers bounded opt-in fields on actual OpenAPI and MCP schemas while keeping old exact tools public',async()=>{
-  const tools = (await listTools(null)).tools
-  expect(tools.map(t=>t.name)).toContain('get_roster_evidence');expect(tools.map(t=>t.name)).toContain('get_official_event');expect(tools.map(t=>t.name)).not.toContain('list_roster_import_items')
+it('discovers bounded opt-in fields on actual OpenAPI and MCP schemas for authenticated callers',async()=>{
+  expect((await rpc('',{},null,'tools/list')).status).toBe(401)
+  const tools = (await listTools(mcpReadonlyToken)).tools
+  expect(tools.map(t=>t.name)).toContain('get_roster_evidence');expect(tools.map(t=>t.name)).toContain('get_official_event');expect(tools.map(t=>t.name)).toContain('list_roster_import_items')
   const evidence=tools.find(t=>t.name==='get_roster_evidence')!;expect(evidence.inputSchema).toMatchObject({properties:{official:{enum:['latest','history']},pageSize:{maximum:50},maxBytes:{maximum:65536}}})
   const auth = (await listTools(mcpToken)).tools
   for (const name of ['list_enterprise_difference_comparisons', 'refresh_enterprise_differences']) {
@@ -204,8 +210,10 @@ it('preflights and captures a no-USCC official row for the manually selected sam
 })
 
 it('authenticates sensitive opt-in independently on actual HTTP and MCP before malformed or missing selectors',async()=>{
-  for(const token of [null,mcpToken]) expect((await http('/api/roster/evidence/999999?official=latest',undefined,token)).status).toBe(401)
-  for(const token of [null,apiToken]) expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},token)).status).toBe(401)
+  expect((await http('/api/roster/evidence/999999?official=latest',undefined,null)).status).toBe(401)
+  expect((await http('/api/roster/evidence/999999?official=latest',undefined,mcpToken)).status).toBe(403)
+  expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},null)).status).toBe(401)
+  expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},apiToken)).status).toBe(403)
   expect((await rpc('get_official_event',{eventId:999999,official:'latest'},null)).status).toBe(401)
   expect((await rpc('list_roster_import_items',{projection:'snapshot',source:'private_batch',batchId:1,itemIndex:0,oldRecordId:1},null)).status).toBe(401)
 })
@@ -277,10 +285,10 @@ it('transport legacy selectors retain original domain error results', async () =
   }
 })
 it('transport auth and opt-in errors keep top-level envelopes', async () => {
-  for (const token of [null, 'wrong-399-token', apiToken]) {
+  for (const [token, expectedStatus] of [[null, 401], ['wrong-399-token', 401], [apiToken, 403]] as const) {
     for (const args of [{ batchId: 1, pageSize: 51 }, {}, { projection: 'snapshot', source: 'private_batch', batchId: 1 }]) {
       const result = await rpc('list_roster_import_items', args, token)
-      expect(result.status).toBe(401); expect(result.body).toMatchObject({ error: { code: -32001 } }); expect(result.body).not.toHaveProperty('result')
+      expect(result.status).toBe(expectedStatus); expect(result.body).toHaveProperty('error.code'); expect(result.body).not.toHaveProperty('result')
     }
   }
   for (const args of [{ batchId: 1, extra: 1 }, { batchId: 1, projection: null }, { batchId: 1, source: 'default' }, { batchId: 1, itemIndex: 0 }, { projection: 'snapshot', source: 'private_batch', batchId: 1, itemIndex: 0, oldRecordId: 1, pageSize: 20 }, { projection: 'eventIds', source: 'redacted_receipt', receiptId: 1, itemIndex: 0, oldRecordId: 1, pageSize: 51 }]) {

@@ -37,7 +37,7 @@ export default defineApplicationMcpTool({
     '给 `page` ⇒ 这段 markdown 就是**那一页**的内容;不给 ⇒ markdown 必须自带 `<!-- page: N -->` 页标记(整份结果)。',
     'expectedVersion 可取 get_ocr_result {includeVersion:true} 的 results[].version;null 表示预期不存在。版本不符为 409,且需要显式 page。省略保持兼容覆盖;只覆盖列出的页。',
     '**幂等**:同一页重写是覆盖,不会堆重复行。',
-    '**是写入 tool**,需要鉴权(Authorization: Bearer <NUXT_MCP_TOKEN>)。',
+    '**是写入 tool**,需要管理员 MCP `files:write` 权限。',
     '只写 OCR 结果;**不改**台账记录与企业身份(pipeline 的事)。',
   ].join('\n'),
   inputSchema: z.object({

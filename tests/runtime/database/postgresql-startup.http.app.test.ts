@@ -207,7 +207,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         id: snapshotId, state: 'done', result: { completeness: 'complete' },
       })
       const mcp = new Client({ name: 'pg-startup-fixture', version: '1' })
-      await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers } }))
+      await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers: sessionHeaders } }))
       try {
         const { tools } = await listAllMcpTools(params => mcp.listTools(params))
         expect(tools.map(tool => tool.name).sort()).toEqual([

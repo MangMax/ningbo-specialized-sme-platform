@@ -29,7 +29,7 @@ export default defineApplicationMcpTool({
     '证据指针可用**自然键**指向**本批新建**的查询/关系（`aliases[].sourceRelationRef`、',
     '`differences[].evidenceQueryRef`/`evidenceRelationRef`、`merges[].sourceRelationRef`/`evidenceQueryRef`，见契约 §8.7）——',
     '一个批次即可写完「查询 → 关系 → 别名/差异证据」；裸 id 仍可用于已存在的行。',
-    '**需要鉴权**（Authorization: Bearer <NUXT_MCP_TOKEN>）。',
+    '**需要鉴权**（管理员 MCP `business:write` 权限）。',
   ].join('\n'),
   inputSchema: z.object({
     idempotencyKey: z.string().min(1).describe('幂等键；同一来源重复调用必须给同一个值（库层面唯一）'),

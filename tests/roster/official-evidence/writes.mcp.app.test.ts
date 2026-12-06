@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { OfficialPublishedRow, RosterImportPayload } from '../../../layers/sme-roster/lib/roster-import-client'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
+import { issueFixtureApiKey, registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresFixtureRows } from './fixtures/postgres-rows'
 
 const bytes = 'synthetic MCP source'
@@ -55,13 +56,14 @@ beforeEach(async () => {
     INSERT INTO roster_file_classification(file_id, source, kind, title_code)
     VALUES (1, 'jxj', 'announcement', 'specialized_sme')
   `)
+  await registerFixtureAdmin(pool, token)
   const port = await reserveLoopbackPort()
   child = spawnCompiledApp(port, {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...postgres!.env,
       NUXT_POSTGRES_DIRECTORY_URL: connection.href, NUXT_POSTGRES_LOG_URL: connection.href,
-      NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: token, NUXT_DB_READONLY: '0',
+      NUXT_DB_READONLY: '0',
       NUXT_FILES_DIR: filesDir, NUXT_INCOMING_DIR: join(dir, 'incoming'),
     },
   })
@@ -70,9 +72,10 @@ beforeEach(async () => {
   const base = 'http://127.0.0.1:' + port
   try { await waitForHttp(base + '/api/health', { timeoutMs: 60000, child }) }
   catch (cause) { throw new Error('Official evidence test app did not start\n' + output, { cause }) }
+  const mcpKey = await issueFixtureApiKey(base, 'mcp_ingestion', 'official-evidence-writes-mcp')
   client = new Client({ name: 'official-evidence-fixture', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), {
-    requestInit: { headers: { authorization: 'Bearer ' + token } },
+    requestInit: { headers: { authorization: 'Bearer ' + mcpKey.key } },
   }))
 }, 90000)
 afterEach(async () => {

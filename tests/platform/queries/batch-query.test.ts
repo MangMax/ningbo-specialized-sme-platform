@@ -1,4 +1,4 @@
-import { isMcpWriteTool } from '../../../server/mcp-access-policy'
+import { MCP_TOOL_AUTH_POLICIES } from '../../../server/mcp-access-policy'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -330,8 +330,8 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
     const receipt = wire.structuredContent
     expect(JSON.parse(wire.content[0].text)).toEqual(receipt)
     expect(submit.outputSchema.safeParse(receipt).success).toBe(true)
-    expect(isMcpWriteTool(submit.name)).toBe(true)
-    expect(isMcpWriteTool(retry.name)).toBe(true)
+    expect(MCP_TOOL_AUTH_POLICIES[submit.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'jobs:write' } })
+    expect(MCP_TOOL_AUTH_POLICIES[retry.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'jobs:write' } })
     await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent.state).toBe('failed')
     const a = (await status.handler({ batchId: receipt.batchId })).result.structuredContent
     const b = (await request('status', receipt.batchId)).body
