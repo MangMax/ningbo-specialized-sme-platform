@@ -13,6 +13,6 @@ defineRouteMeta({ openAPI: {
       actor: { type: 'object', additionalProperties: false, required: ['type', 'id'], properties: { type: { type: 'string', enum: ['user', 'agent'] }, id: { type: 'string', ...{ minLength: 1, maxLength: 200 } } } }, basis: { type: 'string', ...{ minLength: 1, maxLength: 2000 } },
     },
   } } } },
-  responses: { 200: { description: 'auditId,profile,version,retainedAlias,committedAt；同键同请求返回原回执' }, 400: { description: '非法字段或请求' }, 401: { description: 'API token 缺失/错误/未配置' }, 404: { description: '企业不存在' }, 409: { description: '版本/旧值/同键异请求/身份/旧名生命周期冲突；无部分写入' }, 422: { description: '缺少明确同主体旧名确认或名称非法' } },
+  responses: { 200: { description: 'auditId,profile,version,retainedAlias,committedAt；同键同请求返回原回执' }, 400: { description: '非法字段或请求' }, 401: { description: '缺少有效管理员凭证' }, 404: { description: '企业不存在' }, 409: { description: '版本/旧值/同键异请求/身份/旧名生命周期冲突；无部分写入' }, 422: { description: '缺少明确同主体旧名确认或名称非法' } },
 } })
 export default enterpriseProfileRoute('patch')

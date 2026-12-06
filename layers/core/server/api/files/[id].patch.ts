@@ -14,7 +14,7 @@ defineRouteMeta({
     tags: ['文件库'],
     summary: '改文件元数据或显示名称',
     description:
-      '元数据更新接受已登记的可编辑字段。可附 expectedRevision / idempotencyKey / actor / basis；修订与历史从 maintenance 读取。旧载荷保留原有本地入口与 blind-write 语义。只要给出控制字段，就必须完整提供四项并使用 API token；不完整封套拒绝。显示名称更新只接受 displayName；它只改变用户可见名称并追加审计记录，保持 stored_file.id、filename、relPath、磁盘文件、OCR、页图和出处不变。',
+      '元数据更新接受已登记的可编辑字段。可附 expectedRevision / idempotencyKey / basis；修订与历史从 maintenance 读取。版本化更新需完整提供这三项，操作人取自管理员主体；不完整封套拒绝。显示名称更新只接受 displayName；它只改变用户可见名称并追加审计记录，保持 stored_file.id、filename、relPath、磁盘文件、OCR、页图和出处不变。',
     requestBody: {
       required: true,
       content: {
@@ -88,7 +88,7 @@ defineRouteMeta({
           },
         },
       },
-      401: { description: '版本化写入缺少 API token。' },
+      401: { description: '需要管理员认证。' },
       409: { description: '维护修订、幂等键或已移出状态冲突。' },
       500: { description: '事务失败；元数据与审计回滚。' },
       400: { description: 'id 非法、请求字段混合/不支持,或字段值无效。' },

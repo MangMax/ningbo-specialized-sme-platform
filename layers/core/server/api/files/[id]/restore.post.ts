@@ -6,9 +6,9 @@ import { getEventAuthPrincipal, injectTextActor } from '../../../utils/auth-prin
 
 defineRouteMeta({ openAPI: {
   tags: ['文件库'], summary: '恢复已移出的文件',
-  description: '校验原路径普通文件、字节数和 SHA-256，恢复相同 ID；不重导正式事件。必须同时提供 expectedRevision/idempotencyKey/actor/basis，并使用 API token。',
+  description: '校验原路径普通文件、字节数和 SHA-256，恢复相同 ID；不重导正式事件。必须同时提供 expectedRevision、idempotencyKey 和 basis，操作人取自管理员主体。',
   requestBody: { content: { 'application/json': { schema: {
-    type: 'object', additionalProperties: false, required: ['expectedRevision', 'idempotencyKey', 'actor', 'basis'],
+    type: 'object', additionalProperties: false, required: ['expectedRevision', 'idempotencyKey', 'basis'],
     properties: {
       expectedRevision: { type: 'integer', minimum: 0 },
       idempotencyKey: { type: 'string', description: '非空文本，最多200字符。' },

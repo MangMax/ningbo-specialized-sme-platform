@@ -17,7 +17,7 @@ defineRouteMeta({
     tags: ['文件库'],
     summary: '把一个文件移出库',
     description:
-      '默认**软删除**(只打 `removed_at` 标,磁盘文件保留)。`deleteDisk=1` 将原字节移入可恢复隔离区；正式出处引用数大于0时拒绝。旧载荷保留原本地入口与 blind-write 语义。版本化软移出必须同时给 expectedRevision/idempotencyKey/actor/basis 并使用 API token；显式磁盘删除需要完整维护封套和 API token，返回 intent 和持久完成回执；diskDeleted=false，diskQuarantined=true。不永久擦除字节。',
+      '默认**软删除**(只打 `removed_at` 标,磁盘文件保留)。`deleteDisk=1` 将原字节移入可恢复隔离区；正式出处引用数大于0时拒绝。版本化移出需提供 expectedRevision、idempotencyKey 和 basis，操作人取自管理员主体；显式磁盘隔离需要完整维护封套，返回 intent 和持久完成回执；diskDeleted=false，diskQuarantined=true。不永久擦除字节。',
     parameters: [
       {
         name: 'deleteDisk',
@@ -39,7 +39,7 @@ defineRouteMeta({
       200: { description: '软移出返回 `{ removed, diskDeleted, referenceCount }`；显式隔离另带 diskQuarantined 与 intent，diskDeleted 始终 false。' },
       400: { description: 'id 非法 / 路径越界。' },
       404: { description: '文件不存在。' },
-      401: { description: '版本化写入需要 API token。' },
+      401: { description: '需要管理员认证。' },
       409: { description: '修订或幂等冲突；磁盘删除仍被正式出处引用。' },
     },
   },
