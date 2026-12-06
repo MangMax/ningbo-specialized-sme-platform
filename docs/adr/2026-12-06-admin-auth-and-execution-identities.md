@@ -21,14 +21,14 @@
 - **服务端 HTTP 入口**：共 **171** 项，含 169 个路由方法/路径（`root` 2、`core` 52、`economic-indicators` 8、`lead-lists` 10、`sme-roster` 97）与 2 个全局中间件（`openapi-prod-guard`、`tus`）。
 - **MCP 入口**：**78** 个已注册工具（`core` 18、`sme-roster` 60），当前 0 个已注册 Resource / Prompt；其中 `get_roster_evidence` 与 `get_official_event` 在默认视图与 `official=latest|history` 参数分支上现状权限不同（前者公开、后者需旧 MCP token）。
 - **前端页面**：**24** 个现有 Vue 页面（根目录 2、`layers/` 下 22）；当前 `nuxt.config.ts` 配置 `ssr: false`（SPA 模式）。
-- **后台与定时任务**：**7** 类后台任务（含 1 个定时任务 `roster_export_cleanup`，其余 6 类为手动/业务提交；其中仅 `platform-query-batch` 实现了 `taskCenter.retry`，`roster_export_cleanup` 未实现 `taskCenter.retry`）。
+- **后台与定时任务**：**7** 类后台任务（含 1 个定时任务 `roster_export_cleanup`，其余 6 类为手动/业务提交；其中 `platform-query-batch` 通过 `taskCenter.retry` / 批次重试路由 / MCP `retry_platform_batch` 调用 `reopenJob` 原地重开原任务行，`difference-snapshot` 通过 `action=create` 直接调用 `createPostgresJob` 且通过 `action=retry` 校验备份后调用 `reopenJob` 原地重开原任务行；`roster_export_cleanup` 未实现 `taskCenter.retry`；当前代码库**无**新建后继 `business.job` 行的重试路径）。
 - **外部凭据与业务审计**：2 项外部服务凭据（`core.ocrToken`、`sme-roster.miitCookie`）；**13** 张承载业务操作人审计的表（12 张带独立 `actor`/`actor_type+actor_id`/`review_actor` 列 + 1 张 `business.title_cycle_disposition_revision` 将 `actor` 嵌入 `audit` JSON 列）。
 
 ### 核心缺口与既有 ADR 衔接
 
 1. 静态共享口令（`NUXT_API_TOKEN`、`NUXT_MCP_TOKEN`）无个人归属、不可逐把轮换或细粒度限权；`sameOriginBrowserAccess` 等同源放行替代了真实认证。
 2. `/api/settings/credentials/**`（含 `reveal`）、`/api/uploads`（tus）、`/api/task-center/events`（SSE）、`/api/files/**`、`/api/pdf-pages` 与绝大多数业务只读 REST/MCP 入口当前裸露或仅按同源放行。
-3. 与 [平台底座 ADR](2026-11-17-platform-core-and-business-modules.md) 衔接：本批 `#942` 是该 ADR 预留的独立认证立项，继续坚持**单机、单库、单租户、仅管理员日常使用**；鉴权基础设施归属 `core` layer，不破坏 `core` 不依赖业务模块的单向规则；存量凭证替换严格遵循「**一次切换，不留兼容层**」（`2026-11-17-platform-core-and-business-modules.md:70-74`）。
+3. 与 [平台底座 ADR](2026-11-17-platform-core-and-business-modules.md) 衔接：本批 `#942` 是该 ADR 预留的独立认证立项，继续坚持**单机、单库、单租户、仅管理员角色使用**（支持每名日常运维/开发人员各自持有独立实名管理员账号，无多角色/无用户管理 UI）；鉴权基础设施归属 `core` layer，不破坏 `core` 不依赖业务模块的单向规则；存量凭证替换严格遵循「**一次切换，不留兼容层**」（`2026-11-17-platform-core-and-business-modules.md:70-74`）。
 4. **第三批边界**：本批次（`#947`–`#954`）不连接旧业务库，不执行真实旧库拉取；仅在隔离环境完成认证、权限、定时执行主体与存量凭证切换演练（`#954`）。
 
 ---
@@ -39,7 +39,7 @@
 
 | 主体类型 | 内部标识 (`principal`) | 凭据来源 | 允许范围 | 显式禁止 |
 |---|---|---|---|---|
-| **管理员 (`admin`)** | `{ type: 'admin', id: <auth_user.id>, name, via: 'session' \| 'api_key', keyId?, permissions }` | 浏览器：Better Auth 数据库会话 Cookie；非浏览器 REST/MCP：管理员绑定的 Better Auth API Key（`permissions` 按传输面 + 动作集授权） | **浏览器会话**：全部受保护页面、受保护业务/文件/任务/日志 REST、密钥管理与外部凭据明文展示/修改；**API Key**：仅限密钥 `permissions` 显式授予的传输面（`rest`/`mcp`）与最小动作集（见 §4.2） | 越面或越权调用（返回 `403`，不降级为 `401`）；未获授高敏动作（密钥管理、凭据明文展示/修改、默认未授的日志清理/策略修改）的 API Key 访问对应入口；`banned=true` 或 `role !== 'admin'` 账号访问任何管理面 |
+| **管理员 (`admin`)** | `{ type: 'admin', id: <auth_user.id>, name, via: 'session' \| 'api_key', keyId?, permissions }` | 浏览器：Better Auth 数据库会话 Cookie；非浏览器 REST/MCP：管理员绑定的 Better Auth API Key（`permissions` 按传输面 + 动作集授权） | **浏览器会话**：全部受保护页面、受保护业务/文件/任务/日志 REST、本人密钥管理、外部凭据明文展示/修改、日志清理与策略修改；**API Key**：仅限密钥 `permissions` 显式授予的传输面（`rest`/`mcp`）与最小动作集（见 §4.2） | 越面或越权调用（返回 `403`，不降级为 `401`）；API Key 访问仅限浏览器会话的高敏入口（密钥管理、外部凭据管理/明文展示、日志清理/策略修改，一律 `403`）；`banned=true` 或 `role !== 'admin'` 账号访问任何管理面 |
 | **匿名 (`anonymous`)** | `{ type: 'anonymous' }` | 无有效会话且无有效 API Key | 仅允许：① `GET /api/health`（最小存活响应）；② 白名单 Better Auth 端点（`/api/auth/sign-in/email`、`/api/auth/get-session`、`/api/auth/sign-out`、`/api/auth/ok`）；③ `/login` 与框架公开静态资产；④ `POST /api/logs/client` 同源限流且批次内**全部条目**均为 `page='login'` 的最小诊断信号 | **默认全拒（Fail-Closed）**：禁止任何业务 REST 读写、文件/PDF 页图/tus 上传与下载、任务/SSE/产物、凭据与设置、日志检索/策略/清理、任何 MCP 方法（含 `initialize`、`tools/list`、`tools/call`、`resources/*`、`prompts/*`）及任何业务页面 |
 | **定时服务主体 (`scheduled_service`)** | `{ type: 'service', id: 'scheduler:<jobKind>', via: 'nitro_schedule' }` | 仅由进程内 Nitro Task（`server/scheduling/dispatch-task.ts` → `dispatchScheduledJob`）构造；**无登录账号、无密码、无 Session、无 API Key** | 仅限提交并执行在 `AppModule.jobKinds` 中显式声明 `schedule` 的任务种类（当前为 `roster_export_cleanup`，第三批新增旧库同步任务），使用服务端默认参数与专属 `schedule:<iso>` 去重命名空间 | **不可登录 UI**；**不可调用任何 HTTP REST 或 MCP 接口**；**不可代管理员办理业务**（审核、更正、决定、凭据修改、文件下载）；**不可提交未声明 `schedule` 的任务** |
 | **历史经办人 (`historical_operator`)** | 既有业务数据中的原值或 `NULL` | 非认证主体，仅存在于历史业务表与导入源数据中 | 仅作为只读历史业务归属展示与检索字段保留；界面与本次认证操作人分列展示 | **禁止创建 `business.auth_user` 账号**；**禁止拥有密码、会话或 API Key**；**禁止将历史空值、文本姓名或同名管理员回填/关联到登录账号** |
@@ -62,7 +62,7 @@
 | **C. 拆分双列（1 张）** | `business.event_correction_audit`（`actor_type`, `actor_id`） | `db/postgresql/roster-schema.sql:122-123` | `actor_type = 'user' \| 'agent'`，`actor_id = 'admin:<userId>' \| 'admin:<userId>:key:<keyId>'` | 保留历史行不变，不建立与 `auth_user` 的外键或姓名关联 |
 | **D. 纯文本列（3 张）** | `business.enterprise_alias_audit.actor`<br>`business.file_maintenance_audit.actor`<br>`business.enterprise_indicator_adoption.actor` | `alias-maintenance-postgres.ts:66,128,155`；`file-maintenance-contract.ts:5` & `file-maintenance-postgres.ts:111` & `file-maintenance-shared.ts:39` & `file-physical-receipt.ts:7`；`indicator-input.ts:20` & `indicator-store.ts:36` | `formatTextAuditActor(principal)`（纯文本字符串） | 保留历史文本与 `NULL`（`file_maintenance_audit`）；前端将历史经办人姓名展示为历史文本，绝不与同名管理员账号自动绑定 |
 
-> **实施验收（`#950` / `#951`）**：对 A/B/C/D 四组每组至少抽样 1 条完整链路，验证：① 历史旧记录回读不报 `JSON.parse` 错且原值未变；② 新写入经既有读者返回约定格式；③ 客户端提交体中伪造 `actor` 被覆写或拒绝；④ `preflight` → `commit` 的 `planHash` 一致；⑤ 同主体同 `idempotencyKey` 重试返回原回执、不同 `keyId` 复用同一 `idempotencyKey` 返回 `409`。
+> **实施验收（`#950` / `#951`）**：对 A/B/C/D 四组每组至少抽样 1 条完整链路（其中 A 组须覆盖 `parse-maintenance-postgres.ts:237` 的旧 `save_parse_result` 适配路径，消除固定 `agent` 硬编码），验证：① 历史旧记录回读不报 `JSON.parse` 错且原值未变；② 新写入经既有读者返回约定格式；③ 客户端提交体中伪造 `actor` 被覆写或拒绝；④ `preflight` → `commit` 的 `planHash` 一致；⑤ 同主体同 `idempotencyKey` 重试返回原回执、不同 `keyId` 复用同一 `idempotencyKey` 返回 `409`。
 
 ---
 
@@ -102,20 +102,27 @@
 
 ### 3.3 精简插件集合与核心配置决策
 
-为贴合「**仅管理员日常使用、无多用户管理 UI、无模拟登录**」目标并收窄攻击面：
+为贴合「**仅管理员角色日常使用、支持每人独立实名账号、无多角色管理 UI、无模拟登录**」目标并收窄攻击面：
 
-1. **不启用 Better Auth `admin()` 插件**（较初版精简）：
-   - 上游 `admin()` 插件（`auth/package/dist/plugins/admin/routes.mjs`）默认暴露 15 个管理端点（含 `create-user`、`remove-user`、`impersonate-user`、`set-user-password`、`set-role`），并在 `session` 表额外增加 `impersonated_by` 列、`user` 表增加 `ban_reason`/`ban_expires` 列，超出单管理员需求。
-   - **等价最小方案**：在 `betterAuth({ user: { additionalFields: { role: { type: 'string', required: true, defaultValue: 'user', input: false }, banned: { type: 'boolean', required: true, defaultValue: false, input: false } } } })` 中仅保留 `role` 与 `banned` 两个服务端受控字段（`input: false`，客户端不可写），并在 `business.auth_user` 增加约束 `role IN ('admin','user')` 与单管理员部分唯一索引 `auth_user_single_admin_uidx`（见 §7.1）。
+1. **不启用 Better Auth `admin()` 插件，且不设全库单管理员上限**：
+   - 上游 `admin()` 插件（`auth/package/dist/plugins/admin/routes.mjs`）默认暴露 15 个管理端点（含 `create-user`、`remove-user`、`impersonate-user`、`set-user-password`、`set-role`），并在 `session` 表额外增加 `impersonated_by` 列、`user` 表增加 `ban_reason`/`ban_expires` 列，超出本系统需求。
+   - **等价最小方案**：在 `betterAuth({ user: { additionalFields: { role: { type: 'string', required: true, defaultValue: 'user', input: false }, banned: { type: 'boolean', required: true, defaultValue: false, input: false } } } })` 中仅保留 `role` 与 `banned` 两个服务端受控字段（`input: false`，客户端不可写），并在 `business.auth_user` 增加约束 `role IN ('admin','user')` 与 `email UNIQUE`；**不建全库单管理员唯一索引**，允许为每名日常使用或开发人员各自建立独立的 `role = 'admin'` 实名账号（浏览器审计可精确归属到个人 `userId`，被封禁账号不阻塞新增或并行使用其他管理员账号）。
    - **等价封禁、即时撤销与恢复路径**：
      - 登录签发前校验：在 `databaseHooks.session.create.before` 中查询目标 `auth_user`，若 `role !== 'admin' || banned === true`，**先于签发会话直接拒绝**（不写 `auth_session`，错误响应不泄露账号是否存在）。
      - 请求期实时复核：`resolveAuthPrincipal()` 每次均校验当前 `auth_user.role === 'admin' && !auth_user.banned`。
-     - 离线/运维应急：通过 `scripts/admin-auth.mjs`（见 §4.1）支持 `disable-admin`（置 `banned=true` 并在同一事务删除全部 `auth_session`、禁用全部 `auth_api_key`）与 `enable-admin`（解除唯一管理员封禁，避免自我锁死）。
+     - 离线/运维受控开通与恢复：通过 `scripts/admin-auth.mjs`（见 §4.1）按目标账号（`--email`）执行首位初始化（`bootstrap`）、受控增设（`create-admin`）、封禁（`disable-admin`，置 `banned=true` 并在同一事务删除目标账号全部 `auth_session`、禁用其名下全部 `auth_api_key`）与解封恢复（`enable-admin`）。
 2. **仅启用 `@better-auth/api-key` 插件，并关闭其原始 HTTP 管理端点**：
    - `enableSessionForAPIKeys: false`、`enableMetadata: false`、`disableKeyHashing: false`（SHA-256 哈希落库，无明文）。
-   - **显式调整默认限流**：核查 `key/package/dist/index.mjs:2375-2379` 发现插件默认限流为 **每把 Key 10 次 / 24 小时**（`timeWindow: 86400000, maxRequests: 10`），会导致单次 MCP 握手 + 分页 `tools/list` + `tools/call` 立即触发 `429`。本 ADR 显式决定配置为 `rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 }`（每把 Key 每分钟 600 次，支持通过服务端环境变量 `NUXT_AUTH_API_KEY_RPM` 调整；超限返回 HTTP `429` + `Retry-After`）。
-   - 通过 Better Auth 原生 `disabledPaths`（`auth/package/dist/api/index.mjs:169-171` 返回 `404`）关闭全部原始 `/api/auth/api-key/*` 路由（`/api-key/create`、`/api-key/delete`、`/api-key/get`、`/api-key/list`、`/api-key/update`）与 `/sign-up/email`。
-   - 仅保留白名单内的 Better Auth HTTP 端点：`POST /api/auth/sign-in/email`、`GET /api/auth/get-session`、`POST /api/auth/sign-out`、`POST /api/auth/change-password`、`POST /api/auth/revoke-session`、`POST /api/auth/revoke-sessions`、`GET /api/auth/ok`；同时配置 `emailAndPassword: { enabled: true, disableSignUp: true }` 与 `databaseHooks.user.create.before` 双重兜底拒绝一切外部注册。
+   - **显式调整默认限流（且不启用核心数据库限流表）**：核查 `key/package/dist/index.mjs:2375-2379` 发现插件默认限流为 **每把 Key 10 次 / 24 小时**（`timeWindow: 86400000, maxRequests: 10`），会导致单次 MCP 握手 + 分页 `tools/list` + `tools/call` 立即触发 `429`。本 ADR 显式决定配置为 `rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 }`（每把 Key 每分钟 600 次，支持通过服务端环境变量 `NUXT_AUTH_API_KEY_RPM` 调整；超限返回 HTTP `429` + `Retry-After`）。该限流仅使用 `business.auth_api_key` 插件列，**不启用** Better Auth 核心的 `rateLimit.storage = 'database'`（见 `core/package/dist/db/get-tables.mjs:33,283`），故五表方案不含第 6 张核心限流表。
+   - **HTTP 分派层方法/路径允许清单 + `disabledPaths` 双重收口**：核查 `auth/package/dist/api/index.mjs:130-140, 169-171` 发现 Better Auth 核心路由器仍会注册 `updateUser`、`deleteUser`、`changeEmail`、`requestPasswordReset`、`listSessions`、`listUserAccounts`、`unlinkAccount`、`setPassword` 等端点，且 `disabledPaths` 仅做精确路径匹配。因此除在 `disabledPaths` 关闭 `/sign-up/email` 与全部 `/api-key/*` 路由（`/api-key/create`、`/api-key/delete`、`/api-key/get`、`/api-key/list`、`/api-key/update`）外，必须在 `/api/auth/**` 的 HTTP 分派入口处显式执行**方法 + 路径允许清单**，仅放行以下 7 个端点，其余一律返回 `404`：
+     - `POST /api/auth/sign-in/email`
+     - `GET /api/auth/get-session`
+     - `POST /api/auth/sign-out`
+     - `POST /api/auth/change-password`（核查 `auth/package/dist/api/routes/update-user.mjs:161-176`：`changePassword` 仅当 `body.revokeOtherSessions` 为真时才删除其他会话，故必须由服务端钩子/分派层强制注入 `revokeOtherSessions: true`，禁止客户端省略或置 `false`）
+     - `POST /api/auth/revoke-session`
+     - `POST /api/auth/revoke-sessions`
+     - `GET /api/auth/ok`
+   - 同时配置 `emailAndPassword: { enabled: true, disableSignUp: true }` 与 `databaseHooks.user.create.before` 双重兜底拒绝一切外部注册。
 3. **密钥、会话与 CSRF**：
    - 使用 `NUXT_BETTER_AUTH_SECRET`（≥32 字节高熵随机串），支持 `BETTER_AUTH_SECRETS` 版本化无损轮换，不硬编码 `secret`/`baseURL`。
    - 会话全量持久化在 `business.auth_session`，**不启用**可绕过数据库检查的长时无状态 `cookieCache`，确保封禁/撤销/改密后下一次请求立即 `401`。默认 7 天有效期、24 小时滑动续期，Cookie 为 `HttpOnly`、`SameSite=Lax`、`Path=/`、生产/HTTPS 强制 `Secure`。
@@ -126,19 +133,21 @@
 
 ## 4. 受控初始化、动作级 API Key 权限与凭据冲突规则
 
-### 4.1 首位管理员初始化与恢复 CLI（`scripts/admin-auth.mjs`）
+### 4.1 首位管理员初始化与后续受控开通/恢复 CLI（`scripts/admin-auth.mjs`）
 
-在持有 PostgreSQL 连接的受控服务端终端执行（`#948` 实现）：
+在持有 PostgreSQL 连接的受控服务端终端执行（`#948` 实现），严格区分**首位初始化**与**后续按人开通/恢复**，不设用户管理页面、不增新角色、不增新列：
 
-1. **`bootstrap --email <email> --name <name>`**：
+1. **`bootstrap --email <email> --name <name>`（仅首位初始化）**：
    - 密码仅接受 TTY 隐藏输入或一次性文件描述符，使用 Better Auth 内置 scrypt 哈希写入 `business.auth_account`（`provider_id = 'credential'`, `account_id = user.id`），严禁进入 Git、日志或 stdout。
-   - **并发防双建**：在事务内先获取 `pg_advisory_xact_lock`，并依靠 `business.auth_user` 上的部分唯一索引 `auth_user_single_admin_uidx`（`WHERE role = 'admin'`）在数据库层保证最多只存在一个 `admin`，并发执行第二个进程必幂等拒绝。
-2. **`reset-password --email <email>`**：校验目标为 `admin`，更新密码哈希并在同一事务中清空其全部 `business.auth_session`。
-3. **`disable-admin --email <email>` / `enable-admin --email <email>`**：
-   - `disable-admin` 置 `banned = true` 并同步删除全部 `auth_session`、将名下 `auth_api_key.enabled` 置 `false`。
-   - `enable-admin` 直接在库中解除唯一管理员封禁（`banned = false`），确保唯一管理员被封禁后仍可通过受控运维终端恢复。
-4. **`revoke-sessions --email <email>` / `revoke-api-key --id <id>` / `create-api-key --email <email> --name <name> --preset <preset> [--expires-days <n>]`**：提供离线签发与即时吊销能力。
-5. 上述 CLI 全部向 `runtime_logs.log_events` 写入 `source = 'auth'` 的脱敏审计日志（仅记操作类型、目标 `userId`/`keyId` 与结果）。
+   - **并发防双建**：在事务内先获取 `pg_advisory_xact_lock`，锁内检查 `SELECT COUNT(*) FROM business.auth_user WHERE role = 'admin'`；若已存在任意管理员则幂等拒绝（返回非零码并提示后续增设请显式使用 `create-admin`），确保冷启动并发调用 `bootstrap` 不会重复建号。
+2. **`create-admin --email <email> --name <name>`（后续受控开通独立管理员账号）**：
+   - 面向第二位及后续日常使用/开发人员按人开通独立 `role = 'admin'` 实名账号；受 `business.auth_user.email UNIQUE` 约束防重邮箱；密码同样仅接受 TTY 隐藏输入或一次性文件描述符，写入 scrypt 哈希。
+3. **`reset-password --email <email>`**：校验目标账号存在且为 `admin`，更新该目标账号密码哈希并在同一事务中清空其全部 `business.auth_session`（不影响其他管理员会话）。
+4. **`disable-admin --email <email>` / `enable-admin --email <email>`**：
+   - `disable-admin` 置目标账号 `banned = true` 并同步删除其全部 `auth_session`、将其名下（`reference_id = target.id`）的 `auth_api_key.enabled` 置 `false`（不影响其他管理员账号）。
+   - `enable-admin` 直接在库中解除目标管理员账号封禁（`banned = false`），确保即使所有管理员均被封禁仍可通过受控运维终端按目标账号恢复。
+5. **`revoke-sessions --email <email>` / `list-api-keys [--email <email>]` / `revoke-api-key --id <id>` / `create-api-key --email <email> --name <name> --preset <preset> [--expires-days <n>]`**：按目标账号或指定 `keyId` 提供离线签发、巡检与跨账号应急吊销能力。
+6. 上述 CLI 全部向 `runtime_logs.log_events` 写入 `source = 'auth'` 的脱敏审计日志（仅记操作类型、目标 `userId`/`keyId` 与结果）。
 
 ### 4.2 动作级 API Key 权限与高敏入口隔离
 
@@ -147,25 +156,26 @@
 | 权限域（Resource） | 允许动作（Actions） | 覆盖范围 |
 |---|---|---|
 | `surface` | `'rest'`, `'mcp'` | 允许接入的传输协议面 |
-| `business` | `'read'`, `'write'` | 业务查询（企业/名录/证据/平台档案/经济指标/线索名单/字典）与业务写入（预检/提交/更正/补充/别名与资料维护） |
-| `files` | `'read'`, `'write'` | 文件列表/元数据/下载/导出/`GET /api/pdf-pages`（含 PNG 页图）与文件登记/维护/恢复/OCR 写回/tus 上传/`POST /api/pdf-pages` |
-| `jobs` | `'read'`, `'write'` | 任务中心/任务状态/定时任务视图/SSE/产物下载与任务提交/取消/重试 |
-| `logs` | `'read'`, `'admin'` | 日志列表/详情/策略查看（`read`）与日志策略修改/日志清理（`admin`） |
+| `business` | `'read'`, `'write'` | 业务查询（企业/名录/证据/平台档案/经济指标/线索名单/字典/解析结果读）与业务写入（预检/提交/更正/补充/别名与资料维护/解析与事件同步写） |
+| `files` | `'read'`, `'write'` | 文件列表/元数据/下载/同步导出/`GET /api/pdf-pages`（含 PNG 页图）与文件登记/维护/恢复/OCR 写回/分段写回/tus 上传/`POST /api/pdf-pages` |
+| `jobs` | `'read'`, `'write'` | 任务中心/任务状态/定时任务视图/SSE/任务产物下载/批次与差异快照查询与任务提交/取消/重试（含原地重开） |
+| `logs` | `'read'` | 日志列表/详情/策略查看（仅只读；清理与策略修改不向 API Key 开放） |
 
-**高敏入口边界（默认仅浏览器管理员会话可访问，不向普通自动化 API Key 开放）**：
-- **API Key 管理**（`GET /api/settings/api-keys`、`POST /api/settings/api-keys`、`DELETE /api/settings/api-keys/:id`）：仅允许**浏览器管理员会话 + 同源 CSRF**（或离线运维 CLI）。由服务端根据预设映射生成 `permissions` 对象并调用 `auth.api.createApiKey()`，**禁止浏览器直接提交任意 `permissions` JSON**；明文 Key 仅在创建响应中展示一次（强制 `Cache-Control: no-store`，不落日志），列表与详情仅返回 `id`、`name`、`start`、`prefix`、预设/权限摘要、`expiresAt`、`lastRequest`、`enabled`。
+**高敏入口边界（严格仅管理员浏览器会话可访问，API Key 一律返回 `403`）**：
+- **API Key 管理**（`GET /api/settings/api-keys`、`POST /api/settings/api-keys`、`DELETE /api/settings/api-keys/:id`）：仅允许**浏览器管理员会话 + 同源 CSRF**（或离线运维 CLI），且 UI 端点严格按**当前登录管理员归属**（`reference_id = session.user.id`）隔离——列表仅返本人名下密钥，撤销仅允许撤销本人名下密钥（越权或不存在返回 `404`/`403`），跨账号密钥吊销由受控 CLI `revoke-api-key --id <id>` 或 `disable-admin --email <email>` 处理。
+  - **服务端签发契约（`key/package/dist/index.mjs:778-790`）**：上游 `createApiKey` 会将携带 `request` 或 `headers` 的调用视为客户端请求并拒绝 `permissions`/`rateLimit*` 等服务端字段（抛 `BAD_REQUEST` / `SERVER_ONLY_PROPERTY`）。因此 `POST /api/settings/api-keys` 必须先独立完成 Session 与同源 CSRF 校验，再以已验证的 `userId: session.user.id` 与服务端预设映射出的 `permissions` **服务端直调 `auth.api.createApiKey({ body: { userId, name, prefix, expiresIn, permissions } })`，严禁转发浏览器 `headers` 或 `request`**。**禁止浏览器直接提交任意 `permissions` JSON**；明文 Key 仅在创建响应中展示一次（强制 `Cache-Control: no-store`，不落日志），列表与详情仅返回 `id`、`name`、`start`、`prefix`、预设/权限摘要、`expiresAt`、`lastRequest`、`enabled`。
 - **外部服务凭据管理与明文展示**（`GET/PATCH/DELETE /api/settings/credentials`、`POST /api/settings/credentials/:key/reveal`）：仅允许**浏览器管理员会话**（写与 `reveal` 须同源 CSRF）。自动化客户端与后台任务不需要通过 HTTP 拉取外部凭据原值（后台任务在执行期由服务端内部直接读库）。
-- **日志清理与策略修改**（`POST /api/logs/clear`、`PATCH /api/logs/policy`、`clear_runtime_logs`、`set_runtime_log_policy`）：浏览器管理员会话默认允许；API Key 默认不授予 `logs:admin`，仅在显式签发专用运维 Key 时按需授予。
+- **日志清理与策略修改**（`POST /api/logs/clear`、`PATCH /api/logs/policy`、`clear_runtime_logs`、`set_runtime_log_policy`）：**仅允许管理员浏览器会话**（REST 写须同源 CSRF）；封闭的 API Key 预设集合不签发日志管理写权限，任何 API Key 调用均返回 `403`。
 
 **服务端受控 API Key 预设集合**（日常采集仅需最小动作集）：
 
 | 预设名 | 服务端签发的 `permissions` 对象 | 典型用途 |
 |---|---|---|
-| `mcp_readonly` | `{"surface":["mcp"],"business":["read"],"files":["read"],"jobs":["read"]}` | 只读 MCP 检索与核验代理 |
-| `mcp_ingestion` | `{"surface":["mcp"],"business":["read","write"],"files":["read","write"],"jobs":["read","write"]}` | 日常名录清洗、OCR 写回、线索名单导入与平台查询代理（**不可**清日志、改日志策略、取外部凭据原值、管理 API Key） |
-| `rest_readonly` | `{"surface":["rest"],"business":["read"],"files":["read"],"jobs":["read"]}` | 只读 REST 脚本与核对工具 |
+| `mcp_readonly` | `{"surface":["mcp"],"business":["read"],"files":["read"],"jobs":["read"]}` | 只读 MCP 检索与核验代理（仅限 `/mcp`；请求 REST 链接返回 `403`） |
+| `mcp_ingestion` | `{"surface":["mcp"],"business":["read","write"],"files":["read","write"],"jobs":["read","write"]}` | 日常名录清洗、OCR 写回、线索名单导入与平台查询代理（仅限 `/mcp`；**不可**清日志、改日志策略、取外部凭据原值、管理 API Key） |
+| `rest_readonly` | `{"surface":["rest"],"business":["read"],"files":["read"],"jobs":["read"]}` | 只读 REST 脚本、文件/页图回读与核对工具 |
 | `rest_automation` | `{"surface":["rest"],"business":["read","write"],"files":["read","write"],"jobs":["read","write"]}` | REST 自动化写入/导出脚本（**不可**清日志、取外部凭据原值、管理 API Key） |
-| `ops_logs_read` | `{"surface":["rest","mcp"],"logs":["read"]}` | 只读日志诊断工具 |
+| `ops_logs_read` | `{"surface":["rest","mcp"],"logs":["read"]}` | 只读日志诊断工具（跨 REST/MCP 仅可读日志） |
 
 ### 4.3 凭据解析优先级、冲突处理与 `401` / `403` / `429` 语义
 
@@ -174,13 +184,15 @@
 1. **双 API Key 头冲突**：同一请求同时携带 `Authorization: Bearer <k1>` 与 `X-API-Key: <k2>` 且值不同 → 直接返回 **`400` (`ambiguous_credentials`)**。
 2. **显式 API Key 优先且不回退**：只要请求携带了 `Authorization: Bearer` 或 `X-API-Key`，严格按 API Key 校验（即使浏览器同时附带了 Session Cookie，也**不回退**到 Session）：
    - 调用 `auth.api.verifyApiKey({ body: { key } })`（不把细粒度 `permissions` 混入上游 `verifyApiKey`，避免上游将缺权限统一抛成 `UNAUTHORIZED` / `KEY_NOT_FOUND`，见 `key/package/dist/index.mjs:1707-1711`）。
-   - 无效、已撤销（`enabled=false`）或已过期 → **`401`**；超限流 → **`429`** + `Retry-After`。
-   - 立即按 `apiKey.referenceId` 回查 `business.auth_user`，若持有人不存在、`role !== 'admin'` 或 `banned === true` → **`401`**。
-   - 解析 `apiKey.permissions` JSON 供后续动作鉴权使用。
+   - 按上游实际返回契约 `{ valid, error, key }`（`key/package/dist/index.mjs:1994-2068`）处理：
+     - `valid === false` 且 `error?.code === 'RATE_LIMITED'` → 返回 **`429`**；上游 `error.details.tryAgainIn` 单位为**毫秒**（`key/package/dist/index.mjs:1656, 1836, 1975`），服务端必须换算为整数秒写入响应头 `Retry-After: String(Math.max(1, Math.ceil(tryAgainIn / 1000)))`。
+     - 其他 `valid === false`（无效、已撤销 `enabled=false`、已过期）或 `key === null` → 返回 **`401`**。
+   - 立即按 `key.referenceId` 回查 `business.auth_user`，若持有人不存在、`role !== 'admin'` 或 `banned === true` → **`401`**。
+   - **禁止二次 `JSON.parse`**：上游 `verifyApiKey` 在返回前已通过 `safeJSONParse` 将 `key.permissions` 解析为 `Record<string, string[]> | null` 对象（`key/package/dist/index.mjs:2058`）。服务端直接校验其是否为合法 `Record<string, string[]>` 对象；若为 `null`、空对象或非预期结构，一律按**无任何动作权限**处理（后续动作鉴权返回 `403`）。
 3. **浏览器会话校验**：未携带 API Key 头时，调用 `serverAuth().api.getSession({ headers })` 直查 `business.auth_session` 与 `business.auth_user`：
    - 无会话、已过期、已撤销、非 `admin` 或 `banned === true` → **`401`**（对受保护入口）；对允许匿名的入口返回 `{ type: 'anonymous' }`。
 4. **动作级鉴权（`authorizePrincipal(principal, { surface, permission, requireSession? })`）**：
-   - 主体有效但仅具错误传输面（如 `rest` Key 调 `/mcp`）、缺少所需 `resource:action`（如 `mcp_readonly` 调写工具、`rest_automation` 调 `logs:clear`），或访问仅限浏览器会话的高敏入口（如 `credentials:reveal`、`api-keys` 管理）→ 返回 **`403 Forbidden`**（`{ error: { code: 'forbidden' } }`，绝不返回 `401`）。
+   - 主体有效但仅具错误传输面（如 `rest` Key 调 `/mcp`、仅含 `surface:mcp` 的 Key 调 REST `/api/files/**`）、缺少所需 `resource:action`（如 `mcp_readonly` 调写工具或 `difference_snapshot(action='create'|'retry')`）、或访问仅限浏览器会话的高敏入口（如 `credentials:reveal`、`api-keys` 管理、`logs/clear`、`logs/policy` 修改）→ 返回 **`403 Forbidden`**（`{ error: { code: 'forbidden' } }`，绝不返回 `401`）。
 
 ---
 
@@ -199,7 +211,7 @@
 - **明确公开与框架辅助入口清单**：
   - 匿名公开业务外端点：`GET /api/health`（收窄响应为 `{ ok: true, status: 'ok' }`，不暴露业务行数）、白名单 Better Auth 端点（§3.3）、`POST /api/logs/client`（仅同源且整批全为 `page='login'`）。
   - 框架公开静态资源（`auth-route-rules.js:3-9`）：`/_nuxt/**`、`/_fonts/**`、`/_ipx/**`、`/_scripts/assets/**`、`/api/_nuxt_icon/**`、`/favicon.svg`。
-  - 开发态专用路径：`/__nuxt_devtools__/**`、`/__better-auth-devtools`、`/__nuxt_vite_node__/**`、`/_openapi.json`、`/_scalar`（生产构建中 `openapi-prod-guard.ts` 对 `/_openapi.json` 与 `/_scalar` 强制返回 `404`）。
+  - 开发态专用路径：`/__nuxt_devtools__/**`、`/__better-auth-devtools`、`GET /api/_better-auth/config`、`/__nuxt_vite_node__/**`、`/_openapi.json`、`/_scalar`（核查 `nuxt/package/dist/module.mjs:485-520`：`/__better-auth-devtools` 与 `GET /api/_better-auth/config` 仅在 `process.env.NODE_ENV !== 'production' && nuxt.options.dev && !clientOnly` 时注册；`/api/_better-auth/sessions`、`/api/_better-auth/users`、`/api/_better-auth/accounts` 另需 `hasHubDb` 才注册，本项目采用直连 PostgreSQL/Drizzle 而非 NuxtHub DB，故上述三组辅助 API 在开发与生产均**不注册**；生产构建中 `openapi-prod-guard.ts` 对 `/_openapi.json` 与 `/_scalar` 强制返回 `404`）。
 - **SPA 与未来 SSR 分别验收**：
   - **当前 `ssr: false` SPA 验收（`#949` 真实浏览器桌面 + 390px）**：直接打开业务深链 → 客户端路由中间件挂载页面前跳转 `/login?redirect=<encodedLocalPath>` 且不发出受保护业务 API 请求；登录后经 `sanitizeLocalRedirect`（仅单斜杠站内路径，非 `//`、无反斜杠、非 `/login`、非 `/api/*`，非法回退 `/`）回到原页；刷新保持登录；退出后点浏览器后退与刷新均无法再见业务数据；错误凭证提示并允许重试（遵循 `DESIGN.md`）。
   - **若后续对任意页面开启 SSR**：必须同时验收服务端直接返回 `302` 跳转 `/login`，且匿名响应 HTML 与 Nuxt Payload 中不含任何业务字段。
@@ -223,27 +235,39 @@
 改造 `server/roster-mcp-http.ts` 与 `defineApplicationMcpTool`：
 
 - **传输层与目录筛选**：`/mcp` 所有 HTTP 方法与 JSON-RPC 方法必须通过 `requireAdminPrincipal(event, { surface: 'mcp' })`；缺凭证/无效/撤销/封禁返回 HTTP `401`（`WWW-Authenticate: Bearer realm="mcp"`, `Cache-Control: no-store`）；仅具 `rest` 面的有效 Key 返回 HTTP `403`。
-- **目录全部分页与 `x-mcp-tools` 过滤**：`tools/list`（首页及任意 `nextCursor`）按当前主体实际拥有的动作权限动态过滤可见工具（与客户端 `x-mcp-tools` 取交集）；每一页必须用同一凭证重新验证，验收时逐页沿 `nextCursor` 汇总全部工具名，并在降权或撤销 Key 后复验旧 `cursor` 立即被拒。
+- **目录全部分页与 `x-mcp-tools` 过滤**：`tools/list`（首页及任意 `nextCursor`）按当前主体实际拥有的动作权限动态过滤可见工具（与客户端 `x-mcp-tools` 取交集；混合工具如 `difference_snapshot` 在主体具备任一合法分支权限时可见，执行期再按具体参数分支校验）。每一页必须用同一凭证重新验证，且分页 `cursor` 绑定当前主体已授权工具集的权限指纹：
+  - 撤销 Key 或封禁账号后持旧 `cursor` 请求下一页 → 立即返回 HTTP **`401`**；
+  - 主体降权后持旧 `cursor` 请求下一页 → 权限指纹不匹配，**立即拒绝旧游标**（返回无效游标错误要求从首页重查，绝不返回已失权工具或不一致切片）；
+  - 验收时逐页沿 `nextCursor` 汇总全部工具名并与当前主体动作权限逐项核对。
 - **批量请求、执行期复核与参数级权限**：
   - JSON-RPC 批量请求（数组）对**每一条**子请求独立执行主体与工具动作权限校验，禁止通过合法只读调用混夹写工具绕过。
-  - `tools/call` 在 `defineApplicationMcpTool` 执行期再次复核当前主体对该工具所需动作的许可（复用与 REST 相同的判定函数），并按 §2.1 在预检/哈希前注入可信 `actor`。
-  - **参数级权限分支显式对齐**：`get_roster_evidence` 与 `get_official_event`（`layers/sme-roster/server/mcp/tools/get_roster_evidence.ts:10-15`、`get_official_event.ts:10-15`）现状中默认分支公开、`official=latest|history` 需旧 MCP token；改造后默认分支与 `official=*` 分支均统一要求有效 `mcp` + `business:read`（且保留既有脱敏、分页与 `maxBytes` 边界）。
-  - **工具返回的文件/下载链接回读**：对返回下载或预览链接的 MCP 工具，验证客户端凭同一有效凭证回读成功，撤销凭证后凭原链接回读返回 `401`。
+  - `tools/call` 在 `defineApplicationMcpTool` 执行期再次复核当前主体对该工具（及参数分支）所需动作的许可（复用与 REST 相同的判定函数），并按 §2.1 在预检/哈希前注入可信 `actor`。
+  - **参数级权限分支显式对齐**：
+    - `get_roster_evidence` 与 `get_official_event`（`layers/sme-roster/server/mcp/tools/get_roster_evidence.ts:10-15`、`get_official_event.ts:10-15`）：默认视图与 `official=latest|history` 分支统一要求有效 `mcp` + `business:read`（保留既有脱敏、分页与 `maxBytes` 边界）。
+    - `difference_snapshot`（`layers/sme-roster/server/mcp/tools/difference_snapshot.ts:7`）：按 `action` 参数分判——`action='read'` 需 `mcp` + `jobs:read`，`action='create'` 与 `action='retry'` 需 `mcp` + `jobs:write`（目录过滤与执行期共用同一规则；`mcp_readonly` 调 `read` 成功、调 `create`/`retry` 返回 `403`）。
+  - **MCP 工具返回 REST 下载/页图链接的跨面边界**：`list_page_images` 与 `get_file` 等工具返回的下载/页图 URL 指向 REST 入口（`/api/files/**` 或 `/api/pdf-pages`，需 `rest` + `files:read`）。**严格保持传输面隔离**：仅持 `surface: ['mcp']` 的 Key（如 `mcp_readonly`、`mcp_ingestion`）在 MCP 成功列出页图或元数据后，用同一把 MCP-only Key 请求返回的 REST URL **必须返回 `403 Forbidden`**；跨面回读成功由**管理员浏览器 Session** 或显式同时授予 `rest` 与 `mcp` 及 `files:read` 的凭证（或另行使用 `rest_readonly` Key）验证，且对应凭证撤销后凭原 URL 回读立即返回 **`401`**。
 - **受保护资源与提示（含隔离 fixture 验收）**：当前生产目录虽为 0 个注册 Resource/Prompt，但守卫必须完整覆盖 `resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get`；`#951` 验收须使用**仅限测试环境的隔离 Resource/Template Fixture** 证明资源列表、模板分页与 `resources/read` 按 URI 权限复核生效（空目录只能证明零注册，不能证明授权有效）。
 
-### 5.4 后台任务执行归属、重试、取消与定时调度隔离（`#952`）
+### 5.4 后台任务执行归属、原地重试、取消与定时调度隔离（`#952`）
 
-核查 `server/scheduling/dispatch-task.ts`、`server/scheduling/scheduled-jobs.ts`、`layers/core/server/utils/job-runner-postgres.ts:28-90`、`task-center-postgres.ts:113-118` 与 `roster-export-cleanup.ts` 后，明确**提交归属**与**实际执行授权**的完整契约：
+核查 `server/scheduling/dispatch-task.ts`、`server/scheduling/scheduled-jobs.ts`、`layers/core/server/utils/job-runner-postgres.ts:28-98`、`layers/core/server/utils/job-store-postgres.ts:145-202`、`task-center-postgres.ts:113-118`、`layers/sme-roster/server/utils/platform-batch-query-postgres.ts:153,221-241` 与 `layers/sme-roster/server/utils/difference-snapshot.ts:199-239` 后，确认当前代码库的真实写路径与重试语义：
 
-| 触发路径 | 发起人 (`initiated_by_*`) | 获准任务来源 | Runner 实际执行主体 (`ctx.executionPrincipal`) | 领取/执行期复核与撤权策略 |
+1. **真实新建写路径有两条**：一是经 `stageJob(tx, input)` → `createPostgresJob(tx, ...)`；二是 `difference-snapshot.ts:234` 的 `action='create'` 直接调用 `createPostgresJob(tx, ...)`。因此**必须在 `createPostgresJob` 底层入口即强制要求显式 `initiator`**（`stageJob` 透传），防止任何绕过 `stageJob` 的新任务漏写归属。
+2. **现有两条重试路径均为原地重开（`reopenJob`），不新建后继任务行**：
+   - `platform-query-batch`（`POST /api/task-center/:id/retry`、`POST /api/platform/batches/:batchId/retry`、MCP `retry_platform_batch`）：在事务中以原 `id` 调用 `reopenJob`（`platform-batch-query-postgres.ts:234`），复用原 `batchId`、`itemIds`、`result` 检查点与 `platform_batch_segment` 分段数据，返回原 `batchId`。
+   - `difference-snapshot`（`POST /api/roster/difference-snapshots` `action='retry'`、MCP `difference_snapshot(action='retry')`）：校验原 `params.backup` 备份文件 SHA-256 与终态后，以原 `id` 调用 `reopenJob`（`difference-snapshot.ts:216`），复用原任务成功页断点与备份回执，返回原 `jobId`（该种类不实现 `taskCenter.retry`，故 `POST /api/task-center/:id/retry` 继续返回 `409`）。
+   - 因此，**本批不引入无消费者的 `retry_of_job_id` 列**，避免在同一行自指 `retry_of_job_id` 或覆盖首次发起人；改为在 `business.job` 上严格区分「首次发起人（不可变）」与「最近一次原地重试授权人（`last_reopened_by_id` / `last_reopened_via`）」，并在每次原地重试时同步向 `runtime_logs.log_events`（`source='task'`）写入关联原 `taskId`（及 `batchId`）的单次重试审计事件，完整保留每次重试历史。
+   - **与未来「新建后继任务行」路径的边界**：当前 7 类任务均无新建后继 `business.job` 行的重试实现；若后续批次（如第三批同步任务）确需采用「另建执行行」而非原地 `reopenJob`，须在对应立项中一并设计稳定业务批次号与执行号的映射、读回契约与并发重试去重，并另行提请新增 `retry_of_job_id` 列。
+
+| 触发路径 | `business.job` 归属列写入 | 获准任务来源 | Runner 实际执行主体 (`ctx.executionPrincipal`) | 领取/执行期复核与撤权策略 |
 |---|---|---|---|---|
-| **管理员手动提交**（`POST /api/jobs`、导出/批次路由） | `initiated_by_type='admin'`, `initiated_by_id=<userId>`, `initiated_via='session' \| 'api_key'` | 仅已登记 `JobSpec`；**拒绝** `clientRequestId` 以 `schedule:` 开头（返回 `400`） | `{ type: 'job_worker', id: 'worker:' + kind, initiatedBy: { type: 'admin', id: initiatedById, via: initiatedVia } }`（通过 `PostgresJobContext` 传递给业务 handler、内部凭据读取与 `appLog`） | Runner 领取排队任务前复核 `business.auth_user`：若 `initiated_by_id` 对应账号已 `banned=true` 或非 `admin`，拒绝执行并置终态 `failed`（`errorCode='initiator_revoked'`，写 `source='auth'` 审计）。若账号仍有效仅单把 API Key 被撤销，已排队任务可由管理员显式取消（见 §9 开放决策项说明） |
-| **定时调度触发**（`dispatchScheduledJob`） | `initiated_by_type='service'`, `initiated_by_id='scheduler:' + kind`, `initiated_via='nitro_schedule'` | 仅 `AppModule.jobKinds` 显式声明 `schedule` 的种类（当前 `roster_export_cleanup`），独占 `schedule:<iso>` 去重命名空间 | `{ type: 'service', id: 'scheduler:' + kind, via: 'nitro_schedule' }` | Runner 执行前二次校验 `kind` 确实在 `AppModule.jobKinds` 声明了 `schedule`；不依赖任何人类账号；只读部署（`NUXT_DB_READONLY=1`）停用触发 |
-| **管理员人工重试**（`POST /api/task-center/:id/retry`、`/api/platform/batches/:batchId/retry`） | 新任务记 `initiated_by_type='admin'`, `initiated_by_id=<重试管理员 userId>`, `initiated_via='session' \| 'api_key'`, `retry_of_job_id=<直接原任务 id>` | 仅实现了 `postgres.taskCenter.retry` 的种类（当前为 **`platform-query-batch`**，`platform-batch-query-postgres.ts:153`） | 同管理员手动提交 | 同管理员手动提交；**明确决定 `roster_export_cleanup` 保持不支持 `taskCenter.retry`**（`task-center-postgres.ts:113-116` 继续返回 `409`）；`#952` 使用 `platform-query-batch` 验收 `retry_of_job_id` 关联 |
-| **业务事务嵌套 `stageJob(tx, input)`** | 必传显式 `initiator`（源自外层请求 `authPrincipal` 或 `dispatchScheduledJob` 的服务主体），禁止缺省或匿名提交 | 仅外层已授权业务事务 | 按 `initiated_by_type` 分别派生 `job_worker` 或 `service` | 事务回滚时任务与业务写入一同回滚；提交后由 Runner 按上述规则复核 |
+| **管理员新建任务**（`POST /api/jobs`、导出/批次路由、`difference-snapshot` `action='create'`、业务事务 `stageJob`） | `createPostgresJob` 强制写入 `initiated_by_type='admin'`, `initiated_by_id=<userId>`, `initiated_via='session' \| 'api_key'`；`last_reopened_by_id=NULL`, `last_reopened_via=NULL`（`initiated_by_*` 写入后**不可变**） | 仅已登记 `JobSpec`；**拒绝** `clientRequestId` 以 `schedule:` 开头（返回 `400`） | `{ type: 'job_worker', id: 'worker:' + kind, via: 'job_runner', initiatedBy: { type: 'admin', id: initiatedById, via: initiatedVia } }` | 领取排队任务前复核有效授权账号（此处为 `initiated_by_id`）：若账号已 `banned=true` 或 `role !== 'admin'`，阻止执行并置终态 `failed`（`errorCode='initiator_revoked'`，写 `source='auth'` 审计）。**【用户已确认决策】**：仅单把 API Key 被撤销时，立即拒绝该 Key 的一切新请求（`401`），但已受理排队任务按原计划继续执行，管理员仍可按需在任务中心取消（故不新增 `initiated_by_key_id` 列） |
+| **管理员原地重试（`reopenJob`）**（`platform-query-batch` 与 `difference-snapshot` `action='retry'`） | **保持原 `initiated_by_*` 原值不变**（含历史行三列全 `NULL`）；在同一事务更新 `last_reopened_by_id=<重试管理员 userId>`, `last_reopened_via='session' \| 'api_key'`；另写 `runtime_logs.log_events`（`source='task'`, `operation='platform.batch.retry' \| 'difference.snapshot.retry'`, `taskId`, `actor`）记录当次重试动作 | 仅允许已实现原地重试的 `platform-query-batch` 与 `difference-snapshot`（保留原批次/子项/检查点/备份校验语义）；`roster_export_cleanup` 保持不支持 `taskCenter.retry`（`409`） | `{ type: 'job_worker', id: 'worker:' + kind, via: 'job_runner', initiatedBy: (原 initiated_by_* 或 { type: 'unknown' }), reopenedBy: { type: 'admin', id: lastReopenedById, via: lastReopenedVia } }` | 领取排队任务前复核**当次重试授权账号**（`last_reopened_by_id`）：若该重试管理员账号已 `banned=true` 或非 `admin`，阻止执行并置 `failed`（`errorCode='initiator_revoked'`）；若原首次发起人为历史未知（`NULL`）或原发起人已离职封禁但当次由有效管理员重新触发 `reopenJob`，按当次有效授权人放行执行 |
+| **定时调度触发**（`dispatchScheduledJob`） | `initiated_by_type='service'`, `initiated_by_id='scheduler:' + kind`, `initiated_via='nitro_schedule'`；`last_reopened_by_*` 为 `NULL` | 仅 `AppModule.jobKinds` 显式声明 `schedule` 的种类（当前 `roster_export_cleanup`），独占 `schedule:<iso>` 去重命名空间 | `{ type: 'service', id: 'scheduler:' + kind, via: 'nitro_schedule' }` | Runner 执行前二次校验 `initiated_by_id === 'scheduler:' + kind` 且 `kind` 在 `AppModule.jobKinds` 声明了 `schedule`；不依赖任何人类账号；只读部署（`NUXT_DB_READONLY=1`）停用触发 |
+| **历史未知行（无新授权恢复）** | 迁移前存量行 `initiated_by_*` 三列全 `NULL` 且 `last_reopened_by_*` 两列全 `NULL`（**不回填**，不按旧请求键或姓名猜测） | 禁止无新授权直接执行 | 不执行 | 若此类未获新授权的历史行处于 `queued` 或异常恢复态，Runner 在领取阶段**显式拒绝执行**并置终态 `failed`（`errorCode='initiator_unknown'`，写 `source='auth'` 审计）；仅当管理员显式经上述 `reopenJob` 重新授权后方可执行 |
 
 - **定时查询与去重命名空间隔离**：`server/scheduling/scheduled-jobs.ts:27-32` 的 `lastScheduledRun` 改为按 `kind` + `initiated_by_type = 'service'` + `initiated_via = 'nitro_schedule'` 筛选，不再依赖 `request_key LIKE 'schedule:%'`；通用 HTTP 提交禁止使用 `schedule:` 前缀 `clientRequestId`，彻底杜绝手动提交污染定时记录或抢占去重槽位。
-- **任务取消审计**：`POST /api/task-center/:id/cancel` 与 `DELETE /api/jobs/:id` **保留原任务的 `initiated_by_*` 不变**，另向 `runtime_logs.log_events`（`source='task'`）记录本次取消操作者（`actor: { type: 'admin', id, via }`、`taskId`、`operation: 'job.cancel'`）。
+- **任务取消审计**：`POST /api/task-center/:id/cancel` 与 `DELETE /api/jobs/:id` **保留原任务的 `initiated_by_*` 与 `last_reopened_by_*` 不变**，另向 `runtime_logs.log_events`（`source='task'`）记录本次取消操作者（`actor: { type: 'admin', id, via }`、`taskId`、`operation: 'job.cancel'`）。
 - **SSE 重连与产物下载**：`GET /api/task-center/events` 建立与每次断线重连均须实时校验 `rest` + `jobs:read`（仅发刷新信号，无业务载荷）；撤权后重连与快照回读立即返回 `401`。
 
 ### 5.5 日志端到端审计链与登录前诊断边界（`#953`）
@@ -251,8 +275,22 @@
 核查 `layers/core/lib/logging/contract.ts:2`、`privacy.ts:94-120` 与 `client-log-intake.ts:22-24` 后，将 `#953` 确定为一条完整贯通的链路：
 
 1. **枚举与类型扩展**：在 `LOG_SOURCES`（`contract.ts:2`）中新增 `'auth'` 与 `'log'`（避免 `privacy.ts:98` 将认证/日志管理审计静默归入 `'system'`），同步更新 `policy.ts` 默认采集配置与 `service.ts` 筛选白名单。
-2. **脱敏主体投影**：在 `LogEvent` 类型与 `safeLogEvent()`（`privacy.ts:94`）中新增受控白名单字段 `actor?: { type: 'admin' | 'service' | 'anonymous'; id?: string; via?: string }`（仅允许枚举 `type`/`via` 与符合内部标识符正则的 `id`，绝不接受自由文本或邮箱/姓名/密钥）；落库继续写入 `runtime_logs.log_events.detail` JSON，**不改表、不增列、不增索引**。
-3. **统一动作分发**：HTTP（`GET /api/logs`、`GET /api/logs/:id`、`GET/PATCH /api/logs/policy`、`POST /api/logs/clear`）与 MCP（5 个 `runtime_log` 工具）共用 `dispatchLogAction(service, action, input, principal)`，以 `logs:read` / `logs:admin` 判定权限，返回结论完全一致，并在读回视图中透出 `actor` 字段（历史缺 `actor` 事件保持未知，不回填）。
+2. **脱敏主体投影（覆盖 `admin` / `service` / `job_worker` / `anonymous`）**：在 `LogEvent` 类型与 `safeLogEvent()`（`privacy.ts:94`）中新增受控白名单字段：
+   ```ts
+   actor?: {
+     type: 'admin' | 'service' | 'job_worker' | 'anonymous'
+     id?: string
+     via?: 'session' | 'api_key' | 'nitro_schedule' | 'job_runner'
+     initiatedByType?: 'admin' | 'service'
+     initiatedById?: string
+     reopenedById?: string
+   }
+   ```
+   仅允许枚举 `type`/`via`/`initiatedByType` 与符合内部标识符正则的 `id`/`initiatedById`/`reopenedById`，绝不接受自由文本、邮箱、姓名或密钥。后台 Worker 运行日志通过 `actor.type = 'job_worker'`、`actor.id = 'worker:' + kind`、`actor.via = 'job_runner'` 配合 `initiatedByType`/`initiatedById`/`reopenedById` 与顶层 `taskId`（及 `batchId`），同时完整保留 worker 身份、首次发起人、当次重试人与任务关联；定时任务运行日志记录 `actor: { type: 'service', id: 'scheduler:' + kind, via: 'nitro_schedule' }` + `taskId`。落库继续写入 `runtime_logs.log_events.detail` JSON，**不改表、不增列、不增索引**。
+3. **统一动作分发**：HTTP（`GET /api/logs`、`GET /api/logs/:id`、`GET/PATCH /api/logs/policy`、`POST /api/logs/clear`）与 MCP（5 个 `runtime_log` 工具）共用 `dispatchLogAction(service, action, input, principal)`：
+   - 读操作（列表/详情/策略查看）校验 `logs:read`（允许浏览器管理员 Session 或具备 `logs:read` + 对应传输面的 API Key）；
+   - 写操作（清理/策略修改）严格要求**管理员浏览器会话**（REST 写另须同源 CSRF；API Key 一律 `403`）；
+   - 返回结论在 HTTP 与 MCP 间完全一致，并在读回视图中透出 `actor` 字段（历史缺 `actor` 事件保持未知，不回填）。
 4. **匿名登录前诊断入口（`POST /api/logs/client`）**：
    - 保留现有 `readClientBody`（4096 字节上限、`application/json`、`identity` 编码）与双层限流（进程级 120/min、连接级 30/min）及数组长度 `1..8` 限制（`client-log-intake.ts:22`）。
    - 已认证管理员：允许已登记业务页面的全部合法分类事件，写入 `actor: { type: 'admin', id, via }`。
@@ -267,12 +305,12 @@
 
 ### 6.1 一次切换步骤
 
-1. **前置对齐**：盘点所有现有自动化调用方与 MCP 客户端（单管理员自用脚本/代理），确认各自所需的最小 API Key 预设（§4.2）。
-2. **冻结与备份**：限制外部入口接入（仅维护通道可达），排空后台任务并暂停业务写入；使用 PostgreSQL 19 官方 `pg_dump -Fc` 备份完整目标库并记录 SHA-256（作为冻结点基准）。
+1. **前置对齐**：盘点所有现有自动化调用方与 MCP 客户端（日常运维与开发代理），确认各自归属管理员账号与所需的最小 API Key 预设（§4.2）。
+2. **冻结与备份**：限制外部入口接入（仅维护通道可达），排空在途后台任务并暂停定时调度生产者与业务写入；使用 PostgreSQL 19 官方 `pg_dump -Fc` 备份完整目标库并记录 SHA-256（作为冻结点基准）。
 3. **升级与实名换发**：
-   - 应用获准的 5 张 `business.auth_*` 表与 `business.job` 4 列迁移；
+   - 应用获准的 5 张 `business.auth_*` 表与 `business.job` 5 列迁移；
    - 部署含 `NUXT_BETTER_AUTH_SECRET`（及可选 `NUXT_POSTGRES_AUTH_URL`）的新版本镜像，**同步移除** `NUXT_API_TOKEN` 与 `NUXT_MCP_TOKEN`；
-   - 执行 `scripts/admin-auth.mjs bootstrap` 建立唯一管理员，按预设签发实名绑定的新 API Key 并更新全部调用方配置。
+   - 执行 `scripts/admin-auth.mjs bootstrap` 建立首位管理员，按需通过 `scripts/admin-auth.mjs create-admin` 为其余日常使用/开发人员各自建立独立实名管理员账号，再按预设签发实名绑定的新 API Key 并更新全部调用方配置。
 4. **准入验证与开流量**：验证旧 `NUXT_API_TOKEN`/`NUXT_MCP_TOKEN` 在全部 REST/MCP 路径均返回 `401`，新管理员会话与各预设 API Key 正常完成授权动作、越权返回 `403`、匿名访问受保护面全部拒绝，确认通过后再放开业务接入。
 
 ### 6.2 即时撤销
@@ -288,68 +326,84 @@
    - 保持入口冻结；将镜像与配置退回 `720832ed` 并重新签发隔离环境旧口令；数据库可直接恢复冻结点 `pg_dump -Fc` 备份（或保留未使用的增量 `auth_*` 表与空列）。验证旧版健康检查与受限入口正常后再按受限范围恢复访问。
 2. **场景 B — 放开业务写入后的运行期回退（必须明确 RPO/写入保留边界）**：
    - **禁止**将「恢复冻结点 `pg_dump -Fc` 备份」承诺为无损回退——恢复旧备份将**永久丢失**冻结点之后产生的所有业务写入。
-   - 若需保留切换后新写入并仅回退应用镜像至 `720832ed`：① 先收紧入口、排空并冻结写入；② 确认 13 张审计表均沿用兼容格式且 `business.job` 4 个新增可空列不影响 `720832ed` 查询；③ 清空全部 `business.auth_session` 与禁用全部 `business.auth_api_key`；④ 重新生成新的旧版 `NUXT_API_TOKEN`/`NUXT_MCP_TOKEN`（不复用旧值），仅在受限网络下重启 `720832ed` 并复核数据完整性。
+   - 若需保留切换后新写入并仅回退应用镜像至 `720832ed`：① 先收紧入口、排空在途任务并暂停定时调度与业务写入；② 确认 13 张审计表均沿用兼容格式且 `business.job` 5 个新增可空列不影响 `720832ed` 查询；③ 清空全部 `business.auth_session` 与禁用全部 `business.auth_api_key`；④ 重新生成新的旧版 `NUXT_API_TOKEN`/`NUXT_MCP_TOKEN`（不复用旧值），仅在受限网络下重启 `720832ed` 并复核数据完整性。
    - 若确需连同数据库退回冻结点：必须先导出/人工评估切换后的业务增量写入，明确接受回退到冻结点备份的写入损失或另行规划重放，方可 `pg_restore`。
 3. **演练隔离约束**：`#954` 仅在隔离环境（独立库与独立容器）演练启用、换发、撤销与上述回退步骤，**不操作生产环境**。
 
 ---
 
-## 7. 拟建表结构、列变更、索引与存储审批清单
+## 7. 拟建表结构、列变更、索引与最终存储审批清单
 
-严格依据 [存储与表结构约束](../agents/storage-restraint.md)：**以下 5 张新表（`business.auth_*`）均须获得用户明确批准后，方可在 `#948` 编写与执行迁移**；`business.job` 新增 4 列虽未超过「单表 5 列」阈值，一并提请随批确认。所有表名均采用业务术语，无 Issue 编号后缀，无 `legacy_*`/`witness_*` 过渡表。
+严格依据 [存储与表结构约束](../agents/storage-restraint.md)：**以下 5 张新表（`business.auth_*`）均须获得用户明确批准后，方可在 `#948` 编写与执行迁移**；`business.job` 新增 5 列未超过「单表 5 列」阈值，一并纳入本批存储审批清单随批确认。所有表名均采用业务术语，无 Issue 编号后缀，无 `legacy_*`/`witness_*` 过渡表，不启用 Better Auth 核心数据库限流表（无第 6 张表）。
 
 > **通用映射约定**：
 > - 所有 `id` 主键为 `text PRIMARY KEY`。
 > - 所有日期时间列在 PostgreSQL 中统一采用 `timestamptz`（上游 Drizzle 生成器默认 `timestamp`；本项目选 `timestamptz` 以消除时区漂移，读写统一 UTC 并在 `#948` 覆盖会话与 API Key 到期边界测试）。
-> - 列名后的 `?` 表示上游允许 `NULL`；**【项目约束】** 标注本项目在上游基础上的额外约束。
+> - 列名后的 `?` 表示物理表允许 `NULL`；标 `NOT NULL` 表示物理表非空；**【项目约束】** 标注本项目在上游基础上的额外约束；物理 `DEFAULT` 与插件/适配器创建期赋值逐列显式区分。
 
 ### 7.1 拟新增表（5 张，归属 `core` layer、`business` schema — **待用户逐表批准**）
 
 | 序号 | 表名 / 逻辑模型 | 完整物理列、类型与上游/项目约束 | 索引 | 实际读写 UI / API / CLI 路径 |
 |---|---|---|---|---|
-| 1 | `business.auth_user`<br>（`user`） | `id text PK`<br>`name text NOT NULL`<br>`email text NOT NULL UNIQUE`<br>`email_verified boolean NOT NULL DEFAULT false`<br>`image text` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>**【项目 `additionalFields` 与约束（替代 `admin()` 插件）】**：<br>`role text NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user'))`<br>`banned boolean NOT NULL DEFAULT false` | 主键 `id`、`email` 唯一索引；<br>**【项目部分唯一索引】** `auth_user_single_admin_uidx`：`UNIQUE ON ((1)) WHERE role = 'admin'`（数据库层防并发双建管理员） | 写：运维 CLI `scripts/admin-auth.mjs`（`bootstrap` / `disable-admin` / `enable-admin`）；<br>读：`/api/auth/sign-in/email`、`/api/auth/get-session`、服务端 `resolveAuthPrincipal()`、`databaseHooks.session.create.before`、`/login` |
+| 1 | `business.auth_user`<br>（`user`） | `id text PK`<br>`name text NOT NULL`<br>`email text NOT NULL UNIQUE`<br>`email_verified boolean NOT NULL DEFAULT false`<br>`image text` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>**【项目 `additionalFields` 与约束（替代 `admin()` 插件）】**：<br>`role text NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user'))`<br>`banned boolean NOT NULL DEFAULT false` | 主键 `id`、`email` 唯一索引（**无全库单管理员唯一索引**，支持每人独立实名管理员账号） | 写：运维 CLI `scripts/admin-auth.mjs`（`bootstrap` / `create-admin` / `disable-admin` / `enable-admin`）；<br>读：`/api/auth/sign-in/email`、`/api/auth/get-session`、服务端 `resolveAuthPrincipal()`、`databaseHooks.session.create.before`、`job-runner-postgres.ts` 领前账号复核、`/login` |
 | 2 | `business.auth_session`<br>（`session`） | `id text PK`<br>`token text NOT NULL UNIQUE`<br>`user_id text NOT NULL REFERENCES business.auth_user(id) ON DELETE CASCADE`<br>`expires_at timestamptz NOT NULL`<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>`ip_address text` (`?`，最小化采集/可留空)<br>`user_agent text` (`?`，截断 ≤256 字符/可留空)<br>*(未启用 `admin()` 插件，故**无** `impersonated_by` 列)* | 主键 `id`、`token` 唯一索引；<br>`auth_session_user_id_idx (user_id)` | 写：`/api/auth/sign-in/email`、`/api/auth/sign-out`、`/api/auth/revoke-session`、`/api/auth/revoke-sessions`、`/api/auth/change-password`、运维 CLI（`reset-password` / `disable-admin` / `revoke-sessions`）；<br>读：`/api/auth/get-session`、服务端 `resolveAuthPrincipal()` |
-| 3 | `business.auth_account`<br>（`account`） | `id text PK`<br>`account_id text NOT NULL`<br>`provider_id text NOT NULL`<br>`user_id text NOT NULL REFERENCES business.auth_user(id) ON DELETE CASCADE`<br>`password text` (`?`，scrypt 哈希)<br>`access_token text` (`?`)<br>`refresh_token text` (`?`)<br>`id_token text` (`?`)<br>`access_token_expires_at timestamptz` (`?`)<br>`refresh_token_expires_at timestamptz` (`?`)<br>`scope text` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>*(注：上游邮箱登录固定查 `provider_id='credential'` 且 `account_id=user.id`；6 个 OAuth 列按核心模型保留可空，不启用 OAuth)* | 主键 `id`；<br>`auth_account_user_id_idx (user_id)`；<br>**【项目唯一约束】** `UNIQUE (provider_id, account_id)` | 写：运维 CLI `scripts/admin-auth.mjs`（`bootstrap` / `reset-password`）、`/api/auth/change-password`；<br>读：`/api/auth/sign-in/email` |
+| 3 | `business.auth_account`<br>（`account`） | `id text PK`<br>`account_id text NOT NULL`<br>`provider_id text NOT NULL`<br>`user_id text NOT NULL REFERENCES business.auth_user(id) ON DELETE CASCADE`<br>`password text` (`?`，scrypt 哈希)<br>`access_token text` (`?`)<br>`refresh_token text` (`?`)<br>`id_token text` (`?`)<br>`access_token_expires_at timestamptz` (`?`)<br>`refresh_token_expires_at timestamptz` (`?`)<br>`scope text` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>*(注：上游邮箱登录固定查 `provider_id='credential'` 且 `account_id=user.id`；6 个 OAuth 列按核心模型保留可空，不启用 OAuth)* | 主键 `id`；<br>`auth_account_user_id_idx (user_id)`；<br>**【项目唯一约束】** `UNIQUE (provider_id, account_id)` | 写：运维 CLI `scripts/admin-auth.mjs`（`bootstrap` / `create-admin` / `reset-password`）、`/api/auth/change-password`；<br>读：`/api/auth/sign-in/email` |
 | 4 | `business.auth_verification`<br>（`verification`） | `id text PK`<br>`identifier text NOT NULL`<br>`value text NOT NULL`<br>`expires_at timestamptz NOT NULL`<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>*(全部 6 列上游均为必填，见 `core/package/dist/db/get-tables.mjs:58-94`。说明：未配置 `secondaryStorage` 时为 Better Auth 核心必备表，不为省一张表引入 Redis；本批不开放自助注册/邮箱验证/自助找回流程，该表平时为空，启动与定时清理删除 `expires_at < now()` 行)* | 主键 `id`；<br>`auth_verification_identifier_idx (identifier)` | Better Auth 核心内部校验流程（本批无公开写端点）；到期行清理 |
-| 5 | `business.auth_api_key`<br>（`apikey`，`@better-auth/api-key@1.7.29`） | **全部 22 列（含插件创建对象必写的 8 个限流/配额列，见 `key/package/dist/index.mjs:862-884, 2160-2348`）**：<br>`id text PK`<br>`config_id text NOT NULL DEFAULT 'default'`<br>`name text` (`?`)<br>`start text` (`?`，前缀展示)<br>`reference_id text NOT NULL` **【项目 FK：`REFERENCES business.auth_user(id) ON DELETE CASCADE`】**<br>`prefix text` (`?`)<br>`key text NOT NULL`（SHA-256 哈希，无明文）<br>`refill_interval integer` (`?`)<br>`refill_amount integer` (`?`)<br>`last_refill_at timestamptz` (`?`)<br>`enabled boolean NOT NULL DEFAULT true` **【项目 NOT NULL】**<br>`rate_limit_enabled boolean DEFAULT true`<br>`rate_limit_time_window integer`<br>`rate_limit_max integer`<br>`request_count integer DEFAULT 0`<br>`remaining integer` (`?`)<br>`last_request timestamptz` (`?`)<br>`expires_at timestamptz` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>`permissions text` (`?`，服务端生成的 `Record<string, string[]>` JSON)<br>`metadata text` (`?`，配置 `enableMetadata: false`) | 主键 `id`；<br>`auth_api_key_config_id_idx (config_id)`；<br>`auth_api_key_reference_id_idx (reference_id)`；<br>`auth_api_key_key_idx (key)` | 写：服务端受控端点 `POST /api/settings/api-keys`、`DELETE /api/settings/api-keys/:id`（均仅限浏览器管理员会话 + CSRF）、运维 CLI `scripts/admin-auth.mjs`（`create-api-key` / `revoke-api-key` / `disable-admin`）、API Key 验证更新计数；<br>读：`GET /api/settings/api-keys`、`/settings` 密钥管理区、服务端 `resolveAuthPrincipal()` |
+| 5 | `business.auth_api_key`<br>（`apikey`，`@better-auth/api-key@1.7.29`） | **全部 22 列（含插件创建对象必写的 8 个限流/配额列，见 `key/package/dist/index.mjs:862-884, 2160-2348`）**：<br>`id text PK`<br>`config_id text NOT NULL DEFAULT 'default'`<br>`name text` (`?`)<br>`start text` (`?`，前缀展示)<br>`reference_id text NOT NULL` **【项目 FK：`REFERENCES business.auth_user(id) ON DELETE CASCADE`】**<br>`prefix text` (`?`)<br>`key text NOT NULL`（SHA-256 哈希，无明文）<br>`refill_interval integer` (`?`)<br>`refill_amount integer` (`?`)<br>`last_refill_at timestamptz` (`?`)<br>`enabled boolean NOT NULL DEFAULT true` **【项目加严 NOT NULL；物理 DEFAULT `true`】**<br>`rate_limit_enabled boolean DEFAULT true` (`?`，物理 DEFAULT `true` 且插件创建时显式写入)<br>`rate_limit_time_window integer` (`?`，**不设固定物理 DEFAULT**；由插件按 `rateLimit.timeWindow` 配置在创建时显式写入，默认 `60000` ms，避免与环境变量配置偏离)<br>`rate_limit_max integer` (`?`，**不设固定物理 DEFAULT**；由插件按 `rateLimit.maxRequests` / `NUXT_AUTH_API_KEY_RPM` 在创建时显式写入，默认 `600`)<br>`request_count integer DEFAULT 0` (`?`，物理 DEFAULT `0` 且插件创建时显式写入)<br>`remaining integer` (`?`)<br>`last_request timestamptz` (`?`)<br>`expires_at timestamptz` (`?`)<br>`created_at timestamptz NOT NULL`<br>`updated_at timestamptz NOT NULL`<br>`permissions text` (`?`，服务端生成的 `Record<string, string[]>` JSON；`verifyApiKey` 返回时已解析为对象)<br>`metadata text` (`?`，配置 `enableMetadata: false`) | 主键 `id`；<br>`auth_api_key_config_id_idx (config_id)`；<br>`auth_api_key_reference_id_idx (reference_id)`；<br>`auth_api_key_key_idx (key)` | 写：服务端受控端点 `POST /api/settings/api-keys`、`DELETE /api/settings/api-keys/:id`（均仅限浏览器管理员会话 + CSRF，按当前登录管理员 `reference_id` 归属隔离）、运维 CLI `scripts/admin-auth.mjs`（`create-api-key` / `revoke-api-key` / `disable-admin`）、API Key 验证更新计数；<br>读：`GET /api/settings/api-keys`、`/settings` 密钥管理区、运维 CLI `list-api-keys`、服务端 `resolveAuthPrincipal()` |
 
-### 7.2 拟修改现有表（1 张，新增 4 列 ≤ 5 列 — 随批确认）
+### 7.2 拟修改现有表（1 张，新增 5 列 ≤ 5 列 — 随批确认）
 
-| 表名 | 拟新增列（共 4 列） | 约束与历史兼容 | 实际读写 UI / API 路径 |
+| 表名 | 拟新增列（共 5 列） | 约束（消除 PostgreSQL 三值逻辑歧义）与历史兼容 | 实际读写 UI / API 路径 |
 |---|---|---|---|
-| `business.job` | `initiated_by_type text`<br>`initiated_by_id text`<br>`initiated_via text`<br>`retry_of_job_id text` | 组合一致性约束（消除全 `NULL` 与显式 `'unknown'` 并存，且无 `'legacy_token'`）：<br>`CHECK ((initiated_by_type IS NULL AND initiated_by_id IS NULL AND initiated_via IS NULL) OR (initiated_by_type = 'admin' AND length(initiated_by_id) > 0 AND initiated_via IN ('session','api_key')) OR (initiated_by_type = 'service' AND initiated_by_id LIKE 'scheduler:%' AND initiated_via = 'nitro_schedule'))`；<br>`retry_of_job_id REFERENCES business.job(id) ON DELETE SET NULL`。历史行三列全为 `NULL`（读为未知），**不回填** | 写：`POST /api/jobs`、`POST /api/task-center/:id/retry`、`POST /api/platform/batches/:batchId/retry`、`POST /api/lead-lists/exports`、`POST /api/roster/exports/current/*`、`POST /api/platform/batches`、`stageJob()`、`dispatchScheduledJob()`；<br>读：`GET /api/jobs`、`GET /api/jobs/:id`、`GET /api/task-center`、`GET /api/task-center/:id`、`GET /api/scheduled-tasks`、`/tasks`、`/scheduled-tasks` |
+| `business.job` | `initiated_by_type text` (`?`)<br>`initiated_by_id text` (`?`)<br>`initiated_via text` (`?`)<br>`last_reopened_by_id text` (`?`)<br>`last_reopened_via text` (`?`)<br>*(说明：不新增 `retry_of_job_id`——现有重试均为原地 `reopenJob` 无后继行消费者；不新增 `initiated_by_key_id`——用户已确认单把 Key 撤销保留已受理队列)* | 1. **首次发起人约束 `job_initiator_ck`**（以 `(...) IS TRUE` 强制拒绝一切部分 `NULL` 与 `UNKNOWN`，且服务主体严格等于 `'scheduler:' \|\| kind`）：<br>`CHECK (((initiated_by_type IS NULL AND initiated_by_id IS NULL AND initiated_via IS NULL) OR (initiated_by_type = 'admin' AND initiated_by_id IS NOT NULL AND length(btrim(initiated_by_id)) > 0 AND initiated_via IN ('session', 'api_key')) OR (initiated_by_type = 'service' AND initiated_by_id IS NOT NULL AND initiated_by_id = 'scheduler:' \|\| kind AND initiated_via = 'nitro_schedule')) IS TRUE)`<br>2. **原地重试授权人约束 `job_reopened_by_ck`**（同样以 `(...) IS TRUE` 拒绝部分 `NULL`）：<br>`CHECK (((last_reopened_by_id IS NULL AND last_reopened_via IS NULL) OR (last_reopened_by_id IS NOT NULL AND length(btrim(last_reopened_by_id)) > 0 AND last_reopened_via IN ('session', 'api_key'))) IS TRUE)`<br>3. 历史存量行 5 列全 `NULL`（读为未知，**不回填**，不按旧请求键或姓名猜测）；新建行必须在 `createPostgresJob` 传入有效发起人，原地重试由 `reopenJob` 仅更新 `last_reopened_by_*` 而不覆写 `initiated_by_*`。 | 写：`createPostgresJob()`（`stageJob()`、`POST /api/jobs`、`POST /api/lead-lists/exports`、`POST /api/roster/exports/current/*`、`POST /api/platform/batches`、`POST /api/roster/difference-snapshots` `action=create`、MCP `submit_platform_batch`/`difference_snapshot(create)`、`dispatchScheduledJob()`）；`reopenJob()`（`POST /api/task-center/:id/retry`、`POST /api/platform/batches/:batchId/retry`、`POST /api/roster/difference-snapshots` `action=retry`、MCP `retry_platform_batch`/`difference_snapshot(retry)`）；<br>读：`job-runner-postgres.ts`（领前复核有效授权账号与构造 `ctx.executionPrincipal`）、`scheduled-jobs.ts`、`GET /api/jobs*`、`GET /api/task-center*`、`GET /api/scheduled-tasks`、`/tasks`、`/scheduled-tasks` |
 
 ### 7.3 明确不改表 / 不增索引清单
 
-- **`runtime_logs.log_events`**：**0 新表、0 新列、0 新索引**。该表已有 5 个显式辅助索引（`log_timestamp`、`log_level`、`log_source`、`log_operation`、`log_requestId`，见 `db/postgresql/runtime-log-indexes.sql:1-5`），另有主键及唯一约束底层索引；新事件操作人写入既有 `detail` JSON 的 `actor` 字段。
+- **`runtime_logs.log_events`**：**0 新表、0 新列、0 新索引**。该表已有 5 个显式辅助索引（`log_timestamp`、`log_level`、`log_source`、`log_operation`、`log_requestId`，见 `db/postgresql/runtime-log-indexes.sql:1-5`），另有主键及唯一约束底层索引；新事件操作人（含 `admin`/`service`/`job_worker`/`anonymous` 投影与原地重试/取消单次动作审计）写入既有 `detail` JSON 的 `actor` 字段。
 - **既有 13 张业务审计表**：**0 新表、0 新列**，按 §2.1 沿用既有序列化格式并保持历史记录不可变。
+- **核心数据库限流表**：**不新建**（不启用 Better Auth 核心 `rateLimit.storage = 'database'`）。
 - **`scripts/shared-schema-table-owners.json`**：在 `#948` 落地迁移时将 5 张 `business.auth_*` 表登记到 `core` 名下，确保 `pnpm verify:module-boundaries` 通过。
 
-### 7.4 迁移锁风险、备份与体积验收
+### 7.4 简明最终存储审批清单（提请用户统一批准）
 
-- **锁与耗时边界**：当前设计阶段**未执行**建表或迁移耗时实测。新增 5 张表为纯增量 DDL；`ALTER TABLE business.job ADD COLUMN` 4 个无默认值可空列在 PostgreSQL 19 中通常无需重写历史行，但仍需获取表的 `ACCESS EXCLUSIVE` 锁。上线前必须在停写/排空窗口执行并实测锁等待与迁移耗时。
+| 对象 | 变更类型 | 列数 / 索引数 | 核心约束与用途 |
+|---|---|---|---|
+| `business.auth_user` | 新增表 | 9 列 / 2 索引（PK + `email` UNIQUE） | 独立实名管理员账号（`role`/`banned`，无单管理员索引） |
+| `business.auth_session` | 新增表 | 8 列 / 3 索引（PK + `token` UNIQUE + `user_id`） | 数据库持久化浏览器会话（无 `impersonated_by`） |
+| `business.auth_account` | 新增表 | 13 列 / 3 索引（PK + `user_id` + `(provider_id, account_id)` UNIQUE） | 邮箱密码 scrypt 凭据（保留核心 OAuth 可空列） |
+| `business.auth_verification` | 新增表 | 6 列 / 2 索引（PK + `identifier`） | Better Auth 核心必备校验表（无公开写端点，定时清理过期行） |
+| `business.auth_api_key` | 新增表 | 22 列 / 4 索引（PK + `config_id`/`reference_id`/`key`） | `@better-auth/api-key` 哈希密钥、动作 `permissions` 与每把 Key 限流 |
+| `business.job` | 修改现有表 | +5 列 / 0 新索引 / +2 CHECK 约束 | `initiated_by_{type,id,via}`（不可变首次发起人）+ `last_reopened_by_{id,via}`（原地重试当次授权人）；均采用 `(...) IS TRUE` 严防部分 `NULL`；无 `retry_of_job_id`、无 `initiated_by_key_id` |
+
+### 7.5 迁移锁风险、备份与体积验收
+
+- **锁与耗时边界**：当前设计阶段**未执行**建表或迁移耗时实测。新增 5 张表为纯增量 DDL；`ALTER TABLE business.job ADD COLUMN` 5 个无默认值可空列在 PostgreSQL 19 中通常无需重写历史行，但仍需获取表的 `ACCESS EXCLUSIVE` 锁（新增两项 `CHECK` 约束对全 `NULL` 历史行校验合法）。上线前必须在停写/排空窗口执行并实测锁等待与迁移耗时。
 - **备份与体积报告**：`#948` / `#952` 执行数据库升级前须先执行 `pg_dump -Fc` 备份并记录 SHA-256；验收报告按 [存储约束](../agents/storage-restraint.md) 附 `pg_database_size` 实测值与按总占用排列的 10 张最大表。
 
 ---
 
 ## 8. 后续子票实施切分与验收入口（`#948`–`#954`）
 
-待 `#947` 复审通过且用户明确批准第 7 节存储清单后，按以下切分实施：
+待 `#947` 独立复审通过且用户明确批准第 7 节存储清单后，按以下切分实施：
 
-- **`#948`**：安装锁定版本 `@nuxtjs/better-auth@0.3.19`、`better-auth@1.7.29`、`@better-auth/api-key@1.7.29`；落地 5 张 `business.auth_*` 迁移并登记表归属；实现 `usePostgresAuthDb()`、`server/auth.config.ts`（显式 5 表 Drizzle 映射、无 `admin()` 插件、`disabledPaths` 关闭原始 `/api-key/*` 与注册、API Key 600 req/min 限流）、`layers/core/server/utils/auth-principal.ts`、受控 `/api/settings/api-keys` 端点与 `scripts/admin-auth.mjs`（含并发防双建与封禁恢复）。隔离库验证会话/封禁/撤销/到期边界、`NUXT_DB_READONLY=1` 登录读写隔离、401/403/429 与完整 MCP 额度。
-- **`#949`**：配置分离后的 `routeRules`（`'/api/**': { auth: false }`、`'/mcp': { auth: false }`）、`/login` 页面（遵循 `DESIGN.md`）、`sanitizeLocalRedirect`、会话失效清缓存与只读/`403`/`401` 差异响应。真实浏览器桌面 + 390px 验证深链、刷新、错密重试、登出后退、开放重定向拦截（及未来 SSR 验收契约）。
-- **`#950`**：全部受保护 REST（含 `/api/settings/credentials/**` 仅会话、`/api/uploads` tus、`/api/pdf-pages` PNG 分支、文件 `GET`/`HEAD`/条件/范围下载）收敛至 `requireAdminPrincipal` + 会话写 CSRF；移除 `sameOriginBrowserAccess`；收窄 `GET /api/health`；按 §2.1 兼容全部 13 张审计表并验证 `planHash`/`requestHash` 与旧记录回读。
-- **`#951`**：改造 `server/roster-mcp-http.ts` 与 `defineApplicationMcpTool`，接入动作级权限、目录分页每页同凭据复验、JSON-RPC 批量逐项校验、参数分支（`get_roster_evidence`/`get_official_event`）与返回下载链接回读；以隔离 Resource/Template Fixture 验收 `resources/*` 授权；验证 REST/MCP 同动作结论一致与撤销即拒。
-- **`#952`**：执行 `business.job` 4 列迁移；落地 `ctx.executionPrincipal` 派生与排队领前复核、`stageJob` 必传发起人、`scheduled-jobs.ts` 按可信来源筛选并隔离 `schedule:` 命名空间；保持 `roster_export_cleanup` 不支持 `taskCenter.retry`（`409`），以 `platform-query-batch` 验收 `retry_of_job_id`；验证取消审计、SSE 重连与全量产物/文件下载撤权即拒及 `NUXT_DB_READONLY=1` 下的 `authorized`/`writable` 双判据。
-- **`#953`**：扩展 `LOG_SOURCES`（`'auth'`、`'log'`）、`LogEvent.actor` 与 `safeLogEvent` 投影，改造 `dispatchLogAction` 与 HTTP/MCP 回读链路；收口 `POST /api/logs/client` 匿名批次逐条校验与混杂整批 `401` 拒绝；验证零明文凭据/PII 落库。
-- **`#954`**：在隔离环境按 §6 完成一次切换（无旧 token 回退）、新预设 API Key 换发、旧共享口令全量 `401`、即时撤销与两种回退路径演练，核对全量矩阵覆盖范围，作为第三批接入旧库同步任务前的准入门禁。
+- **`#948`**：安装锁定版本 `@nuxtjs/better-auth@0.3.19`、`better-auth@1.7.29`、`@better-auth/api-key@1.7.29`；落地 5 张 `business.auth_*` 迁移并登记表归属；实现 `usePostgresAuthDb()`、`server/auth.config.ts`（显式 5 表 Drizzle 映射、无 `admin()` 插件、无单管理员唯一索引、`/api/auth/**` 分派层方法/路径允许清单 + `disabledPaths`、`change-password` 服务端强制 `revokeOtherSessions: true`、API Key 600 req/min 限流）、`layers/core/server/utils/auth-principal.ts`（`verifyApiKey` 不二次 `JSON.parse`、`tryAgainIn` ms→s 换算 `Retry-After`）、受控 `/api/settings/api-keys` 端点（按当前登录管理员 `reference_id` 归属隔离、服务端直调 `createApiKey` 不转发浏览器头）与 `scripts/admin-auth.mjs`（区分首位 `bootstrap` 锁内计数检查与后续 `create-admin`，按目标 `--email` 封禁/解封/改密/撤会话）。隔离库验证多管理员独立账号、会话/封禁/撤销/到期边界、`NUXT_DB_READONLY=1` 登录读写隔离、401/403/429 与完整 MCP 额度。
+- **`#949`**：配置分离后的 `routeRules`（`'/api/**': { auth: false }`、`'/mcp': { auth: false }`）、`/login` 页面（遵循 `DESIGN.md`）、`sanitizeLocalRedirect`、会话失效清缓存与只读/`403`/`401` 差异响应。真实浏览器桌面 + 390px 验证深链、刷新、错密重试、登出后退、开放重定向拦截（及未来 SSR 验收契约），核验生产态不含 `/api/_better-auth/*` 与 `/__better-auth-devtools`。
+- **`#950`**：全部受保护 REST（含 `/api/settings/credentials/**` 仅会话、`/api/uploads` tus、`/api/pdf-pages` PNG 分支、文件 `GET`/`HEAD`/条件/范围下载、`POST /api/roster/difference-snapshots` 按分支校验）收敛至 `requireAdminPrincipal` + 会话写 CSRF；移除 `sameOriginBrowserAccess`；收窄 `GET /api/health`；按 §2.1 兼容全部 13 张审计表（含 `parse-maintenance-postgres.ts:237` 旧 `save_parse_result` 路径）并验证 `planHash`/`requestHash` 与旧记录回读。
+- **`#951`**：改造 `server/roster-mcp-http.ts` 与 `defineApplicationMcpTool`，接入逐工具与参数分支动作权限（`get_roster_evidence`/`get_official_event`/`difference_snapshot`）、目录过滤与执行同判、`tools/list` 分页每页同凭据复验且降权后拒绝旧 `cursor`、JSON-RPC 批量逐项校验；验证 MCP-only Key 调 `list_page_images`/`get_file` 后请求返回 REST URL 返回 `403`、浏览器 Session 或双面凭证回读成功且撤权即 `401`；以隔离 Resource/Template Fixture 验收 `resources/*` 授权；验证 REST/MCP 同动作结论一致与撤销即拒。
+- **`#952`**：执行 `business.job` 5 列与两项 `(...) IS TRUE` CHECK 约束迁移（含 `('admin', NULL, 'session')` 与空后缀 `'scheduler:'` 负例拦截测试）；落地 `createPostgresJob` 强制发起人（覆盖 `stageJob` 与 `difference-snapshot.ts:234`）、`reopenJob` 保留首次发起人并更新 `last_reopened_by_*` 且写单次重试审计（验收 `platform-query-batch` 与 `difference-snapshot` 两条真实原地重试路径，保持 `roster_export_cleanup` 返回 `409`）；验收 `ctx.executionPrincipal` 派生与领前复核：**撤销单把 API Key 后立即拒绝其新请求（`401`），已受理排队任务按原计划继续执行且管理员可按需取消；封禁授权账号后阻止排队任务执行（`failed`/`initiator_revoked`）；未获新授权的历史全 `NULL` 行被显式拒绝执行（`failed`/`initiator_unknown`）**；验证取消审计、定时查询隔离、SSE 重连与全量产物/文件下载撤权即拒及 `NUXT_DB_READONLY=1` 下的 `authorized`/`writable` 双判据。
+- **`#953`**：扩展 `LOG_SOURCES`（`'auth'`、`'log'`）、`LogEvent.actor`（含 `job_worker` 与发起人/重试人受控投影）与 `safeLogEvent` 投影，改造 `dispatchLogAction`（读需 `logs:read`，清理/策略修改仅限浏览器管理员会话）与 HTTP/MCP 回读链路；收口 `POST /api/logs/client` 匿名批次逐条校验与混杂整批 `401` 拒绝；验证零明文凭据/PII 落库。
+- **`#954`**：在隔离环境按 §6 完成一次切换（无旧 token 回退）、多实名管理员与新预设 API Key 换发、旧共享口令全量 `401`、即时撤销与两种回退路径演练（含排空定时生产者），核对全量矩阵覆盖范围，作为第三批接入旧库同步任务前的准入门禁。
 
 ---
 
-## 9. 仍需用户确认的决策项
+## 9. 已确认决策与待用户审批项
 
-除**第 7 节 5 张新表 + `business.job` 4 列存储审批**外，以下 3 项已给出推荐默认方案，如业务有特殊需求请在批准前明确：
+### 9.1 已确认冻结的业务与工程决策
 
-1. **是否确认放弃 `admin()` 插件改用最小 `role`/`banned` 字段**：推荐**采用**（默认方案，减少 15 个高危 HTTP 端点与 3 个无用列，单管理员场景零功能损失）。
-2. **外部凭据管理与日志清理是否严格限于浏览器管理员会话**：推荐**外部凭据（`reveal`/修改）仅限浏览器会话；日志清理/策略默认仅限浏览器会话，仅在显式签发运维 Key 时可授 `logs:admin`**。若存在必须由无人值守脚本自动轮换 `sme-roster.miitCookie` 的运维场景，请明确是否单列受限运维预设。
-3. **单把 API Key 被撤销后，其已提交且尚在排队的后台任务是否需要自动中止**：当前方案中 `business.job` 不额外新增 `initiated_by_key_id` 列（保持 4 列），账号被封禁时 Runner 自动中止排队任务，仅单把 Key 撤销时由管理员按需在任务中心取消。若 `#952` 要求撤销单把 Key 也自动中止其排队任务，需随批批准 `business.job` 第 5 列 `initiated_by_key_id text`。
+1. **单把 API Key 撤销与已受理排队任务（用户已确认）**：撤销单把 API Key 后立即拒绝其一切新请求（`401`）；已受理排队任务按原计划继续执行，管理员仍可按需在任务中心取消；Runner 领取执行前复核授权账号（`last_reopened_by_id ?? initiated_by_id`），账号已封禁则阻止执行（`initiator_revoked`）。无需在 `business.job` 新增 `initiated_by_key_id` 列。
+2. **每人独立实名管理员账号**：删除全库单管理员唯一索引，保留 `email UNIQUE`；区分首位初始化 `bootstrap`（事务锁内判空）与后续受控 `create-admin`，无用户管理页面、无新角色、无新列。
+3. **精简插件与高敏入口**：不启用 `admin()` 插件（改用服务端受控 `role`/`banned` 字段）；外部凭据管理/明文展示、API Key 管理、日志清理与策略修改严格仅限管理员浏览器会话（API Key 一律 `403`）。
+
+### 9.2 待用户明确批准项（批准前不实施 `#948`–`#954`）
+
+- **第 7 节最终存储审批清单**：批准新增 5 张 `business.auth_*` 表（`auth_user`、`auth_session`、`auth_account`、`auth_verification`、`auth_api_key`）及修改 `business.job` 新增 5 列（`initiated_by_type`、`initiated_by_id`、`initiated_via`、`last_reopened_by_id`、`last_reopened_via`）与 2 项 `CHECK` 约束。
