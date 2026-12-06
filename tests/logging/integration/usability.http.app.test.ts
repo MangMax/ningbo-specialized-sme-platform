@@ -18,12 +18,13 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
  * never touched.
  */
 const root = mkdtempSync(join(tmpdir(), 'log-usability-180-http-'))
-const token = 'synthetic-log180-api', logsReadToken = 'nblogs_synthetic_log180_read', mcpToken = 'synthetic-log180-mcp'
+const token = 'synthetic-log180-api', logsReadToken = 'nblogs_synthetic_log180_read', mcpReadToken = 'nbmcp_synthetic_log180_read'
 const PRIVATE = 'PRIVATE180_HTTP_NONCE'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let child: ReturnType<typeof spawnCompiledApp>, baseUrl = '', output = ''
 let sessionHeaders: Record<string, string> = {}, sessionCookie = ''
 
+const mcpReadHeaders = { 'x-api-key': mcpReadToken }
 const apiHeaders = { authorization: `Bearer ${token}` }
 const apiKeyHeader = { 'x-api-key': token }
 const logsReadHeaders = { authorization: `Bearer ${logsReadToken}` }
@@ -55,14 +56,13 @@ async function detail(id: string) {
   expect(response.status).toBe(200)
   return response.body
 }
-async function mcp(method: string, params: unknown, tokenValue?: string, extraHeaders: Record<string, string> = {}) {
+async function mcp(method: string, params: unknown, headers: Record<string, string>) {
   return call('/mcp', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
-      ...(tokenValue ? { 'x-mcp-token': tokenValue } : {}),
-      ...extraHeaders,
+      ...headers,
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
@@ -73,6 +73,7 @@ beforeAll(async () => {
   const pool = new pg.Pool({ connectionString: runtime.url })
   try {
     await registerFixtureAdmin(pool, token)
+    await registerFixtureApiKey(pool, { id: 'fixture-mcp-read-k1', name: 'fixture-mcp-read', token: mcpReadToken, preset: 'mcp_readonly' })
     await registerFixtureApiKey(pool, { id: 'fixture-log-read-k1', name: 'fixture-ops-logs-read', token: logsReadToken, preset: 'ops_logs_read' })
   } finally {
     await pool.end()
@@ -86,7 +87,7 @@ beforeAll(async () => {
       ...runtime.env,
       NUXT_DB_READONLY: '0',
       NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'),
-      NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken,
+      NUXT_API_TOKEN: token,
     },
   })
   child.stdout!.on('data', chunk => { output += chunk.toString() })
@@ -184,28 +185,27 @@ for (const action of ['commit', 'preflight'] as const) it(`retains the parse-res
 })
 
 it('records the MCP transport template and exposes the same facts through MCP', async () => {
-  const listed = await mcp('tools/list', {})
+  const listed = await mcp('tools/list', {}, mcpReadHeaders)
   expect(listed.status).toBe(200)
   const rows = await waitLog(listed.requestId)
   expect(rows[0]).toMatchObject({ source: 'mcp', module: 'core', operation: 'mcp.request', httpMethod: 'POST', httpRoute: '/mcp', origin: {runtime:'node',integration:'mcp-toolkit',capture:'framework',execution:'request'} })
 
-  const rpc = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'core', source: 'mcp' } }, mcpToken, logsReadApiKeyHeader)
+  const rpc = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'core', source: 'mcp' } }, logsReadApiKeyHeader)
   expect(rpc.status).toBe(200)
   const payload = rpc.body.result.structuredContent ?? JSON.parse(rpc.body.result.content[0].text)
   expect(payload.rows).toMatchObject([{ module: 'core', httpMethod: 'POST', httpRoute: '/mcp' }])
-  const excluded = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'sme-roster' } }, mcpToken, logsReadApiKeyHeader)
+  const excluded = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'sme-roster' } }, logsReadApiKeyHeader)
   expect(excluded.status).toBe(200)
   expect((excluded.body.result.structuredContent ?? JSON.parse(excluded.body.result.content[0].text)).rows).toEqual([])
-  const forbiddenMcp = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId } }, mcpToken, apiKeyHeader)
-  expect(forbiddenMcp.status).toBe(200)
-  expect(forbiddenMcp.body.result.isError).toBe(true)
-  expect(JSON.parse(forbiddenMcp.body.result.content[0].text)).toEqual({ error: { code: 'forbidden' } })
+  const forbiddenMcp = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId } }, apiKeyHeader)
+  expect(forbiddenMcp.status).toBe(403)
+  expect(forbiddenMcp.body.error.code).toBe('forbidden')
 })
 
 it('records one successful tool call after a progress stream completes', async () => {
   const response = await mcp('tools/call', {
     _meta: { progressToken: 'log-fixture' }, name: 'get_platform_capabilities', arguments: {},
-  })
+  }, mcpReadHeaders)
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toContain('text/event-stream')
   expect(response.body).toContain('credentialInput')
@@ -217,7 +217,7 @@ it('records one successful tool call after a progress stream completes', async (
 it('captures real MCP SDK initialize clientInfo once and keeps stateless tool calls unattributed', async () => {
   const client = new Client({ name: 'cursor-vscode', version: '0.49.1' }, { capabilities: {} })
   const transport = new StreamableHTTPClientTransport(new URL(url('/mcp')), {
-    requestInit: { headers: { accept: 'application/json, text/event-stream' } },
+    requestInit: { headers: { ...mcpReadHeaders, accept: 'application/json, text/event-stream' } },
   })
   try {
     await client.connect(transport)
@@ -315,7 +315,7 @@ it('drops a non-vocabulary method instead of persisting it', async () => {
 })
 
 it('carries the MCP template into request-scoped semantic tool events', async () => {
-  const response = await mcp('tools/call', { name: 'get_platform_capabilities', arguments: {} })
+  const response = await mcp('tools/call', { name: 'get_platform_capabilities', arguments: {} }, mcpReadHeaders)
   expect(response.status).toBe(200)
   for (let i = 0; i < 80; i++) {
     const rows = await logs('requestId=' + response.requestId)
@@ -385,21 +385,20 @@ it('saves dual collection rules through protected REST and MCP while disabled bu
   expect((await call('/api/logs/policy',{headers:logsReadHeaders})).body.collection.sources.http.enabled).toBe(false)
   for(const invalid of [{...base,revision:1},{...base,catalog:{}},{...base,collection:{sources:{http:{enabled:true}}}},{...base,collection:{integrations:{unknown_library:{enabled:true,minLevel:'debug'}}}}]) {
     expect((await patch(invalid)).status).toBe(400)
-    const rpc=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:invalid},mcpToken,{cookie:sessionCookie})
+    const rpc=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:invalid},sessionHeaders)
     expect(rpc.status).toBe(200)
     expect(rpc.body.error.data.code).toBe('invalid_log_input')
   }
-  const denied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base})
+  const denied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base},{})
   expect(denied.status).toBe(401)
   expect(denied.requestId).toBeTruthy()
-  const keyWriteDenied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base},mcpToken,logsReadApiKeyHeader)
-  expect(keyWriteDenied.status).toBe(200)
-  expect(keyWriteDenied.body.result.isError).toBe(true)
-  expect(JSON.parse(keyWriteDenied.body.result.content[0].text)).toEqual({ error: { code: 'forbidden' } })
-  const restored=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:{...base,collection:{sources:{http:{enabled:true,minLevel:'debug'}}}}},mcpToken,{cookie:sessionCookie})
+  const keyWriteDenied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base},logsReadApiKeyHeader)
+  expect(keyWriteDenied.status).toBe(403)
+  expect(keyWriteDenied.body.error.data.code).toBe('forbidden')
+  const restored=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:{...base,collection:{sources:{http:{enabled:true,minLevel:'debug'}}}}},sessionHeaders)
   expect(restored.status).toBe(200)
   expect(restored.body.result.isError).not.toBe(true)
-  const read=await mcp('tools/call',{name:'get_runtime_log_policy',arguments:{}},mcpToken,logsReadApiKeyHeader)
+  const read=await mcp('tools/call',{name:'get_runtime_log_policy',arguments:{}},logsReadApiKeyHeader)
   const policy=read.body.result.structuredContent??JSON.parse(read.body.result.content[0].text)
   expect(policy.collection.sources.http).toEqual({enabled:true,minLevel:'debug'})
   const policyAudit = await waitOperation(restored.requestId, 'logging.policy')
@@ -599,9 +598,16 @@ it('reads key issuance and revocation audits through REST and MCP without storin
     source: 'auth', outcome: 'success', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' },
   })
   const read = await mcp('tools/call', { name: 'get_runtime_log', arguments: { id: audit.id } },
-    mcpToken, { 'x-api-key': key })
+    { 'x-api-key': key })
   expect(read.status).toBe(200)
   expect(read.body.result.structuredContent ?? JSON.parse(read.body.result.content[0].text)).toEqual(await detail(audit.id))
+  const pool = new pg.Pool({ connectionString: runtime.url })
+  try {
+    const usage = await pool.query('SELECT request_count FROM business.auth_api_key WHERE id = $1', [issued.body.id])
+    expect(usage.rows[0].request_count).toBe(1)
+  } finally {
+    await pool.end()
+  }
   const revoked = await call('/api/settings/api-keys/' + issued.body.id, { method: 'DELETE', headers: sessionHeaders })
   expect(revoked.status).toBe(200)
   const [revocation] = await waitOperation(revoked.requestId, 'auth.api_key.revoke')
@@ -631,16 +637,17 @@ it('reads key issuance and revocation audits through REST and MCP without storin
 it('restricts log clearing to sessions and records the actor through the tool and REST paths', async () => {
   const filter = { from: '2000-01-01', to: '2000-01-02', confirm: true }
   const invoke = (headers: Record<string, string>) => mcp('tools/call',
-    { name: 'clear_runtime_logs', arguments: filter }, mcpToken, headers)
+    { name: 'clear_runtime_logs', arguments: filter }, headers)
   const denied = await invoke(logsReadApiKeyHeader)
-  expect(JSON.parse(denied.body.result.content[0].text).error.code).toBe('forbidden')
+  expect(denied.status).toBe(403)
+  expect(denied.body.error.data.code).toBe('forbidden')
   const clear = (headers: Record<string, string>) => call('/api/logs/clear',
     { method: 'POST', headers, body: JSON.stringify(filter) })
   expect((await clear({ ...sessionHeaders, origin: 'https://another.invalid' })).status).toBe(403)
   expect((await clear(logsReadHeaders)).status).toBe(403)
   const rest = await clear(sessionHeaders)
   expect(rest.status).toBe(200)
-  const tool = await invoke({ cookie: sessionCookie })
+  const tool = await invoke(sessionHeaders)
   expect(tool.body.result.isError).not.toBe(true)
   for (const response of [rest, tool]) {
     const [audit] = await waitOperation(response.requestId, 'logging.clear')

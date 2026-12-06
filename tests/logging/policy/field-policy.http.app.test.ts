@@ -17,7 +17,7 @@ import { LOG_LEVELS } from '../../../layers/core/lib/logging/contract'
 import { LOG_FIELD_PROFILES, defaultFieldControls } from '../../../layers/core/lib/logging/field-controls'
 
 const root = mkdtempSync(join(tmpdir(), 'field-policy-http-'))
-const token = 'synthetic-field-api', mcpToken = 'synthetic-field-mcp', PRIVATE = 'PRIVATE_FIELD_POLICY_RAW_180'
+const token = 'synthetic-field-api', PRIVATE = 'PRIVATE_FIELD_POLICY_RAW_180'
 const api = { authorization: `Bearer ${token}` }, policyBase = { retentionDays: 7, maxBytes: 536870912 }
 const children: ChildProcess[] = [], observations: unknown[] = []
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
@@ -32,7 +32,7 @@ async function call(path: string, init: RequestInit = {}) {
 }
 const getPolicy = () => call('/api/logs/policy', { headers: sessionHeaders })
 const patch = (body: unknown, authorized = true) => call('/api/logs/policy', { method: 'PATCH', headers: authorized ? sessionHeaders : { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-const rpc = (name: string, args: unknown, authorized = true, extra = '') => call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? { 'x-mcp-token': mcpToken, cookie: sessionCookie } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: extra || 7, method: 'tools/call', params: { name, arguments: args } }) })
+const rpc = (name: string, args: unknown, authorized = true, extra = '') => call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? sessionHeaders : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: extra || 7, method: 'tools/call', params: { name, arguments: args } }) })
 function rpcBody(result: any) { expect(result.body.error).toBeUndefined(); expect(result.body.result.isError).not.toBe(true); return result.body.result.structuredContent ?? JSON.parse(result.body.result.content[0].text) }
 async function logFor(requestId: string | null) {
   let rows: any[] = []
@@ -70,7 +70,7 @@ beforeAll(async () => {
   try { await registerFixtureAdmin(pool, token) } finally { await pool.end() }
   for (const name of ['files', 'incoming']) mkdirSync(join(root, name))
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); baseUrl = `http://127.0.0.1:${port}`
-  const child = spawnCompiledApp(port, { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '1', NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'), NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } }); children.push(child)
+  const child = spawnCompiledApp(port, { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '1', NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'), NUXT_API_TOKEN: token, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } }); children.push(child)
   child.stdout!.on('data', c => { output += c }); child.stderr!.on('data', c => { output += c })
   await waitForHttp(baseUrl + '/api/health', { child })
   const session = await signInFixtureAdmin(baseUrl)
@@ -211,7 +211,7 @@ for (const kind of ['top', 'profile', 'level', 'field'] as const) it(`rejects or
 it('keeps MCP transport fields when every HTTP field is disabled and health responses remain unchanged', async () => {
   const baseline = await call('/api/health')
   expect((await patch({ ...policyBase, fieldControls: { http: { info: Object.fromEntries(LOG_FIELD_PROFILES[0].fields.map(f => [f.key, false])) } } })).status).toBe(200)
-  const mcp = await call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
+  const mcp = await call('/mcp', { method: 'POST', headers: { ...sessionHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
   expect(mcp.status).toBe(200)
   const event = (await logFor(mcp.requestId)).find(e => e.operation === 'mcp.request')
   expect(event).toMatchObject({ source: 'mcp', httpMethod: 'POST', httpRoute: '/mcp', statusCode: 200, durationMs: expect.any(Number) }); expect(event).not.toHaveProperty('fieldCapture')
@@ -266,7 +266,7 @@ it('preserves clear authorization explicit range confirmation and safe parse err
 
 it('publishes matching closed MCP and static OpenAPI profile level and field schemas', async () => {
   const { tools } = await listAllMcpTools(async params => {
-    const listed = await call('/mcp', { method: 'POST', headers: { authorization: `Bearer ${mcpToken}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params }) })
+    const listed = await call('/mcp', { method: 'POST', headers: { ...sessionHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params }) })
     return listed.body.result
   })
   const tool = tools.find((t: any) => t.name === 'set_runtime_log_policy')

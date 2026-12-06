@@ -71,7 +71,7 @@ async function start() {
   origin = `http://127.0.0.1:${port}`
   child = spawnCompiledApp(port, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...runtime.env, NUXT_BUILD_DIR: join(dir, 'nuxt'), NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_API_TOKEN: 'PRIVATE186_API_TOKEN', NUXT_MCP_TOKEN: 'PRIVATE186_MCP_TOKEN', NUXT_OCR_TOKEN: 'PRIVATE186_OCR_TOKEN', NUXT_OCR_BASE_URL: api.origin, NUXT_OCR_POLL_TIMEOUT_MS: '20', PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN: '', MIIT_COOKIE: '', MIIT_COOKIE_FILE: '', PADDLEOCR_MCP_AISTUDIO_BASE_URL: '', NUXT_PLATFORM_COOKIE: '' },
+    env: { ...runtime.env, NUXT_BUILD_DIR: join(dir, 'nuxt'), NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_API_TOKEN: 'PRIVATE186_API_TOKEN', NUXT_OCR_TOKEN: 'PRIVATE186_OCR_TOKEN', NUXT_OCR_BASE_URL: api.origin, NUXT_OCR_POLL_TIMEOUT_MS: '20', PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN: '', MIIT_COOKIE: '', MIIT_COOKIE_FILE: '', PADDLEOCR_MCP_AISTUDIO_BASE_URL: '', NUXT_PLATFORM_COOKIE: '' },
   })
   child.stdout!.on('data', chunk => { output += chunk })
   child.stderr!.on('data', chunk => { output += chunk })
@@ -262,7 +262,7 @@ it('actual MCP writes use the same page identity and preserve the original publi
   const file = await register(6)
   const requestIds: Record<string, string> = {}
   async function rpc(name: string, input: unknown) {
-    const response = await fetch(origin + '/mcp', { method: 'POST', headers: { authorization: 'Bearer PRIVATE186_MCP_TOKEN', 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method: 'tools/call', params: { name, arguments: input } }) })
+    const response = await fetch(origin + '/mcp', { method: 'POST', headers: { ...sessionHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++sequence, method: 'tools/call', params: { name, arguments: input } }) })
     expect(response.status).toBe(200)
     requestIds[name] = response.headers.get('x-request-id')!
     const text = await response.text()

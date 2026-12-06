@@ -3,13 +3,7 @@ import { z } from 'zod'
 import { validatePolicy } from '../../lib/logging/service'
 import { applicationLogs, requestLogContext, UNLABELED_LOG_MODULE } from '../../lib/logging'
 import { dispatchLogAction, type LogAction } from '../../lib/logging/application'
-import type { AuthPrincipal } from './auth-contract'
-import {
-  getEventAuthPrincipal,
-  resolveAuthPrincipal,
-  setEventAuthPrincipal,
-  type BetterAuthRuntimeLike,
-} from './auth-principal'
+import { getEventAuthPrincipal } from './auth-principal'
 /** SDK schemas stay thin; the same application validates both transports. */
 export const logFilterSchema = {
   module: z.string().max(128).describe(`模块 id，或 ${UNLABELED_LOG_MODULE}（未标注）`).optional(),
@@ -22,23 +16,9 @@ export const logFilterSchema = {
   resourceId: z.union([z.string().max(128), z.number().int()]).optional(),
 }
 /** Resolve trusted principal from the MCP event and dispatch through the shared log boundary. */
-export async function loggingMcpResult(action: LogAction, input: Record<string, unknown>, event?: McpEvent) {
-  let principal: AuthPrincipal | undefined = event ? getEventAuthPrincipal(event) : undefined
-  if (!principal && event?.req?.headers) {
-    const auth = await ensureServerAuth(event as never) as unknown as BetterAuthRuntimeLike
-    const resolved = await resolveAuthPrincipal(event.req.headers, auth)
-    if (!resolved.ok) {
-      return {
-        isError: true,
-        content: [{ type: 'text' as const, text: JSON.stringify({ error: { code: resolved.code, status: resolved.status } }) }],
-      }
-    }
-    principal = resolved.principal
-    if (principal.type === 'admin') {
-      setEventAuthPrincipal(event, principal)
-    }
-  }
-  const logContext = event ? requestLogContext(event) : {}
+export async function loggingMcpResult(action: LogAction, input: Record<string, unknown>, event: McpEvent) {
+  const principal = getEventAuthPrincipal(event)
+  const logContext = requestLogContext(event)
   const result = await dispatchLogAction(applicationLogs(), action, input, principal, {
     surface: 'mcp',
     requestId: logContext.requestId,

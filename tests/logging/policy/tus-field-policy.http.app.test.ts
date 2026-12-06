@@ -18,12 +18,12 @@ import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } fr
 // No production TUS callback, request hook, storage or logger is replaced.
 const root = mkdtempSync(join(tmpdir(), 'tus-field-http-'))
 const files = join(root, 'files'), incoming = join(root, 'incoming')
-const payload = Buffer.from('PRIVATE_TUS_FIELD_BYTES_180\n'), token = 'synthetic-tus-field-api', mcpToken = 'synthetic-tus-field-mcp'
+const payload = Buffer.from('PRIVATE_TUS_FIELD_BYTES_180\n'), token = 'synthetic-tus-field-api'
 const api = { authorization: `Bearer ${token}` }, base = { retentionDays: 7, maxBytes: 536870912 }
 const fields = ['tus.method', 'tus.uploadId', 'tus.size', 'tus.offset'] as const
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let child: ChildProcess, url = '', output = '', beforeHash = '', initialHealth: unknown
-let sessionHeaders: Record<string, string> = {}, sessionCookie = ''
+let sessionHeaders: Record<string, string> = {}
 const observations: unknown[] = []
 async function call(path: string, init: RequestInit = {}) {
   const response = await fetch(url + path, { ...init, signal: AbortSignal.timeout(5000) })
@@ -32,7 +32,7 @@ async function call(path: string, init: RequestInit = {}) {
   return { status: response.status, headers: response.headers, body, requestId: response.headers.get('x-request-id')! }
 }
 async function rpc(name: string, args: unknown) {
-  const response = await call('/mcp', { method: 'POST', headers: { 'x-mcp-token': mcpToken, cookie: sessionCookie, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const response = await call('/mcp', { method: 'POST', headers: { ...sessionHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
   expect(response.status).toBe(200); expect(response.body.error).toBeUndefined(); expect(response.body.result.isError).not.toBe(true)
   return response.body.result.structuredContent ?? JSON.parse(response.body.result.content[0].text)
 }
@@ -53,13 +53,12 @@ beforeAll(async () => {
   try { await registerFixtureAdmin(pool, token) } finally { await pool.end() }
   mkdirSync(files); mkdirSync(incoming)
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); url = `http://127.0.0.1:${port}`
-  child = spawnCompiledApp(port, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: incoming, NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } })
+  child = spawnCompiledApp(port, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: incoming, NUXT_API_TOKEN: token, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } })
   child.stdout!.on('data', c => { output += c }); child.stderr!.on('data', c => { output += c })
   const ready = await waitForHttp(url + '/api/health', { child }); initialHealth = await ready.json()
   const session = await signInFixtureAdmin(url)
   beforeHash = businessDigest(runtime)
   sessionHeaders = session.headers
-  sessionCookie = session.cookie
   observations.push({ root, url, pid: child.pid, beforeHash, artifactHash: hashBuiltServer() })
 }, 90000)
 afterAll(async () => {
@@ -176,7 +175,7 @@ it('real TUS policy keeps HTTP profile MCP transport and legacy PATCH independen
   }).toBe(true)
   expect(http).toMatchObject({ httpMethod: 'GET', httpRoute: '/api/jobs/kinds', statusCode: 200, durationMs: expect.any(Number) })
   expect(http).not.toHaveProperty('fieldCapture')
-  const transport = await call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
+  const transport = await call('/mcp', { method: 'POST', headers: { ...sessionHeaders, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
   expect(transport.status).toBe(200)
   let mcp: any
   await expect.poll(async () => { const listed = await call('/api/logs?' + new URLSearchParams({ requestId: transport.requestId }), { headers: sessionHeaders }); mcp = listed.body.rows.find((e: any) => e.source === 'mcp'); return !!mcp }).toBe(true)
