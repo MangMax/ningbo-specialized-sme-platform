@@ -74,8 +74,9 @@ afterAll(async()=>{
     }
   }
 })
-async function http(path:string,body?:unknown,token:string|null=apiToken) {
-  const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})})
+async function http(path: string, body?: unknown, credential: string | Record<string, string> | null = apiToken) {
+  const headers = typeof credential === 'string' ? { authorization: 'Bearer ' + credential } : credential
+  const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})})
   const output:unknown=await r.json();trace.push({transport:'http',path,body,status:r.status,output})
   return {status:r.status,body:output}
 }
@@ -438,10 +439,10 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       ['/api/roster/decision-lifecycle/' + decisionVersionId, 'get_difference_decision', { id: decisionVersionId }],
       ['/api/roster/decision-lifecycle/history?' + entries + '&pageSize=1&page=2', 'list_difference_decision_history', { ...scope, page: 2, pageSize: 1 }],
     ] as const
-    const nativeTool = async (name: string, args: Record<string, unknown>) => {
+    const nativeTool = async (name: string, args: Record<string, unknown>, headers: Record<string, string> = { authorization: 'Bearer ' + mcpToken }) => {
       const response = await app.request('/mcp', {
         method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': '2025-06-18', authorization: 'Bearer ' + mcpToken },
+          'mcp-protocol-version': '2025-06-18', ...headers },
         body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } }),
       })
       const raw = await response.text()
@@ -520,7 +521,8 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       return workbook.getWorksheet('台账')!.getSheetValues()
     }
     const [legacyRows, nativeRows] = await Promise.all([
-      workbookRows(await fetch(base + exportPath)), workbookRows(await app.request(exportPath)),
+      fetch(base + exportPath, { headers: { authorization: `Bearer ${apiToken}` } }).then(workbookRows),
+      app.request(exportPath).then(workbookRows),
     ])
     expect(nativeRows).toEqual(legacyRows)
     expect(JSON.stringify(nativeRows)).toContain('2021旧名')
@@ -698,14 +700,17 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       operations: [{ eventId: event.id, recordId: eventBefore.record.id, enterpriseId: eventBefore.record.enterpriseId,
         expectedRevision: eventBefore.event.revision, patch: { batchSeq: (eventBefore.event.batchSeq ?? 0) + 42 } }],
     }
+    // The correction and decision plans bind the authenticated actor across transports.
+    const sourceAdmin = await signInFixtureAdmin(base)
+    const restoredAdmin = await app.signInAdmin()
     const eventRoot = '/api/roster/events/corrections/'
     const nativeEventCommand = (action: string, body: unknown) => app.request(eventRoot + action, {
-      method: 'POST', body: JSON.stringify(body),
+      method: 'POST', headers: restoredAdmin.headers, body: JSON.stringify(body),
     })
     const proof = z.object({ stage: z.string(), status: z.literal('captured'), target: z.object({ enterpriseId: z.number() }),
       assessment: z.object({ assessmentVersion: z.literal('enterprise-qualification-407-v1'), ruleVersion: z.literal('current-roster-116-v8'),
         titles: z.array(z.unknown()).length(3) }) })
-    const legacyEventPlan = await http(eventRoot + 'preflight', eventRequest)
+    const legacyEventPlan = await http(eventRoot + 'preflight', eventRequest, sourceAdmin.headers)
     const nativeEventPlanResponse = await nativeEventCommand('preflight', eventRequest)
     const nativeEventPlan = await nativeEventPlanResponse.json()
     expect(legacyEventPlan.status, JSON.stringify(legacyEventPlan.body)).toBe(200)
@@ -713,16 +718,16 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     expect(nativeEventPlan).toMatchObject({ targets: z.object({ targets: z.array(z.unknown()) }).parse(legacyEventPlan.body).targets })
     expect(nativeEventPlan.planHash).toEqual(z.object({ planHash: z.string() }).parse(legacyEventPlan.body).planHash)
     expect(proof.parse(nativeEventPlan.qualificationReadback)).toEqual(proof.parse(z.object({ qualificationReadback: z.unknown() }).parse(legacyEventPlan.body).qualificationReadback))
-    expect(await nativeTool('preflight_event_corrections', eventRequest)).toEqual({ body: nativeEventPlan, isError: false })
+    expect(await nativeTool('preflight_event_corrections', eventRequest, restoredAdmin.headers)).toEqual({ body: nativeEventPlan, isError: false })
     const eventCommand = { request: eventRequest, planHash: nativeEventPlan.planHash }
-    const legacyEventCommit = await http(eventRoot + 'commit', eventCommand)
+    const legacyEventCommit = await http(eventRoot + 'commit', eventCommand, sourceAdmin.headers)
     const responsesToEvent = await Promise.all([nativeEventCommand('commit', eventCommand), nativeEventCommand('commit', eventCommand)])
     const eventReceipts = await Promise.all(responsesToEvent.map(response => response.json()))
     expect(legacyEventCommit.status, JSON.stringify(legacyEventCommit.body)).toBe(200)
     expect(responsesToEvent.map(response => response.status), JSON.stringify(eventReceipts)).toEqual([200, 200])
     expect(eventReceipts[0]).toEqual(eventReceipts[1])
     expect(proof.parse(eventReceipts[0].qualificationReadback)).toEqual(proof.parse(z.object({ qualificationReadback: z.unknown() }).parse(legacyEventCommit.body).qualificationReadback))
-    expect(await nativeTool('commit_event_corrections', eventCommand)).toEqual({ body: eventReceipts[0], isError: false })
+    expect(await nativeTool('commit_event_corrections', eventCommand, restoredAdmin.headers)).toEqual({ body: eventReceipts[0], isError: false })
     const corrected = await (await app.request(eventPath)).json()
     expect(corrected.event).toMatchObject({ id: event.id, revision: eventBefore.event.revision + 1, batchSeq: eventRequest.operations[0]!.patch.batchSeq })
     expect(corrected.evidence).toEqual(priorNative.evidence)
@@ -730,13 +735,13 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     expect(eventAudit.rows).toEqual([expect.objectContaining({ eventId: event.id, before: priorNative.event, after: corrected.event })])
 
     const decisionRoot = '/api/roster/decision-lifecycle/'
-    const decide = (action: string, body: unknown) => app.request(decisionRoot + action, { method: 'POST', body: JSON.stringify(body) })
+    const decide = (action: string, body: unknown) => app.request(decisionRoot + action, { method: 'POST', headers: restoredAdmin.headers, body: JSON.stringify(body) })
     const migration = { ...legacyDecision, ...activeScope, expectedCurrentId: activeDecisionId, idempotencyKey: 'native-qualification-decision',
       decision: { status: 'confirmed_reason', reasonCode: 'moved_in', measureCode: 'record_moved_in', verificationStatus: 'confirmed',
         evidenceQueryId: archiveCoordinates.queryId, evidenceRelationId: archiveCoordinates.relationId, movedIn: { city: '南通' },
         currentQualification: { titleCode: scope.titleCode, validFrom: '2025-07-22T00:00:00Z', validUntil: '2028-07-22T00:00:00Z',
           basis: '合成独立资格', publicationCheck: { status: 'not_found', scope: '合成公布范围' } } } }
-    const legacyPlan = await http(decisionRoot + 'qualification-preflight', migration)
+    const legacyPlan = await http(decisionRoot + 'qualification-preflight', migration, sourceAdmin.headers)
     expect(legacyPlan.status, JSON.stringify(legacyPlan.body)).toBe(200)
     const pgPreview = await decide('qualification-preflight', migration)
     const pgPlan = await pgPreview.json()
@@ -748,7 +753,7 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     const qualificationReceipt = await decided.json()
     const commitDiagnostic = decided.ok ? undefined : JSON.stringify(qualificationReceipt) + '\n' + readFileSync(join(pgDir, 'pg.log'), 'utf8').slice(-4000)
     expect(decided.status, commitDiagnostic).toBe(200)
-    expect(await nativeTool('commit_qualification_decision', qualifiedCommand)).toEqual({ body: qualificationReceipt, isError: false })
+    expect(await nativeTool('commit_qualification_decision', qualifiedCommand, restoredAdmin.headers)).toEqual({ body: qualificationReceipt, isError: false })
     const decisionsPath = decisionRoot + 'current?' + new URLSearchParams(Object.entries(activeScope).map(([key,value]) => [key,String(value)]))
     const qualificationDecision = await (await app.request(decisionsPath)).json()
     expect(qualificationDecision).toMatchObject({ versionId: qualificationReceipt.versionId,

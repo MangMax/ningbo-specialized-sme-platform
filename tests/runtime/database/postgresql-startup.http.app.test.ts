@@ -20,9 +20,10 @@ const bin = process.env.TEST_POSTGRES_STARTUP_BIN || process.env.ROSTER_TEST_POS
 
 vi.mock('../../../server/install-application', () => ({ installApplicationServer() {} }))
 
-async function openTaskEvents(base: string) {
+async function openTaskEvents(base: string, headers: HeadersInit) {
   const controller = new AbortController()
   const response = await fetch(`${base}/api/task-center/events`, {
+    headers,
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
   })
   expect(response.status).toBe(200)
@@ -71,6 +72,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
     const logConnection = new URL(fixture.url)
     logConnection.username = 'fixture_logs'
     const apiToken = 'startup-fixture-token'
+    const headers = { authorization: `Bearer ${apiToken}` }
     const adminEmail = 'startup-admin@example.com'
     const adminPassword = 'StartupAdminPass#2026'
     const adminPasswordHash = await hashPassword(adminPassword)
@@ -151,7 +153,9 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       expect(await noJobSchema.json()).toMatchObject({ data: { code: 'postgresql_runtime_unavailable' } })
       query('ALTER TABLE business.job RENAME COLUMN offline_cancel TO cancel_requested')
       expect((await fetch(healthUrl)).status).toBe(200)
-      const { kinds } = await (await fetch(`${base}/api/jobs/kinds`)).json()
+      const kindsResponse = await fetch(`${base}/api/jobs/kinds`, { headers })
+      expect(kindsResponse.status).toBe(200)
+      const { kinds } = await kindsResponse.json()
       expect(kinds).toEqual(expect.arrayContaining([
         'render-pages', 'ocr', 'difference-snapshot', 'platform-query-batch',
         'current-roster-export', 'lead-lists-version-export',
@@ -177,7 +181,6 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         '{"attempt":1,"items":[],"completeness":"complete"}', '2026-11-20T00:00:00.000Z'),
       ('${snapshotId}', 'difference-snapshot', '{}', 'done', '{"completeness":"complete"}', '2026-11-20T00:00:00.000Z')`)
     await withApp(true, async base => {
-      const headers = { authorization: `Bearer ${apiToken}` }
       const sessionHeaders = await signInStartupAdmin(base)
       const get = async (path: string, customHeaders: Record<string, string> = headers) => {
         const response = await fetch(base + path, { headers: customHeaders })
@@ -188,7 +191,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       expect(await get('/api/settings/credentials', { cookie: sessionHeaders.cookie })).toMatchObject({
         'core.ocrToken': { configured: true, source: 'saved', masked: 'fix********ial' },
       })
-      expect(await get('/api/logs/policy')).toMatchObject({ retentionDays: 30, maxBytes: 1048576 })
+      expect(await get('/api/logs/policy', { cookie: sessionHeaders.cookie })).toMatchObject({ retentionDays: 30, maxBytes: 1048576 })
       expect(await get('/api/scheduled-tasks')).toMatchObject({
         enabled: false,
         items: expect.arrayContaining([expect.objectContaining({ id: 'roster_export_cleanup', nextRunAt: null })]),
@@ -246,15 +249,15 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
     const changed = 'event: changed\ndata:'
     const update = `UPDATE business.job SET progress = '{"done":4,"total":8}' WHERE id = '${id}'`
     await withApp(true, async base => {
-      const first = await openTaskEvents(base)
-      const second = await openTaskEvents(base)
+      const first = await openTaskEvents(base, headers)
+      const second = await openTaskEvents(base, headers)
       try {
         expect(await first.nextFrame()).toBe(ready)
         expect(await second.nextFrame()).toBe(ready)
         expect(listeners()).toHaveLength(1)
         first.close()
         await withApp(true, async otherBase => {
-          const other = await openTaskEvents(otherBase)
+          const other = await openTaskEvents(otherBase, headers)
           try {
             expect(await other.nextFrame()).toBe(ready)
             expect(listeners()).toHaveLength(2)
@@ -274,7 +277,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
             expect(await next).toBe(changed)
             expect(await other.nextFrame()).toBe(changed)
             for (const endpoint of [base, otherBase]) {
-              const response = await fetch(`${endpoint}/api/task-center/${id}`)
+              const response = await fetch(`${endpoint}/api/task-center/${id}`, { headers })
               expect(await response.json()).toMatchObject({ progress: { done: 4, total: 8 } })
             }
 
@@ -292,7 +295,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       }
 
       query('DROP TRIGGER task_center_changed ON business.job')
-      const unavailable = await openTaskEvents(base)
+      const unavailable = await openTaskEvents(base, headers)
       try {
         expect(await unavailable.nextFrame()).toBeNull()
       } finally {
@@ -301,15 +304,15 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
 
       fixture.psql(['-f', 'db/postgresql/job-notifications.sql'])
       query(`UPDATE business.job SET progress = '{"done":5,"total":8}' WHERE id = '${id}'`)
-      const reconnected = await openTaskEvents(base)
+      const reconnected = await openTaskEvents(base, headers)
       expect(await reconnected.nextFrame()).toBe(ready)
-      const snapshot = await fetch(`${base}/api/task-center/${id}`)
+      const snapshot = await fetch(`${base}/api/task-center/${id}`, { headers })
       expect(await snapshot.json()).toMatchObject({ progress: { done: 5, total: 8 } })
       expect(await reconnected.nextFrame()).toBe(': heartbeat')
       reconnected.close()
       await expect.poll(listeners).toEqual([])
 
-      const openAtShutdown = await openTaskEvents(base)
+      const openAtShutdown = await openTaskEvents(base, headers)
       expect(await openAtShutdown.nextFrame()).toBe(ready)
     })
     await expect.poll(listeners).toEqual([])
