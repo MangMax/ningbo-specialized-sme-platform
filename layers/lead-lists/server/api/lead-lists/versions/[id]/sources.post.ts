@@ -1,5 +1,3 @@
-import { sameOriginBrowserAccess } from '#core/server/utils/browser-page-access'
-import { requireApiToken } from '#core/server/utils/api-guard'
 import { appendInput, leadListId } from '../../../../../lib/contracts'
 import { appendPostgresLeadSources, usePostgresLeadWriteDb } from '../../../../utils/postgres-versions'
 
@@ -16,7 +14,6 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  if (!sameOriginBrowserAccess(event, 'x-lead-list-browser')) requireApiToken(event)
   const id = leadListId.safeParse(Number(getRouterParam(event, 'id')))
   const parsed = appendInput.safeParse(await readBody(event))
   if (!id.success || !parsed.success) throw createError({ statusCode: 400, message: '追加原件资料有误', data: parsed.error?.issues })

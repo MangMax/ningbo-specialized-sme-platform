@@ -7,12 +7,12 @@ import { usePostgresRosterDb } from './postgres-roster-db'
 
 const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
 type Input = { action: 'preflight' | 'commit'; method: string; headers?: Record<string, string | undefined>; body?: unknown }
-type Context = { apiToken?: string | null; filesDir?: string }
+type Context = { apiToken?: string | null; authorized?: boolean; filesDir?: string }
 export async function handlePostgresEvidenceCorrectionWrite(input: Input, context: Context) {
   const error = (status: number, code: string, message: string) => ({ status, headers, body: { error: { code, message } } })
   const ok = (body: object) => ({ status: 200, headers, body: { ...body } })
   if (input.method !== 'POST') return error(405, 'method_not_allowed', 'Method not allowed')
-  if (!authorizeRosterWrite({ headers: input.headers ?? {} }, context.apiToken).ok) return error(401, 'unauthorized', 'Configured token required')
+  if (!context.authorized && !authorizeRosterWrite({ headers: input.headers ?? {} }, context.apiToken).ok) return error(401, 'unauthorized', 'Configured token required')
   try {
     if (input.action === 'preflight') {
       const parsed = evidenceCorrectionRequestSchema.safeParse(input.body)

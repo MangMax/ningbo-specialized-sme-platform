@@ -8,10 +8,10 @@ import { runPostgresSerializableTransaction } from './postgres-serializable-tran
 import { usePostgresRosterDb } from './postgres-roster-db'
 
 export async function handlePostgresEventCorrectionWrite(action: 'preflight' | 'commit', input: {
-  method: string; body: unknown; headers?: Record<string, string | undefined>; apiToken?: string | null
+  method: string; body: unknown; headers?: Record<string, string | undefined>; apiToken?: string | null; authorized?: boolean
 }) {
   const fail = (status: number, code: string, message: string) => ({ status, body: { error: { code, message } } })
-  if (!resolveApiAuth({ given: readApiToken(input.headers), configured: input.apiToken }).writeAuthorized) return fail(401, 'unauthorized', 'Configured API token required')
+  if (!input.authorized && !resolveApiAuth({ given: readApiToken(input.headers), configured: input.apiToken }).writeAuthorized) return fail(401, 'unauthorized', 'Configured API token required')
   if (input.method !== 'POST') return fail(405, 'method_not_allowed', 'Method not allowed')
   try {
     const command = parseEventCorrectionWrite(action, input.body)

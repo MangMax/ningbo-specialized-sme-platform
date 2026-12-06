@@ -5,7 +5,7 @@ import { qualificationExportFixture } from '../../roster/current-export/fixtures
 const app = qualificationExportFixture()
 const endpoint = '/api/economic-indicators/panorama'
 const scope = { year: 2024, basis: '年度实绩' }
-const query = (parameters = {}) => fetch(app.url(endpoint + '?' + new URLSearchParams({ year: '2024', basis: scope.basis, ...parameters })))
+const query = (parameters = {}) => fetch(app.url(endpoint + '?' + new URLSearchParams({ year: '2024', basis: scope.basis, ...parameters })), { headers: app.headers })
 async function post(path: string, body: object) {
   const response = await fetch(app.url('/api/economic-indicators/' + path), { method: 'POST', headers: app.headers, body: JSON.stringify(body) })
   expect(response.status, await response.clone().text()).toBe(201)
@@ -56,7 +56,7 @@ it('filters annual revenue across the entire district before ranking tied and mi
   const params = new URLSearchParams({ year: '2024', basis: scope.basis, ...applied, sort,
     columns: 'revenue,name' })
   const exportUrl = () => app.url(endpoint + '-export?' + params)
-  const response = await fetch(exportUrl())
+  const response = await fetch(exportUrl(), { headers: app.headers })
   expect(response.status).toBe(200)
   expect(response.headers.get('content-disposition')).toContain('attachment')
   const book = new ExcelJS.Workbook()
@@ -72,7 +72,7 @@ it('filters annual revenue across the entire district before ranking tied and mi
   expect(rows[3]![4]).toContain('2025 万元（预测）')
   for (const invalid of ['name,name', 'titles', 'unknown', '']) {
     params.set('columns', invalid)
-    expect((await fetch(exportUrl())).status).toBe(400)
+    expect((await fetch(exportUrl(), { headers: app.headers })).status).toBe(400)
   }
   expect(await read({ district: '海曙区' })).toMatchObject({ total: 0, uncertain: 0 })
   expect(await read({ basis: '快报' })).toMatchObject({ total: 0 })
@@ -83,7 +83,7 @@ it('filters annual revenue across the entire district before ranking tied and mi
   expect(all.rows.find((row: { id: number }) => row.id === a)).toMatchObject({ indicators: { revenue: { valueId: changed.valueId, amount: '0' } } })
   expect(all.rows.find((row: { id: number }) => row.id === e).indicators.rdExpense).toBeUndefined()
   const trace = await (await fetch(app.url('/api/economic-indicators/provenance?' + new URLSearchParams({
-    year: '2024', basis: scope.basis, metric: 'revenue', enterpriseId: String(a) })))).json()
+    year: '2024', basis: scope.basis, metric: 'revenue', enterpriseId: String(a) })), { headers: app.headers })).json()
   expect(trace.history.map((h: {valueId: number}) => h.valueId)).toEqual([changed.valueId, initial.valueId])
 })
 
@@ -147,7 +147,7 @@ it('applies typed and/or rules before pagination and workbook export', async () 
   expect(any.total).toBe(3)
   expect(any.rows[0].name).toBe('丁厂')
   const params = new URLSearchParams({ year: '2024', basis: scope.basis, columns: 'name', filter: filter('any') })
-  const res = await fetch(app.url(endpoint + '-export?' + params))
+  const res = await fetch(app.url(endpoint + '-export?' + params), { headers: app.headers })
   expect(res.status).toBe(200)
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(await res.arrayBuffer())
@@ -175,7 +175,7 @@ it('evaluates grouped arithmetic, missing operands and zero divisors before pagi
     expect((await query({ filter: filter(invalid) })).status).toBe(400)
   }
   const params = new URLSearchParams({ year: '2024', basis: scope.basis, columns: 'name', filter: filter(expression) })
-  const download = await fetch(app.url(endpoint + '-export?' + params))
+  const download = await fetch(app.url(endpoint + '-export?' + params), { headers: app.headers })
   expect(download.status).toBe(200)
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(await download.arrayBuffer())
@@ -202,7 +202,7 @@ it('combines nested field groups and formulas before pagination and full export'
   expect(await response.json()).toMatchObject({ total: 2, rows: [{ name: '嵌套组丁' }] })
 
   const params = new URLSearchParams({ year: '2024', basis: scope.basis, columns: 'name', filter, sort: 'revenue@0:asc' })
-  const download = await fetch(app.url(endpoint + '-export?' + params))
+  const download = await fetch(app.url(endpoint + '-export?' + params), { headers: app.headers })
   expect(download.status).toBe(200)
   const book = new ExcelJS.Workbook()
   await book.xlsx.load(await download.arrayBuffer())

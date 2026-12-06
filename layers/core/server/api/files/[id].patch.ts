@@ -1,7 +1,7 @@
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { requestLogContext } from '../../../lib/logging'
-import { requireApiToken } from '../../utils/api-guard'
+import { getEventAuthPrincipal, injectTextActor } from '../../utils/auth-principal'
 import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
@@ -97,9 +97,10 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  const body = await readBody(event)
+  const rawBody = await readBody(event)
   setHeader(event, 'cache-control', 'no-store')
-  if (hasFileMaintenanceControls(body)) requireApiToken(event)
+  const principal = getEventAuthPrincipal(event)
+  const body = hasFileMaintenanceControls(rawBody) ? injectTextActor(rawBody, principal) : rawBody
   const pg = usePostgresFileDb()
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })

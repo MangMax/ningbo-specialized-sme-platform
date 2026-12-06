@@ -4,10 +4,13 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { defaultKeyHasher } from '@better-auth/api-key'
+import { hashPassword } from 'better-auth/crypto'
 import pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { expect, it, vi } from 'vitest'
+import { AUTH_API_KEY_PRESETS } from '../../../layers/core/server/utils/auth-contract'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import coreManifest from '../../../layers/core/lib/core/manifest'
@@ -68,6 +71,36 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
     const logConnection = new URL(fixture.url)
     logConnection.username = 'fixture_logs'
     const apiToken = 'startup-fixture-token'
+    const adminEmail = 'startup-admin@example.com'
+    const adminPassword = 'StartupAdminPass#2026'
+    const adminPasswordHash = await hashPassword(adminPassword)
+    const apiKeyHash = await defaultKeyHasher(apiToken)
+    const restPermissions = JSON.stringify(AUTH_API_KEY_PRESETS.rest_automation.permissions)
+    query(`
+      INSERT INTO business.auth_user (id, name, email, email_verified, created_at, updated_at, role, banned)
+      VALUES ('startup-admin-u1', 'Startup Admin', '${adminEmail}', true, now(), now(), 'admin', false);
+      INSERT INTO business.auth_account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+      VALUES ('startup-admin-a1', 'startup-admin-u1', 'credential', 'startup-admin-u1', '${adminPasswordHash.replaceAll("'", "''")}', now(), now());
+      INSERT INTO business.auth_api_key (
+        id, config_id, name, start, reference_id, prefix, key,
+        enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
+        created_at, updated_at, permissions
+      )
+      VALUES (
+        'startup-admin-k1', 'default', 'startup-rest', 'startu', 'startup-admin-u1', 'nbrest_', '${apiKeyHash.replaceAll("'", "''")}',
+        true, false, 60000, 60000, 0, now(), now(), '${restPermissions.replaceAll("'", "''")}'
+      );
+    `)
+    async function signInStartupAdmin(base: string) {
+      const res = await fetch(`${base}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: base },
+        body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+      })
+      expect(res.status).toBe(200)
+      const cookie = res.headers.getSetCookie().map(c => c.split(';', 1)[0]!).join('; ')
+      return { cookie, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
+    }
     async function withApp(readOnly: boolean, checks: (base: string) => Promise<void>) {
       const port = await reserveLoopbackPort()
       const child = spawnCompiledApp(port, {
@@ -77,6 +110,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
           CI: undefined, TEST: undefined,
           NUXT_DB_READONLY: readOnly ? '1' : '0',
           NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
+          NUXT_POSTGRES_AUTH_URL: fixture.url,
           NUXT_POSTGRES_LOG_URL: readOnly ? logConnection.href : undefined,
           NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'),
           NUXT_FILES_DIR: join(dir, 'files'),
@@ -104,14 +138,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
 
     await withApp(false, async base => {
       const healthUrl = `${base}/api/health`
-      expect(await (await fetch(healthUrl)).json()).toEqual({
-        titles: [
-          { code: 'little_giant', nameZh: '专精特新“小巨人”', level: 'national', rank: 1 },
-          { code: 'specialized_sme', nameZh: '专精特新中小企业', level: 'municipal', rank: 2 },
-          { code: 'innovative_sme', nameZh: '创新型中小企业', level: 'municipal', rank: 3 },
-        ],
-        recordCount: 1,
-      })
+      expect(await (await fetch(healthUrl)).json()).toEqual({ ok: true, status: 'ok' })
       query('ALTER TABLE runtime_logs.log_policy RENAME TO offline_policy')
       const unavailable = await fetch(healthUrl, { headers: { accept: 'application/json' } })
       expect(unavailable.status).toBe(503)
@@ -129,9 +156,10 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         'render-pages', 'ocr', 'difference-snapshot', 'platform-query-batch',
         'current-roster-export', 'lead-lists-version-export',
       ].map(kind => expect.objectContaining({ kind, status: 'ready' }))))
+      const sessionHeaders = await signInStartupAdmin(base)
       const credentials = await fetch(`${base}/api/settings/credentials`, {
         method: 'PATCH',
-        headers: { authorization: `Bearer ${apiToken}`, 'content-type': 'application/json' },
+        headers: sessionHeaders,
         body: JSON.stringify({ 'core.ocrToken': 'fixture-ocr-credential' }),
       })
       expect(credentials.status).toBe(200)
@@ -150,13 +178,14 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       ('${snapshotId}', 'difference-snapshot', '{}', 'done', '{"completeness":"complete"}', '2026-11-20T00:00:00.000Z')`)
     await withApp(true, async base => {
       const headers = { authorization: `Bearer ${apiToken}` }
-      const get = async (path: string) => {
-        const response = await fetch(base + path, { headers })
+      const sessionHeaders = await signInStartupAdmin(base)
+      const get = async (path: string, customHeaders: Record<string, string> = headers) => {
+        const response = await fetch(base + path, { headers: customHeaders })
         expect(response.status, path).toBe(200)
         return response.json()
       }
       expect(await get('/api/jobs?view=summary')).toMatchObject({ total: 3 })
-      expect(await get('/api/settings/credentials')).toMatchObject({
+      expect(await get('/api/settings/credentials', { cookie: sessionHeaders.cookie })).toMatchObject({
         'core.ocrToken': { configured: true, source: 'saved', masked: 'fix********ial' },
       })
       expect(await get('/api/logs/policy')).toMatchObject({ retentionDays: 30, maxBytes: 1048576 })

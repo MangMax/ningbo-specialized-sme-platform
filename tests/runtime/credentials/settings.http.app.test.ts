@@ -8,11 +8,17 @@ it('returns raw values only for registered credential keys over compiled HTTP', 
   const dir = await mkdtemp(join(tmpdir(), 'settings-compiled-'))
   const app = nativeAppAdapter({ dir, token: 'synthetic-settings-api' })
   const route = '/api/settings/credentials'
-  const request = (method: string, path: string, body: object) => fetch(app.url(path), {
-    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  })
   try {
     await app.start()
+    // Anonymous and API key access are rejected on credentials endpoints (session-only).
+    expect((await fetch(app.url(route))).status).toBe(401)
+    expect((await app.request(route)).status).toBe(403)
+    expect((await app.request(`${route}/core.ocrToken/reveal`, { method: 'POST', body: '{}' })).status).toBe(403)
+
+    const session = await app.signInAdmin()
+    const request = (method: string, path: string, body: object) => fetch(app.url(path), {
+      method, headers: session.headers, body: JSON.stringify(body),
+    })
     const saved = await request('PATCH', route, { 'core.ocrToken': 'synthetic-settings-ocr' })
     expect(saved.status).toBe(200)
     expect(JSON.stringify(await saved.json())).not.toContain('synthetic-settings-ocr')

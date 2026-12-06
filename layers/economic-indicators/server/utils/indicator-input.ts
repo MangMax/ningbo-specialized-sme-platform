@@ -4,8 +4,6 @@ import { label, reported } from '../../lib/reported-value'
 import { metrics } from '../../lib/metrics'
 import { createError, type H3Event } from 'h3'
 import { z } from 'zod'
-import { sameOriginBrowserAccess } from '#core/server/utils/browser-page-access'
-import { requireApiToken } from '#core/server/utils/api-guard'
 
 const id = z.number().int().positive().safe()
 const scope = z.strictObject({ enterpriseId: id, metric: z.enum(metrics), year: z.number().int().min(1000).max(9999), basis: label })
@@ -32,7 +30,6 @@ export function indicatorInput<T>(schema: z.ZodType<T>, input: unknown) {
   return parsed.data
 }
 
-export function authorizeIndicatorWrite(event: H3Event) {
-  if (!sameOriginBrowserAccess(event, 'x-economic-indicators-browser')) requireApiToken(event)
+export function authorizeIndicatorWrite(_event: H3Event) {
   if (process.env.NUXT_DB_READONLY === '1') throw createError({ statusCode: 503, message: '经济指标处于只读模式。' })
 }

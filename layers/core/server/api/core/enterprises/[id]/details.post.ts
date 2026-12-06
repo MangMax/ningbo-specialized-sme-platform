@@ -1,6 +1,4 @@
 import { saveEnterpriseDetails } from '../../../../utils/enterprise-directory-postgres-write'
-import { requireApiToken } from '../../../../utils/api-guard'
-import { sameOriginBrowserAccess } from '../../../../utils/browser-page-access'
 import { directoryInput, directoryResult, usePostgresDirectoryWriteDb, enterpriseId } from '../../../../utils/enterprise-directory-route'
 import { enterpriseDetailsSchema } from '../../../../utils/enterprise-contract'
 
@@ -20,7 +18,6 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  if (!sameOriginBrowserAccess(event, 'x-enterprise-library-browser')) requireApiToken(event)
   const id = directoryInput(enterpriseId, getRouterParam(event, 'id'))
   const input = directoryInput(enterpriseDetailsSchema, await readBody(event))
   return directoryResult(() => {

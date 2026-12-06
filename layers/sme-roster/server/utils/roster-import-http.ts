@@ -46,17 +46,19 @@ export function authorizeRosterWrite(
   }
 }
 
-export type ImportContext = { apiToken: string | null | undefined; filesDir?: string; logContext?: LogContext }
+export type ImportContext = { apiToken: string | null | undefined; authorized?: boolean; filesDir?: string; logContext?: LogContext }
 
 export async function handlePostgresRosterImportRequest(action: RosterImportAction, request: RosterHttpRequest, deps: ImportContext): Promise<RosterHttpResponse> {
   if (request.method !== 'POST') {
     return json(405, { message: `本端点是 POST：/api/roster/import/${action}` })
   }
 
-  const auth = authorizeRosterWrite(request, deps.apiToken)
-  if (!auth.ok) {
-    appLog({ module: 'sme-roster', source: 'import', operation: `import.submission.${action}`, outcome: 'denied', errorCode: 'unauthorized' }, deps.logContext)
-    return { status: auth.status, headers: auth.headers, body: auth.body }
+  if (!deps.authorized) {
+    const auth = authorizeRosterWrite(request, deps.apiToken)
+    if (!auth.ok) {
+      appLog({ module: 'sme-roster', source: 'import', operation: `import.submission.${action}`, outcome: 'denied', errorCode: 'unauthorized' }, deps.logContext)
+      return { status: auth.status, headers: auth.headers, body: auth.body }
+    }
   }
 
   const validated = validateNativeImportRequest(request.body)

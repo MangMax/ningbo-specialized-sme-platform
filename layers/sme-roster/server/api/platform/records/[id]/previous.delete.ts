@@ -1,6 +1,5 @@
 import { appLog, requestLogContext } from '../../../../../../core/lib/logging'
 import { usePostgresDirectoryDb } from '../../../../../../../db/postgresql/client'
-import { requireApiToken } from '../../../../../../core/server/utils/api-guard'
 import { prunePostgresPlatformCaptures } from '../../../../utils/platform-capture-retention-postgres'
 
 defineRouteMeta({ openAPI: {
@@ -11,7 +10,6 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  requireApiToken(event)
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id < 1) throw createError({ statusCode: 400, statusMessage: 'Invalid platform record ID' })
   if (process.env.NUXT_DB_READONLY === '1') throw createError({ statusCode: 403, statusMessage: 'Database is read-only' })

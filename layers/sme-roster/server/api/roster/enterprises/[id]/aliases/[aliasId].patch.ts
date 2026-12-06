@@ -1,7 +1,7 @@
 import { usePostgresDirectoryDb } from '../../../../../../../../db/postgresql/client'
 import { maintainPostgresEnterpriseAlias } from '../../../../../utils/alias-maintenance-postgres'
 import { semanticRouteHandler } from '../../../../../../../core/server/utils/core-route'
-import { requireApiToken } from '../../../../../../../core/server/utils/api-guard'
+import { getEventAuthPrincipal, injectTextActor } from '../../../../../../../core/server/utils/auth-principal'
 
 defineRouteMeta({ openAPI: {
   tags: ['企业别名维护'], summary: '显式确认、更正或撤回企业别名',
@@ -38,7 +38,7 @@ defineRouteMeta({ openAPI: {
 } })
 export default semanticRouteHandler('maintenance.alias.patch', async event => {
   setHeader(event, 'cache-control', 'no-store')
-  requireApiToken(event)
   const pg = usePostgresDirectoryDb()
-  return maintainPostgresEnterpriseAlias(pg, getRouterParam(event, 'id'), getRouterParam(event, 'aliasId'), await readBody(event))
+  const body = injectTextActor(await readBody(event), getEventAuthPrincipal(event))
+  return maintainPostgresEnterpriseAlias(pg, getRouterParam(event, 'id'), getRouterParam(event, 'aliasId'), body)
 })
