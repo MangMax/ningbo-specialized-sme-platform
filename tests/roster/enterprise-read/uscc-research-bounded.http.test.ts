@@ -46,7 +46,7 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   observeDriver()
   db = usePostgresDirectoryDb()
-  server = await startPostgresImportHttp(dir, token)
+  server = await startPostgresImportHttp(dir, token, postgres.url)
   const client = createReviewedPostgresImportClient({ baseUrl: server.baseUrl, token }, db)
   const result = await client.commit({ idempotencyKey: 'synthetic-131-targets', sourceKind: 'announcement', sourceIdentity: 'synthetic/131', payload: {
     announcement: { sourceDocument: { source: 'jxj', title: 'Synthetic announcement' }, records: [
@@ -56,7 +56,7 @@ beforeAll(async () => {
     ] },
   } })
   expect(result, JSON.stringify(result)).toMatchObject({ status: 'committed', summary: { failed: 0 } })
-  const res = await fetch(server.baseUrl + '/api/roster/uscc-research?q=' + encodeURIComponent(name))
+  const res = await server.request('/api/roster/uscc-research?q=' + encodeURIComponent(name))
   const target = await res.json()
   expect(res.status, JSON.stringify(target)).toBe(200)
   targetId = target.checklist.rows[0].enterpriseId
@@ -89,7 +89,7 @@ async function research(method: 'GET' | 'POST', extra = {}) {
   bytes = 0; statements = 0; measuring = true
   const start = performance.now()
   try {
-    const response = await fetch(server.baseUrl + '/api/roster/uscc-research' + (method === 'GET' ? '?q=' + encodeURIComponent(name) + '&pageSize=1' : ''), method === 'POST' ? { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: name, pageSize: 1, enterpriseIds: [targetId], ...extra }) } : {})
+    const response = await server.request('/api/roster/uscc-research' + (method === 'GET' ? '?q=' + encodeURIComponent(name) + '&pageSize=1' : ''), method === 'POST' ? { method, body: JSON.stringify({ q: name, pageSize: 1, enterpriseIds: [targetId], ...extra }) } : {})
     expect(response.status).toBe(200)
     expect(statements).toBeGreaterThan(0)
     expect(bytes).toBeGreaterThan(0)
@@ -150,7 +150,7 @@ it('GET batches evidence and holder lookup for many targets sharing a candidate 
   bytes = 0; statements = 0; measuring = true
   let result
   try {
-    const response = await fetch(server.baseUrl + '/api/roster/uscc-research?q=' + encodeURIComponent('批量') + '&pageSize=1')
+    const response = await server.request('/api/roster/uscc-research?q=' + encodeURIComponent('批量') + '&pageSize=1')
     expect(response.status).toBe(200)
     result = await response.json()
   } finally { measuring = false }
@@ -187,7 +187,7 @@ it('GET keeps confirmed-alias filters current membership multiple titles and sam
     expect(snapshot).toMatchObject({ status: 'committed', summary: { failed: 0 } })
   }
   const read = async (query: string) => {
-    const response = await fetch(server.baseUrl + '/api/roster/uscc-research?' + query)
+    const response = await server.request('/api/roster/uscc-research?' + query)
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -202,6 +202,6 @@ it('GET keeps confirmed-alias filters current membership multiple titles and sam
 })
 
 it('GET and POST retain invalid-input HTTP errors', async () => {
-  expect((await fetch(server.baseUrl + '/api/roster/uscc-research?title=unknown')).status).toBe(400)
-  expect((await fetch(server.baseUrl + '/api/roster/uscc-research', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ claims: {} }) })).status).toBe(400)
+  expect((await server.request('/api/roster/uscc-research?title=unknown')).status).toBe(400)
+  expect((await server.request('/api/roster/uscc-research', { method: 'POST', body: JSON.stringify({ claims: {} }) })).status).toBe(400)
 })

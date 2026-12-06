@@ -2,16 +2,24 @@ import { createServer } from 'node:http'
 import * as h3 from 'h3'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { vi } from 'vitest'
+import { closePostgresAuthDb, usePostgresAuthDb } from '../../../../db/postgresql/auth-client'
+import restAuth from '../../../../layers/core/server/middleware/00-rest-auth'
+import { createStandaloneBetterAuth } from '../../../../layers/core/server/utils/auth-options'
+import { registerFixtureAdmin } from '../../../support/admin-auth'
 import { createRosterImportClient, type RosterImportClientOptions, type RosterImportRequest } from '../../../../layers/sme-roster/lib/roster-import-client'
 import { reviewPostgresFixtureRows } from '../../imports/fixtures/reviewed-announcement-postgres'
 
 /** Mount the same import and enterprise research routes used by Nitro. */
-export async function startPostgresImportHttp(dir: string, token: string) {
+export async function startPostgresImportHttp(dir: string, token: string, postgresUrl: string) {
   const { createError, defineEventHandler, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } = h3
   for (const [name, fn] of Object.entries({ createError, defineEventHandler, getQuery, getRouterParam, readBody, setHeader, setResponseStatus })) {
     vi.stubGlobal(name, fn)
   }
-  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir, apiToken: token }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir }))
+  vi.stubEnv('NUXT_POSTGRES_AUTH_URL', postgresUrl)
+  await registerFixtureAdmin(usePostgresAuthDb().$client, token)
+  const auth = createStandaloneBetterAuth({ secret: 'synthetic-roster-import-signing-secret' })
+  vi.stubGlobal('ensureServerAuth', () => auth)
   const preflight = (await import('../../../../layers/sme-roster/server/api/roster/import/preflight.post')).default
   const duplicate = (await import('../../../../layers/sme-roster/server/api/roster/import/duplicate-candidates.get')).default
   const commit = (await import('../../../../layers/sme-roster/server/api/roster/import/commit.post')).default
@@ -27,11 +35,18 @@ export async function startPostgresImportHttp(dir: string, token: string) {
    .post('/api/roster/import/intake/:id/supplement', supplement)
    .get('/api/roster/uscc-research', researchGet)
    .post('/api/roster/uscc-research', researchPost)
-  const server = createServer(h3.toNodeListener(h3.createApp().use(router)))
+  const server = createServer(h3.toNodeListener(h3.createApp().use(restAuth).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port
   return {
-    baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
-    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    baseUrl,
+    request: (path: string, init?: Pick<RequestInit, 'method' | 'body'>) => fetch(baseUrl + path, {
+      ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    }),
+    async close() {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+      await closePostgresAuthDb()
+    },
   }
 }
 

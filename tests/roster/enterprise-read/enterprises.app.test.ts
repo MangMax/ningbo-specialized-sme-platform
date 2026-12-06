@@ -382,7 +382,7 @@ beforeAll(async () => {
   const qApply = await query('apply_list', REGRESSION_USCC, '', 'success', '2026-10-15T17:11:21.514Z', null, [{ sequenceNo: 1, ...{ relationKey: 'SQ332025060392166', enterpriseId: e7289, usccRaw: REGRESSION_USCC, nameRaw: '宁波上航测绘股份有限公司', rawFields: { id: 'SQ332025060392166', qymc: '宁波上航测绘股份有限公司', tyshxydm: REGRESSION_USCC }, year: 2025 } }, { sequenceNo: 2, ...{ relationKey: 'SQ332022062212391', enterpriseId: e7289, usccRaw: REGRESSION_USCC, nameRaw: '宁波上航测绘有限公司', rawFields: { id: 'SQ332022062212391', qymc: '宁波上航测绘有限公司', tyshxydm: REGRESSION_USCC }, year: 2022 } }])
 
   // —— 归并走**真实 HTTP API**(不是测试自己改库) ——
-  api = await startPostgresImportHttp(dir, TOKEN)
+  api = await startPostgresImportHttp(dir, TOKEN, postgres.url)
   const client = createRosterImportClient({ baseUrl: api.baseUrl, token: TOKEN })
   const oldNameRelation = (await readPostgresPlatformQueries(db, { pageSize: 200 })).rows.flatMap(item => item.relations.map(row => ({ ...row, queryId: item.query.id })))
     .find((r) => r.queryId === q3 && r.nameRaw === '宁波上航测绘有限公司')!

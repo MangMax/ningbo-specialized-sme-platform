@@ -55,7 +55,7 @@ beforeAll(async () => {
   const [before] = await db.insert(record).values({ enterpriseId: existing, source: 'jxj', titleCode: 'specialized_sme', nameRaw: name }).returning()
   const [award] = await db.insert(recordEvent).values({ recordId: before!.id, eventType: 'award', year: 2022, decidedYear: 2022 }).returning()
   await db.insert(recordEvidence).values({ recordEventId: award!.id, sourceFile: 'synthetic/announcement.pdf', listNo: 74, page: 74 })
-  server = await startPostgresImportHttp(dir, token)
+  server = await startPostgresImportHttp(dir, token, postgres.url)
 }, 60_000)
 
 afterAll(async () => {
@@ -71,7 +71,7 @@ it('requires evidence before merging same-name subjects and preserves both annou
   const client = createRosterImportClient({ baseUrl: server!.baseUrl, token })
   const report = async (): Promise<DuplicateMergeReport> => {
     const query = new URLSearchParams({ batchKey: request.idempotencyKey })
-    const response = await fetch(server!.baseUrl + '/api/roster/import/duplicate-candidates?' + query)
+    const response = await server!.request('/api/roster/import/duplicate-candidates?' + query)
     expect(response.status, await response.clone().text()).toBe(200)
     return response.json()
   }
