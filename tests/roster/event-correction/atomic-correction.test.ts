@@ -1,3 +1,5 @@
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
+import { fixtureSessionActor } from '../../support/admin-auth'
 import { singlePostgresFixtureRow, useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { failEventUpdate } from './fixtures/postgres'
@@ -29,22 +31,22 @@ async function fixture(awardYear = 2021, titleCode = 'specialized_sme') {
   await db.insert(schema.storedFile).values({ relPath: 'synthetic/notice.pdf', filename: 'notice.pdf', ext: 'pdf', bytes: 123n, sha256: 'synthetic-sha', createdAt: '2026-10-19' })
   const evidence = singlePostgresFixtureRow(await db.insert(schema.recordEvidence).values({ recordEventId: event.id, sourceFile: 'synthetic/notice.pdf', attachment: '附件一', listNo: 7, page: 2 }).returning())
   vi.stubGlobal('defineEventHandler', defineEventHandler)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'test-api' }))
+  const { middleware, cookie } = await fixtureRestSession()
   const { eventCorrectionRoute } = await import('../../../layers/sme-roster/server/utils/roster-event-correction-route')
   const app = createApp(), router = createRouter()
   router.post('/api/roster/events/corrections/preflight', eventCorrectionRoute('preflight'))
   router.post('/api/roster/events/corrections/commit', eventCorrectionRoute('commit'))
   router.get('/api/roster/events/:id/audit', eventCorrectionRoute('audit'))
   router.get('/api/roster/events/:id', eventCorrectionRoute('get'))
-  app.use(router)
+  app.use(middleware).use(router)
   const listener = createServer(toNodeListener(app))
   await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`
-  const rawPost = async (path: string, body: unknown) => { const r = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer test-api' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() } }
+  const headers = { cookie, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
   const request = (key = 'correct-1', patch: Record<string, unknown> = { year: 2022, decidedYear: 2022 }) => ({ idempotencyKey: key, sourceIdentity: 'synthetic:notice-review', actor: { type: 'agent', id: 'test' }, basis: 'Verified original announcement row', operations: [{ eventId: event.id, recordId: record.id, enterpriseId: enterprise.id, expectedRevision: 1, patch }] })
-  const read = async (path = `/api/roster/events/${event.id}`) => { const r = await fetch(base + path); return { status: r.status, body: await r.json(), headers: r.headers } }
-  const post = async (action: string, body: unknown, token: string | null = 'test-api') => { const r = await fetch(base + '/api/roster/events/corrections/' + action, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, body: await r.json(), headers: r.headers } }
-  return { db, event, evidence, record, enterprise, request, read, post, rawPost, close: async () => { await new Promise<void>(resolve => listener.close(() => resolve())) } }
+  const read = async (path = `/api/roster/events/${event.id}`) => { const r = await fetch(base + path, { headers }); return { status: r.status, body: await r.json(), headers: r.headers } }
+  const post = async (action: string, body: unknown, authenticated = true) => { const r = await fetch(base + '/api/roster/events/corrections/' + action, { method: 'POST', headers: authenticated ? headers : { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) }); return { status: r.status, body: await r.json(), headers: r.headers } }
+  return { db, event, evidence, record, enterprise, request, read, post, close: async () => { await new Promise<void>(resolve => listener.close(() => resolve())) } }
 }
 
 it('corrects the exact official event in place and replays the receipt with preserved evidence and audit', async () => {
@@ -73,7 +75,7 @@ it('corrects the exact official event in place and replays the receipt with pres
       ...receipt.body, impact: { corrected: 1, requiresRevalidation: 2 },
     })
     expect((await f.read()).body).toMatchObject({ event: { id: f.event.id, recordId: f.record.id, revision: 2, year: 2022, decidedYear: 2022, sortKey: 2022 }, record: { id: f.record.id, enterpriseId: f.enterprise.id }, evidence: [f.evidence], lifecycle: { firstRecognitionYear: 2022, dueYear: 2025 } })
-    expect((await f.read(`/api/roster/events/${f.event.id}/audit?pageSize=1`)).body).toMatchObject({ total: 1, rows: [{ before: { year: 2021 }, after: { year: 2022 }, actorId: 'test', basis: request.basis, sourceIdentity: request.sourceIdentity, evidence: [f.evidence] }] })
+    expect((await f.read(`/api/roster/events/${f.event.id}/audit?pageSize=1`)).body).toMatchObject({ total: 1, rows: [{ before: { year: 2021 }, after: { year: 2022 }, actorId: fixtureSessionActor.id, actorType: fixtureSessionActor.type, basis: request.basis, sourceIdentity: request.sourceIdentity, evidence: [f.evidence] }] })
   } finally { await f.close() }
 })
 
@@ -205,7 +207,7 @@ it('rejects unauthorized, malformed, non-whitelist and inconsistent corrections 
   const f = await fixture()
   try {
     const before = (await f.read()).body
-    expect((await f.post('preflight', f.request(), null)).status).toBe(401)
+    expect((await f.post('preflight', f.request(), false)).status).toBe(401)
     expect((await f.post('preflight', '{"basis":')).body).toEqual({ error: { code: 'invalid_request', message: 'Malformed JSON request body' } })
     for (const patch of [{ sourceFile: 'bad.pdf' }, { recordId: 44 }, { eventType: 'maintain' }, { year: '2022' }, {}, { year: 1899 }, { batchSeq: 0 }, { year: 2021 }]) {
       const result = await f.post('preflight', f.request('bad', patch))
