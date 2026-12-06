@@ -28,8 +28,7 @@ defineRouteMeta({
     tags: ['任务'],
     summary: '取消任务(尽力而为)',
     description:
-      '排队中的任务会被真正取消;运行中的任务只能请求取消 —— handler 在下一个检查点停止,' +
-      '正在执行的单步会先跑完。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
+      '排队中的任务会被真正取消;运行中的任务只能请求取消 —— handler 在下一个检查点停止,正在执行的单步会先跑完。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
     // 引用的安全方案在 `POST /api/jobs` 的 `$global` 里声明(它进 spec 的全局段)。
     security: [{ bearerAuth: [] }],
     responses: {

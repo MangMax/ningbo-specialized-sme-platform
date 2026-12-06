@@ -17,8 +17,7 @@ defineRouteMeta({
   openAPI: {
     tags: ['任务'],
     summary: '列出任务',
-    description: '按 kind / state 过滤,新的在前。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥。默认 full 保留完整 params/result（凭据与宿主路径脱敏）；' +
-      'view=summary 只读取摘要列，正文按 detailUrl 获取。首次读取仍承担原有 runner 重启对账职责。',
+    description: '按 kind / state 过滤,新的在前。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥。默认 full 保留完整 params/result（凭据与宿主路径脱敏）；view=summary 只读取摘要列，正文按 detailUrl 获取。首次读取仍承担原有 runner 重启对账职责。',
     parameters: [
       {
         name: 'view', in: 'query', required: false,

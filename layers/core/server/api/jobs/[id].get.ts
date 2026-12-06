@@ -17,8 +17,7 @@ defineRouteMeta({
   openAPI: {
     tags: ['任务'],
     summary: '查一个任务(轮询)',
-    description: '默认 full 返回完整参数、结果与错误（凭据与宿主路径脱敏）。view=summary 用于轻量轮询，不读取正文；' +
-      '按 detailUrl 无 view 获取完整结果。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥；首次读取仍承担原有 runner 重启对账职责。',
+    description: '默认 full 返回完整参数、结果与错误（凭据与宿主路径脱敏）。view=summary 用于轻量轮询，不读取正文；按 detailUrl 无 view 获取完整结果。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥；首次读取仍承担原有 runner 重启对账职责。',
     parameters: [{
       name: 'view', in: 'query', required: false,
       schema: { type: 'string', enum: ['full', 'summary'], default: 'full' },
