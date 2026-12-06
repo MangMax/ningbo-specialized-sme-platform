@@ -149,6 +149,23 @@ export function resolveAuthTrustedOrigins(extra?: string[]): string[] {
   return [...origins]
 }
 
+/**
+ * Forces Secure cookies in production (regardless of internal/loopback baseURL)
+ * and whenever NUXT_PUBLIC_SITE_URL uses HTTPS, while preserving local HTTP dev.
+ */
+export function shouldUseSecureAuthCookies(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NODE_ENV === 'production') return true
+  const siteUrl = env.NUXT_PUBLIC_SITE_URL?.trim()
+  if (siteUrl) {
+    try {
+      return new URL(siteUrl).protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 export function sanitizeUserAgent(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const cleaned = value.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ').trim()

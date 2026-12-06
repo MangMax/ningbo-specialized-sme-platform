@@ -174,6 +174,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     const cookiesA = loginA.headers.getSetCookie()
     expect(cookiesA.length).toBeGreaterThanOrEqual(1)
     expect(cookiesA[0]!.toLowerCase()).toContain('httponly')
+    expect(cookiesA[0]!.toLowerCase()).toContain('secure')
     expect(cookiesA[0]!.toLowerCase()).toContain('samesite=lax')
     expect(cookiesA[0]!.toLowerCase()).toContain('path=/')
     const loginABody = await loginA.json() as Record<string, unknown>
@@ -210,6 +211,29 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     expect(renewedRes.status).toBe(200)
     const afterRenew = new Date(fixture.psql(['-At', '-c', `SELECT expires_at FROM business.auth_session WHERE id = '${sessionAId}'`]).trim()).getTime()
     expect(afterRenew).toBeGreaterThan(beforeRenew + 60_000)
+
+    // 5b. Sliding renewal via protected business/settings route forwards full Set-Cookie onto HTTP response
+    fixture.psql([
+      '-c', `
+        UPDATE business.auth_session
+        SET updated_at = now() - interval '2 days',
+            expires_at = now() + interval '5 days'
+        WHERE id = '${sessionAId}';
+      `,
+    ])
+    const beforeProtectedRenew = new Date(fixture.psql(['-At', '-c', `SELECT expires_at FROM business.auth_session WHERE id = '${sessionAId}'`]).trim()).getTime()
+    const protectedRenewRes = await fetch(`${origin}/api/settings/api-keys`, {
+      headers: { cookie: cookieA },
+    })
+    expect(protectedRenewRes.status).toBe(200)
+    const protectedRenewCookies = protectedRenewRes.headers.getSetCookie()
+    expect(protectedRenewCookies.length).toBeGreaterThanOrEqual(1)
+    expect(protectedRenewCookies[0]!.toLowerCase()).toContain('httponly')
+    expect(protectedRenewCookies[0]!.toLowerCase()).toContain('secure')
+    expect(protectedRenewCookies[0]!.toLowerCase()).toContain('samesite=lax')
+    expect(protectedRenewCookies[0]!.toLowerCase()).toContain('path=/')
+    const afterProtectedRenew = new Date(fixture.psql(['-At', '-c', `SELECT expires_at FROM business.auth_session WHERE id = '${sessionAId}'`]).trim()).getTime()
+    expect(afterProtectedRenew).toBeGreaterThan(beforeProtectedRenew + 60_000)
 
     // 6. Password change enforces revokeOtherSessions=true even if client passes false, and projects JSON without token
     const loginA2 = await fetch(`${origin}/api/auth/sign-in/email`, {
@@ -290,6 +314,48 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       body: JSON.stringify({ email: 'bob@example.com', password: 'BobPass#2026' }),
     })
     const cookieBob = cookiePairFromSetCookies(loginBob.headers.getSetCookie())
+
+    // 7b. Targeted own-session revocation by public session.id (keeps token private, enforces ownership)
+    const loginAliceSecond = await fetch(`${origin}/api/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ email: 'alice@example.com', password: 'AliceNewPass#2026' }),
+    })
+    expect(loginAliceSecond.status).toBe(200)
+    const cookieASecond = cookiePairFromSetCookies(loginAliceSecond.headers.getSetCookie())
+    const aliceSess1 = await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieANew } })).json() as { session: { id: string } }
+    const aliceSess2 = await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieASecond } })).json() as { session: { id: string } }
+    expect(aliceSess1.session.id).not.toBe(aliceSess2.session.id)
+
+    // Passing token instead of public id is rejected (400)
+    const badRevokeToken = await fetch(`${origin}/api/auth/revoke-session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieANew, origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ token: 'should-not-be-accepted' }),
+    })
+    expect(badRevokeToken.status).toBe(400)
+
+    // Bob cannot revoke Alice's session by id (404) and Alice's second session stays active
+    const crossRevoke = await fetch(`${origin}/api/auth/revoke-session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieBob, origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ id: aliceSess2.session.id }),
+    })
+    expect(crossRevoke.status).toBe(404)
+    expect(await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieASecond } })).json()).not.toBeNull()
+
+    // Alice revokes her second session using her first session -> second is revoked, first remains valid
+    const revokeOther = await fetch(`${origin}/api/auth/revoke-session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: cookieANew, origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ id: aliceSess2.session.id }),
+    })
+    expect(revokeOther.status).toBe(200)
+    expect(revokeOther.headers.get('cache-control')).toBe('no-store')
+    expect(await revokeOther.json()).toEqual({ status: true })
+    expect(await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieASecond } })).json()).toBeNull()
+    expect(await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieANew } })).json()).not.toBeNull()
+
     const listBob = await (await fetch(`${origin}/api/settings/api-keys`, { headers: { cookie: cookieBob } })).json() as { items: unknown[] }
     expect(listBob.items).toHaveLength(0)
 
@@ -306,12 +372,14 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     })
     expect(ownDelete.status).toBe(200)
 
-    // Sign out Alice
-    const signOut = await fetch(`${origin}/api/auth/sign-out`, {
+    // Revoke Alice's own current session by public id -> clears cookie and revokes session
+    const revokeSelf = await fetch(`${origin}/api/auth/revoke-session`, {
       method: 'POST',
-      headers: { cookie: cookieANew, origin, 'sec-fetch-site': 'same-origin' },
+      headers: { 'content-type': 'application/json', cookie: cookieANew, origin, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ id: aliceSess1.session.id }),
     })
-    expect(signOut.status).toBe(200)
+    expect(revokeSelf.status).toBe(200)
+    expect(revokeSelf.headers.getSetCookie().some(c => /max-age=0/i.test(c))).toBe(true)
     expect(await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieANew } })).json()).toBeNull()
 
     await server.stop()

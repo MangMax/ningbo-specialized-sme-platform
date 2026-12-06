@@ -13,12 +13,18 @@ import {
   type AuthSurface,
 } from './auth-contract'
 
+export interface BetterAuthSessionPayload {
+  session: { id: string; userId: string }
+  user: { id: string; email: string; name: string; role?: string | null; banned?: boolean | null }
+}
+
 export interface BetterAuthRuntimeLike {
   api: {
-    getSession: (input: { headers: Headers }) => Promise<{
-      session: { id: string; userId: string }
-      user: { id: string; email: string; name: string; role?: string | null; banned?: boolean | null }
-    } | null>
+    getSession: (input: { headers: Headers; returnHeaders?: boolean }) => Promise<
+      | BetterAuthSessionPayload
+      | null
+      | { headers: Headers; response: BetterAuthSessionPayload | null }
+    >
     verifyApiKey: (input: { body: { key: string } }) => Promise<{
       valid: boolean
       error: { code?: string; message?: string; details?: { tryAgainIn?: number } } | null
@@ -28,6 +34,22 @@ export interface BetterAuthRuntimeLike {
         permissions?: unknown
       } | null
     }>
+  }
+}
+
+export function extractSetCookieHeaders(headers?: Headers | null): string[] {
+  if (!headers) return []
+  if (typeof headers.getSetCookie === 'function') {
+    return headers.getSetCookie().filter(Boolean)
+  }
+  const single = headers.get('set-cookie')
+  return single ? [single] : []
+}
+
+export function appendSetCookiesToEvent(event: H3Event, setCookies?: readonly string[]): void {
+  if (!setCookies?.length) return
+  for (const cookie of setCookies) {
+    event.res.headers.append('set-cookie', cookie)
   }
 }
 
@@ -58,7 +80,7 @@ export function extractApiKeyHeader(headers: Headers): ExtractedApiKey {
 }
 
 export type PrincipalResolutionResult =
-  | { ok: true; principal: AuthPrincipal }
+  | { ok: true; principal: AuthPrincipal; setCookies?: string[] }
   | { ok: false; status: 400 | 401 | 429; code: string; message: string; retryAfterSeconds?: number }
 
 export async function resolveAuthPrincipal(
@@ -143,7 +165,14 @@ export async function resolveAuthPrincipal(
     }
   }
 
-  const sessionResult = await auth.api.getSession({ headers })
+  const rawSessionResult = await auth.api.getSession({ headers, returnHeaders: true })
+  const isWrapped = rawSessionResult !== null
+    && typeof rawSessionResult === 'object'
+    && 'response' in rawSessionResult
+    && 'headers' in rawSessionResult
+  const sessionResult = isWrapped ? rawSessionResult.response : rawSessionResult
+  const setCookies = isWrapped ? extractSetCookieHeaders(rawSessionResult.headers) : []
+
   if (!sessionResult?.user || !sessionResult.session) {
     return { ok: true, principal: { type: 'anonymous' } }
   }
@@ -163,6 +192,7 @@ export async function resolveAuthPrincipal(
       via: 'session',
       permissions: FULL_ADMIN_SESSION_PERMISSIONS,
     },
+    ...(setCookies.length ? { setCookies } : {}),
   }
 }
 
@@ -210,7 +240,7 @@ export interface RequireAdminOptions extends AuthorizationRequirement {
 }
 
 export type RequireAdminResult =
-  | { ok: true; principal: AdminPrincipal }
+  | { ok: true; principal: AdminPrincipal; setCookies?: string[] }
   | { ok: false; response: Response }
 
 function errorResponse(
@@ -249,6 +279,10 @@ export async function requireAdminPrincipal(
     }
   }
 
+  if (resolved.principal.type === 'admin' && resolved.principal.via === 'session' && resolved.setCookies?.length) {
+    appendSetCookiesToEvent(event, resolved.setCookies)
+  }
+
   const authorized = authorizePrincipal(resolved.principal, options)
   if (!authorized.ok) {
     const extra: Record<string, string> = {}
@@ -279,5 +313,9 @@ export async function requireAdminPrincipal(
     }
   }
 
-  return { ok: true, principal: authorized.principal }
+  return {
+    ok: true,
+    principal: authorized.principal,
+    ...(resolved.setCookies?.length ? { setCookies: resolved.setCookies } : {}),
+  }
 }

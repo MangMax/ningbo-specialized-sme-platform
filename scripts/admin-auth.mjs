@@ -13,8 +13,8 @@ const jiti = createJiti(import.meta.url, { fsCache: false })
 
 const { usePostgresAuthDb, closePostgresAuthDb } = await jiti.import('../db/postgresql/auth-client.ts')
 const { authAccount, authApiKey, authSession, authUser } = await jiti.import('../db/postgresql/auth-tables.ts')
-const { postgresLogTables } = await jiti.import('../db/postgresql/log-tables.ts')
-const logTables = postgresLogTables(process.env.NUXT_POSTGRES_LOG_SCHEMA || 'runtime_logs')
+const { createPostgresLogStorage } = await jiti.import('../layers/core/lib/logging/postgres-storage.ts')
+const { LOG_DEFAULTS } = await jiti.import('../layers/core/lib/logging/contract.ts')
 const { createStandaloneBetterAuth } = await jiti.import('../layers/core/server/utils/auth-options.ts')
 const { isAuthApiKeyPreset, matchApiKeyPreset, parseStoredPermissions } = await jiti.import('../layers/core/server/utils/auth-contract.ts')
 const { createAdminApiKey } = await jiti.import('../layers/core/server/utils/auth-api-keys.ts')
@@ -110,7 +110,73 @@ async function readPassword(flags) {
   return password
 }
 
-async function writeAuditLog(db, { operation, outcome, userId, keyId, errorCode }) {
+let auditRuntime = null
+
+function resolveAuditLogUrl() {
+  return process.env.NUXT_POSTGRES_LOG_URL || process.env.NUXT_POSTGRES_DIRECTORY_URL || ''
+}
+
+function getAuditLogStorage() {
+  const connectionString = resolveAuditLogUrl()
+  if (!connectionString) return null
+  const schemaName = process.env.NUXT_POSTGRES_LOG_SCHEMA || 'runtime_logs'
+  if (auditRuntime && (auditRuntime.url !== connectionString || auditRuntime.schemaName !== schemaName)) {
+    const stale = auditRuntime.storage
+    auditRuntime = null
+    void stale.close().catch(() => {})
+  }
+  if (!auditRuntime) {
+    auditRuntime = {
+      url: connectionString,
+      schemaName,
+      storage: createPostgresLogStorage(connectionString, LOG_DEFAULTS.maxEventBytes, 5000, false, schemaName),
+    }
+  }
+  return auditRuntime.storage
+}
+
+async function closeAuditLogDb() {
+  const storage = auditRuntime?.storage
+  auditRuntime = null
+  await storage?.close()
+}
+
+function classifyAuditError(error) {
+  const code = error && typeof error === 'object'
+    ? (error.code ?? error.cause?.code)
+    : undefined
+  if (code === 'storage_full' || code === '53100') return 'audit_log_storage_full'
+  if (code === 'storage_readonly' || code === '25006') return 'audit_log_readonly'
+  if (code === '42501') return 'audit_log_permission_denied'
+  if (code === '42P01' || code === '3F000') return 'audit_log_schema_missing'
+  return 'audit_log_unavailable'
+}
+
+function reportAuditFailure({ operation, errorCode, committed }) {
+  if (committed === true) {
+    process.stderr.write(
+      `WARNING: Audit log write failed (${errorCode}); the ${operation} auth change WAS ALREADY COMMITTED. Do NOT retry this command without verifying current state.\n`,
+    )
+    return
+  }
+  if (committed === 'readonly') {
+    process.stderr.write(
+      `WARNING: Audit log write failed (${errorCode}); read-only ${operation} completed with no auth change.\n`,
+    )
+    return
+  }
+  process.stderr.write(
+    `WARNING: Audit log write failed (${errorCode}); no auth change was committed.\n`,
+  )
+}
+
+async function writeAuditLog({ operation, outcome, userId, keyId, errorCode, committed }) {
+  const storage = getAuditLogStorage()
+  if (!storage) {
+    const safeCode = 'audit_log_url_missing'
+    reportAuditFailure({ operation, errorCode: safeCode, committed })
+    return { ok: false, errorCode: safeCode }
+  }
   const id = randomUUID()
   const timestamp = new Date().toISOString()
   const detail = {
@@ -118,27 +184,47 @@ async function writeAuditLog(db, { operation, outcome, userId, keyId, errorCode 
     timestamp,
     level: outcome === 'success' ? 'info' : 'warn',
     source: 'auth',
+    module: 'core',
     operation,
     outcome,
     ...(userId ? { resourceType: 'auth_user', resourceId: userId } : {}),
     ...(keyId ? { resourceType: 'auth_api_key', resourceId: keyId } : {}),
     ...(errorCode ? { errorCode } : {}),
   }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 5000)
   try {
-    await db.insert(logTables.events).values({
-      id,
-      timestamp,
-      level: detail.level,
-      source: 'auth',
-      module: 'core',
-      operation,
-      outcome,
-      resourceId: keyId ?? userId ?? null,
-      detail: JSON.stringify(detail),
-    })
-  } catch {
-    // Allow CLI operation on minimal auth-only DBs where runtime_logs schema is absent.
+    const res = await storage.execute('write_auth_audit', detail, Date.now(), controller.signal)
+    if (!res || res.stored !== 1) {
+      const safeCode = res?.code ? `audit_log_${res.code}` : 'audit_log_unavailable'
+      reportAuditFailure({ operation, errorCode: safeCode, committed })
+      return { ok: false, errorCode: safeCode }
+    }
+    return { ok: true }
+  } catch (error) {
+    const safeCode = classifyAuditError(error)
+    reportAuditFailure({ operation, errorCode: safeCode, committed })
+    return { ok: false, errorCode: safeCode }
+  } finally {
+    clearTimeout(timer)
   }
+}
+
+function emitSuccessResult(payload, audit, { committed = true } = {}) {
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    ...payload,
+    ...(committed === 'readonly' ? {} : { committed }),
+    auditRecorded: audit.ok,
+    ...(audit.ok ? {} : { auditError: audit.errorCode }),
+  }) + '\n')
+  if (!audit.ok) {
+    process.exitCode = 2
+  }
+}
+
+async function acquireAdminBootstrapLock(tx) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_ID})`)
 }
 
 async function findAdminByEmail(db, email) {
@@ -169,7 +255,7 @@ async function run() {
     const accountId = randomUUID()
 
     const outcome = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_ID})`)
+      await acquireAdminBootstrapLock(tx)
       const [existing] = await tx
         .select({ total: count() })
         .from(authUser)
@@ -201,14 +287,14 @@ async function run() {
     })
 
     if (!outcome.created) {
-      await writeAuditLog(db, { operation: 'auth.cli.bootstrap', outcome: 'denied', errorCode: 'admin_already_exists' })
+      await writeAuditLog({ operation: 'auth.cli.bootstrap', outcome: 'denied', errorCode: 'admin_already_exists', committed: false })
       process.stderr.write('Administrator already exists; use `create-admin` to provision additional admin accounts.\n')
       process.exitCode = 1
       return
     }
 
-    await writeAuditLog(db, { operation: 'auth.cli.bootstrap', outcome: 'success', userId })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.bootstrap', outcome: 'success', userId, committed: true })
+    emitSuccessResult({ command, userId }, audit, { committed: true })
     return
   }
 
@@ -221,7 +307,15 @@ async function run() {
     const userId = randomUUID()
     const accountId = randomUUID()
 
-    await db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
+      await acquireAdminBootstrapLock(tx)
+      const [existing] = await tx
+        .select({ total: count() })
+        .from(authUser)
+        .where(eq(authUser.role, 'admin'))
+      if (Number(existing?.total ?? 0) === 0) {
+        return { created: false, reason: 'bootstrap_required' }
+      }
       await tx.insert(authUser).values({
         id: userId,
         name,
@@ -242,10 +336,18 @@ async function run() {
         createdAt: now,
         updatedAt: now,
       })
+      return { created: true, userId }
     })
 
-    await writeAuditLog(db, { operation: 'auth.cli.create_admin', outcome: 'success', userId })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId }) + '\n')
+    if (!outcome.created) {
+      await writeAuditLog({ operation: 'auth.cli.create_admin', outcome: 'denied', errorCode: 'bootstrap_required', committed: false })
+      process.stderr.write('Initial administrator has not been bootstrapped yet; run `bootstrap` first.\n')
+      process.exitCode = 1
+      return
+    }
+
+    const audit = await writeAuditLog({ operation: 'auth.cli.create_admin', outcome: 'success', userId, committed: true })
+    emitSuccessResult({ command, userId }, audit, { committed: true })
     return
   }
 
@@ -253,7 +355,7 @@ async function run() {
     const email = normalizeEmail(flags.get('email'))
     const target = await findAdminByEmail(db, email)
     if (!target || target.role !== 'admin') {
-      await writeAuditLog(db, { operation: 'auth.cli.reset_password', outcome: 'denied', errorCode: 'admin_not_found' })
+      await writeAuditLog({ operation: 'auth.cli.reset_password', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
       throw new Error('Target admin account not found')
     }
     const password = await readPassword(flags)
@@ -284,8 +386,8 @@ async function run() {
       return deleted.length
     })
 
-    await writeAuditLog(db, { operation: 'auth.cli.reset_password', outcome: 'success', userId: target.id })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId: target.id, revokedSessions }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.reset_password', outcome: 'success', userId: target.id, committed: true })
+    emitSuccessResult({ command, userId: target.id, revokedSessions }, audit, { committed: true })
     return
   }
 
@@ -293,7 +395,7 @@ async function run() {
     const email = normalizeEmail(flags.get('email'))
     const target = await findAdminByEmail(db, email)
     if (!target || target.role !== 'admin') {
-      await writeAuditLog(db, { operation: 'auth.cli.disable_admin', outcome: 'denied', errorCode: 'admin_not_found' })
+      await writeAuditLog({ operation: 'auth.cli.disable_admin', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
       throw new Error('Target admin account not found')
     }
     const now = new Date()
@@ -308,8 +410,8 @@ async function run() {
       return { revokedSessions: sessions.length, disabledKeys: keys.length }
     })
 
-    await writeAuditLog(db, { operation: 'auth.cli.disable_admin', outcome: 'success', userId: target.id })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId: target.id, ...stats }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.disable_admin', outcome: 'success', userId: target.id, committed: true })
+    emitSuccessResult({ command, userId: target.id, ...stats }, audit, { committed: true })
     return
   }
 
@@ -317,12 +419,12 @@ async function run() {
     const email = normalizeEmail(flags.get('email'))
     const target = await findAdminByEmail(db, email)
     if (!target || target.role !== 'admin') {
-      await writeAuditLog(db, { operation: 'auth.cli.enable_admin', outcome: 'denied', errorCode: 'admin_not_found' })
+      await writeAuditLog({ operation: 'auth.cli.enable_admin', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
       throw new Error('Target admin account not found')
     }
     await db.update(authUser).set({ banned: false, updatedAt: new Date() }).where(eq(authUser.id, target.id))
-    await writeAuditLog(db, { operation: 'auth.cli.enable_admin', outcome: 'success', userId: target.id })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId: target.id }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.enable_admin', outcome: 'success', userId: target.id, committed: true })
+    emitSuccessResult({ command, userId: target.id }, audit, { committed: true })
     return
   }
 
@@ -330,15 +432,15 @@ async function run() {
     const email = normalizeEmail(flags.get('email'))
     const target = await findAdminByEmail(db, email)
     if (!target || target.role !== 'admin') {
-      await writeAuditLog(db, { operation: 'auth.cli.revoke_sessions', outcome: 'denied', errorCode: 'admin_not_found' })
+      await writeAuditLog({ operation: 'auth.cli.revoke_sessions', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
       throw new Error('Target admin account not found')
     }
     const deleted = await db
       .delete(authSession)
       .where(eq(authSession.userId, target.id))
       .returning({ id: authSession.id })
-    await writeAuditLog(db, { operation: 'auth.cli.revoke_sessions', outcome: 'success', userId: target.id })
-    process.stdout.write(JSON.stringify({ ok: true, command, userId: target.id, revokedSessions: deleted.length }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.revoke_sessions', outcome: 'success', userId: target.id, committed: true })
+    emitSuccessResult({ command, userId: target.id, revokedSessions: deleted.length }, audit, { committed: true })
     return
   }
 
@@ -380,8 +482,8 @@ async function run() {
         createdAt: row.createdAt.toISOString(),
       }
     })
-    await writeAuditLog(db, { operation: 'auth.cli.list_api_keys', outcome: 'success', userId: targetUserId ?? undefined })
-    process.stdout.write(JSON.stringify({ ok: true, command, items }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.list_api_keys', outcome: 'success', userId: targetUserId ?? undefined, committed: 'readonly' })
+    emitSuccessResult({ command, items }, audit, { committed: 'readonly' })
     return
   }
 
@@ -394,11 +496,11 @@ async function run() {
       .where(eq(authApiKey.id, keyId))
       .returning({ id: authApiKey.id, userId: authApiKey.referenceId })
     if (!updated.length) {
-      await writeAuditLog(db, { operation: 'auth.cli.revoke_api_key', outcome: 'denied', keyId, errorCode: 'key_not_found' })
+      await writeAuditLog({ operation: 'auth.cli.revoke_api_key', outcome: 'denied', keyId, errorCode: 'key_not_found', committed: false })
       throw new Error('API key not found')
     }
-    await writeAuditLog(db, { operation: 'auth.cli.revoke_api_key', outcome: 'success', userId: updated[0].userId, keyId })
-    process.stdout.write(JSON.stringify({ ok: true, command, keyId }) + '\n')
+    const audit = await writeAuditLog({ operation: 'auth.cli.revoke_api_key', outcome: 'success', userId: updated[0].userId, keyId, committed: true })
+    emitSuccessResult({ command, keyId }, audit, { committed: true })
     return
   }
 
@@ -418,7 +520,7 @@ async function run() {
     }
     const target = await findAdminByEmail(db, email)
     if (!target || target.role !== 'admin' || target.banned) {
-      await writeAuditLog(db, { operation: 'auth.cli.create_api_key', outcome: 'denied', errorCode: 'admin_unavailable' })
+      await writeAuditLog({ operation: 'auth.cli.create_api_key', outcome: 'denied', errorCode: 'admin_unavailable', committed: false })
       throw new Error('Active admin account not found')
     }
     const auth = createStandaloneBetterAuth({ db })
@@ -428,15 +530,14 @@ async function run() {
       preset,
       expiresInSeconds,
     })
-    await writeAuditLog(db, { operation: 'auth.cli.create_api_key', outcome: 'success', userId: target.id, keyId: created.id })
+    const audit = await writeAuditLog({ operation: 'auth.cli.create_api_key', outcome: 'success', userId: target.id, keyId: created.id, committed: true })
 
     const outputFdRaw = flags.get('output-fd')
     if (outputFdRaw !== undefined) {
       const outputFd = Number.parseInt(outputFdRaw, 10)
       if (!Number.isInteger(outputFd) || outputFd < 0) throw new Error('--output-fd must be a non-negative integer')
       writeSync(outputFd, JSON.stringify({ id: created.id, key: created.key }) + '\n')
-      process.stdout.write(JSON.stringify({
-        ok: true,
+      emitSuccessResult({
         command,
         id: created.id,
         name: created.name,
@@ -444,10 +545,9 @@ async function run() {
         prefix: created.prefix,
         preset: created.preset,
         expiresAt: created.expiresAt,
-      }) + '\n')
+      }, audit, { committed: true })
     } else {
-      process.stdout.write(JSON.stringify({
-        ok: true,
+      emitSuccessResult({
         command,
         id: created.id,
         name: created.name,
@@ -456,7 +556,7 @@ async function run() {
         preset: created.preset,
         expiresAt: created.expiresAt,
         key: created.key,
-      }) + '\n')
+      }, audit, { committed: true })
     }
     return
   }
@@ -471,6 +571,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n')
     process.exitCode = 1
   } finally {
-    await closePostgresAuthDb()
+    await Promise.allSettled([closeAuditLogDb(), closePostgresAuthDb()])
   }
 }

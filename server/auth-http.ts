@@ -1,4 +1,7 @@
+import { and, eq } from 'drizzle-orm'
 import { defineHandler } from 'nitro/h3'
+import { usePostgresAuthDb } from '../db/postgresql/auth-client'
+import { authSession } from '../db/postgresql/auth-tables'
 import {
   ALLOWED_AUTH_HTTP_ENDPOINTS,
   AUTH_HTTP_CSRF_ENDPOINTS,
@@ -6,17 +9,19 @@ import {
   resolveAuthTrustedOrigins,
   verifySameOriginCsrf,
 } from '../layers/core/server/utils/auth-contract'
+import { extractSetCookieHeaders } from '../layers/core/server/utils/auth-principal'
 
 const MAX_AUTH_BODY_BYTES = 16 * 1024
 
-function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
-    },
+function jsonResponse(status: number, body: unknown, setCookies: readonly string[] = []): Response {
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
   })
+  for (const cookie of setCookies) {
+    headers.append('set-cookie', cookie)
+  }
+  return new Response(JSON.stringify(body), { status, headers })
 }
 
 function normalizeAuthSubpath(pathname: string): string {
@@ -72,6 +77,56 @@ export default defineHandler(async (event) => {
   }
 
   const auth = await ensureServerAuth(event)
+
+  if (routeKey === 'POST /revoke-session') {
+    const rawText = await request.text()
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_AUTH_BODY_BYTES) {
+      return jsonResponse(413, { error: { code: 'payload_too_large', message: 'Payload too large' } })
+    }
+    let parsed: unknown
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null
+    } catch {
+      return jsonResponse(400, { error: { code: 'invalid_json', message: 'Invalid JSON body' } })
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return jsonResponse(400, { error: { code: 'invalid_body', message: 'JSON object required' } })
+    }
+    const body = parsed as Record<string, unknown>
+    const targetId = typeof body.id === 'string' ? body.id.trim() : ''
+    if (!targetId || Object.prototype.hasOwnProperty.call(body, 'token')) {
+      return jsonResponse(400, { error: { code: 'invalid_body', message: 'Public session id is required' } })
+    }
+
+    const sessionResult = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
+    const current = sessionResult.response
+    if (!current?.session || !current.user || current.user.role !== 'admin' || current.user.banned) {
+      return jsonResponse(401, { error: { code: 'unauthorized', message: 'Authentication required' } })
+    }
+
+    const authDb = usePostgresAuthDb()
+    const [target] = await authDb
+      .select({ id: authSession.id, token: authSession.token })
+      .from(authSession)
+      .where(and(eq(authSession.id, targetId), eq(authSession.userId, current.user.id)))
+      .limit(1)
+
+    if (!target) {
+      const renewalCookies = extractSetCookieHeaders(sessionResult.headers)
+      return jsonResponse(404, { error: { code: 'not_found', message: 'Session not found' } }, renewalCookies)
+    }
+
+    const revoked = await auth.api.revokeSession({
+      headers: request.headers,
+      body: { token: target.token },
+      returnHeaders: true,
+    })
+    const revokeCookies = extractSetCookieHeaders(revoked.headers)
+    const responseCookies = target.id === current.session.id
+      ? revokeCookies
+      : [...extractSetCookieHeaders(sessionResult.headers), ...revokeCookies]
+    return jsonResponse(200, { status: Boolean(revoked.response?.status) }, responseCookies)
+  }
 
   let forwardRequest = request
   if (routeKey === 'POST /change-password') {

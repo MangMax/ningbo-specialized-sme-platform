@@ -276,10 +276,35 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             result = { stored, filtered: events.length - collected.length, oversized: projected.length - allowed.length, fallbackSkipped, code }
             break
           }
+          case 'write_auth_audit': {
+            const event = data as LogEvent
+            const detail = JSON.stringify(event)
+            const added = Buffer.byteLength(detail)
+            if (added > maxEventBytes) {
+              result = { stored: 0, code: 'event_too_large' }
+              break
+            }
+            const bytes = await maintain(tx, tables, now, policy.retentionDays, policy.maxBytes - added, policy.storageBytes)
+            if (bytes + added > policy.maxBytes) {
+              result = { stored: 0, code: 'storage_full' }
+              break
+            }
+            await tx.insert(logEvents).values({
+              id: event.id, timestamp: event.timestamp, level: event.level, source: event.source,
+              module: event.module ?? null, operation: event.operation, outcome: event.outcome,
+              requestId: event.requestId ?? null, traceId: event.traceId ?? null, taskId: event.taskId ?? null,
+              fileId: null, batchId: null,
+              resourceId: event.resourceId === undefined ? null : String(event.resourceId),
+              detail,
+            })
+            await tx.update(logPolicy).set({ logicalBytes: BigInt(bytes + added) }).where(eq(logPolicy.id, policyId))
+            result = { stored: 1 }
+            break
+          }
           default: throw new Error('unsupported_log_command')
         }
         if (signal.aborted) throw new Error('logging_timeout')
-        commitSent = action === 'write'
+        commitSent = action === 'write' || action === 'write_auth_audit'
         return result
       }, readOnly ? { isolationLevel: 'repeatable read', accessMode: 'read only' } : undefined)
     } catch (error) {

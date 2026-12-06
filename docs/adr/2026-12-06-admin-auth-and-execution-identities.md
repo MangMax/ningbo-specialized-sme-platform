@@ -119,7 +119,7 @@
      - `GET /api/auth/get-session`
      - `POST /api/auth/sign-out`
      - `POST /api/auth/change-password`（核查 `auth/package/dist/api/routes/update-user.mjs:161-176`：`changePassword` 仅当 `body.revokeOtherSessions` 为真时才删除其他会话，故必须由服务端钩子/分派层强制注入 `revokeOtherSessions: true`，禁止客户端省略或置 `false`）
-     - `POST /api/auth/revoke-session`
+     - `POST /api/auth/revoke-session`（仅接受公开 `session.id`，服务端按 `user_id = currentUser.id` 归属校验并保持 `session.token` 私密；非本人或不存在返回 `404`，撤销当前会话时同步清除浏览器 Cookie）
      - `POST /api/auth/revoke-sessions`
      - `GET /api/auth/ok`
    - 同时配置 `emailAndPassword: { enabled: true, disableSignUp: true }` 与 `databaseHooks.user.create.before` 双重兜底拒绝一切外部注册。

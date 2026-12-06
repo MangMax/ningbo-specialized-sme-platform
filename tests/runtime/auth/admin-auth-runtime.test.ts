@@ -13,6 +13,7 @@ import {
   formatTextAuditActor,
   normalizeVerifiedPermissions,
   projectAuthHttpBody,
+  shouldUseSecureAuthCookies,
   verifySameOriginCsrf,
 } from '../../../layers/core/server/utils/auth-contract'
 import {
@@ -21,6 +22,7 @@ import {
 } from '../../../layers/core/server/utils/auth-options'
 import {
   authorizePrincipal,
+  requireAdminPrincipal,
   resolveAuthPrincipal,
   type BetterAuthRuntimeLike,
 } from '../../../layers/core/server/utils/auth-principal'
@@ -156,6 +158,71 @@ describe('auth contract pure helpers', () => {
     expect(formatTextAuditActor(sessionPrincipal)).toBe('admin:u-1')
     expect(formatTextAuditActor(keyPrincipal)).toBe('admin:u-1:key:k-9')
   })
+
+  it('enforces Secure cookies in production and HTTPS while preserving local HTTP development', () => {
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'production', NUXT_PUBLIC_SITE_URL: 'http://127.0.0.1:3000' })).toBe(true)
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'production', NUXT_PUBLIC_SITE_URL: 'https://sme.example.com' })).toBe(true)
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'production' })).toBe(true)
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'development', NUXT_PUBLIC_SITE_URL: 'http://127.0.0.1:3000' })).toBe(false)
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'development' })).toBe(false)
+    expect(shouldUseSecureAuthCookies({ NODE_ENV: 'development', NUXT_PUBLIC_SITE_URL: 'https://dev.example.com' })).toBe(true)
+  })
+
+  it('forwards multiple sliding-renewal Set-Cookie headers with attributes to H3 response for active admin sessions only', async () => {
+    const cookie1 = '__Secure-better-auth.session_token=tok1; Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Lax'
+    const cookie2 = '__Secure-better-auth.session_meta=meta1; Path=/; HttpOnly; Secure; SameSite=Lax'
+    const makeAuth = (role: string, banned: boolean): BetterAuthRuntimeLike => ({
+      api: {
+        getSession: async ({ returnHeaders }) => {
+          const headers = new Headers()
+          headers.append('set-cookie', cookie1)
+          headers.append('set-cookie', cookie2)
+          const response = {
+            session: { id: 's-1', userId: 'u-1' },
+            user: { id: 'u-1', email: 'a@example.com', name: 'Admin', role, banned },
+          }
+          return returnHeaders ? { headers, response } : response
+        },
+        verifyApiKey: async () => ({ valid: false, error: null, key: null }),
+      },
+    })
+
+    const resolved = await resolveAuthPrincipal(new Headers({ cookie: 'c=1' }), makeAuth('admin', false))
+    expect(resolved.ok).toBe(true)
+    if (resolved.ok) {
+      expect(resolved.setCookies).toEqual([cookie1, cookie2])
+    }
+
+    const resHeaders = new Headers()
+    const mockEvent = {
+      req: new Request('http://127.0.0.1:3000/api/settings/api-keys', { headers: { cookie: 'c=1' } }),
+      res: { headers: resHeaders },
+    } as unknown as Parameters<typeof requireAdminPrincipal>[0]
+
+    const required = await requireAdminPrincipal(mockEvent, {
+      surface: 'rest',
+      requireSession: true,
+      csrf: false,
+      auth: makeAuth('admin', false),
+    })
+    expect(required.ok).toBe(true)
+    expect(resHeaders.getSetCookie()).toEqual([cookie1, cookie2])
+
+    // Banned or non-admin session must NOT leak renewal cookies
+    const deniedResHeaders = new Headers()
+    const deniedEvent = {
+      req: new Request('http://127.0.0.1:3000/api/settings/api-keys', { headers: { cookie: 'c=1' } }),
+      res: { headers: deniedResHeaders },
+    } as unknown as Parameters<typeof requireAdminPrincipal>[0]
+    const denied = await requireAdminPrincipal(deniedEvent, {
+      surface: 'rest',
+      requireSession: true,
+      csrf: false,
+      auth: makeAuth('admin', true),
+    })
+    expect(denied.ok).toBe(false)
+    expect(deniedResHeaders.getSetCookie()).toEqual([])
+  })
 })
 
 describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () => {
@@ -236,6 +303,17 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(rejected.status).not.toBe(0)
     expect(rejected.stderr).toContain('forbidden')
 
+    // create-admin MUST be rejected before initial bootstrap completes
+    const earlyCreate = await runCliWithPassword(
+      ['create-admin', '--email', 'early@example.com', '--name', 'Early'],
+      cliEnv,
+      'EarlyPass#2026',
+      dir,
+    )
+    expect(earlyCreate.status).toBe(1)
+    expect(earlyCreate.stderr).toContain('bootstrap')
+    expect(fixture.psql(['-At', '-c', 'SELECT COUNT(*) FROM business.auth_user']).trim()).toBe('0')
+
     // Concurrent bootstrap race: exactly one succeeds, the other fails idempotently
     const [b1, b2] = await Promise.all([
       runCliWithPassword(['bootstrap', '--email', 'admin1@example.com', '--name', 'Admin One'], cliEnv, 'AdminOnePass#2026', dir),
@@ -250,16 +328,90 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     const winnerEmail = b1.status === 0 ? 'admin1@example.com' : 'admin1-race@example.com'
     const winnerId = JSON.parse(successes[0]!.stdout).userId as string
 
-    // Create second independent admin account
+    // Split-privilege CLI audit test: auth_only role writes ONLY 5 auth tables; log_writer role writes runtime_logs
+    fixture.psql([
+      '-c', `
+        CREATE ROLE cli_auth_only LOGIN;
+        GRANT USAGE ON SCHEMA business TO cli_auth_only;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON
+          business.auth_user, business.auth_session, business.auth_account,
+          business.auth_verification, business.auth_api_key
+        TO cli_auth_only;
+
+        CREATE ROLE cli_biz_ro LOGIN;
+        GRANT USAGE ON SCHEMA business TO cli_biz_ro;
+        GRANT SELECT ON ALL TABLES IN SCHEMA business TO cli_biz_ro;
+
+        CREATE ROLE cli_log_writer LOGIN;
+        GRANT USAGE ON SCHEMA runtime_logs TO cli_log_writer;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA runtime_logs TO cli_log_writer;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA runtime_logs TO cli_log_writer;
+      `,
+    ])
+    const roleUrl = (name: string) => {
+      const u = new URL(fixture.url)
+      u.username = name
+      return u.href
+    }
+    const splitEnv = {
+      NUXT_POSTGRES_AUTH_URL: roleUrl('cli_auth_only'),
+      NUXT_POSTGRES_DIRECTORY_URL: roleUrl('cli_biz_ro'),
+      NUXT_POSTGRES_LOG_URL: roleUrl('cli_log_writer'),
+      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
+      NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
+    }
+
+    // Create second independent admin account under split-privilege roles
     const c2 = await runCliWithPassword(
       ['create-admin', '--email', 'admin2@example.com', '--name', 'Admin Two'],
-      cliEnv,
+      splitEnv,
       'AdminTwoPass#2026',
       dir,
     )
     expect(c2.status).toBe(0)
-    const admin2Id = JSON.parse(c2.stdout).userId as string
+    const c2Body = JSON.parse(c2.stdout) as { userId: string; committed: boolean; auditRecorded: boolean }
+    const admin2Id = c2Body.userId
     expect(admin2Id).not.toBe(winnerId)
+    expect(c2Body.committed).toBe(true)
+    expect(c2Body.auditRecorded).toBe(true)
+    expect(
+      Number(fixture.psql(['-At', '-c', "SELECT COUNT(*) FROM runtime_logs.log_events WHERE source = 'auth' AND operation = 'auth.cli.create_admin' AND outcome = 'success'"]).trim()),
+    ).toBe(1)
+
+    // Audit failure visibility: when log connection lacks write privilege, committed mutation warns clearly and does not leak secrets
+    const brokenAuditEnv = {
+      NUXT_POSTGRES_AUTH_URL: roleUrl('cli_auth_only'),
+      NUXT_POSTGRES_DIRECTORY_URL: roleUrl('cli_biz_ro'),
+      NUXT_POSTGRES_LOG_URL: roleUrl('cli_biz_ro'),
+      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
+      NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
+    }
+    const auditFailCommitted = await runCliWithPassword(
+      ['create-admin', '--email', 'admin3@example.com', '--name', 'Admin Three'],
+      brokenAuditEnv,
+      'AdminThreeSecret#2026',
+      dir,
+    )
+    expect(auditFailCommitted.status).toBe(2)
+    expect(auditFailCommitted.stderr).toContain('ALREADY COMMITTED')
+    expect(auditFailCommitted.stderr).toContain('audit_log_unavailable')
+    expect(auditFailCommitted.stderr).not.toContain('AdminThreeSecret#2026')
+    expect(auditFailCommitted.stderr).not.toContain('postgresql://')
+    const auditFailBody = JSON.parse(auditFailCommitted.stdout) as { committed: boolean; auditRecorded: boolean; auditError: string }
+    expect(auditFailBody.committed).toBe(true)
+    expect(auditFailBody.auditRecorded).toBe(false)
+    expect(auditFailBody.auditError).toBe('audit_log_unavailable')
+
+    // Audit failure on denied (uncommitted) operation accurately reports no auth change committed
+    const auditFailDenied = await runCliWithPassword(
+      ['bootstrap', '--email', 'dup@example.com', '--name', 'Dup'],
+      brokenAuditEnv,
+      'DupSecret#2026',
+      dir,
+    )
+    expect(auditFailDenied.status).toBe(1)
+    expect(auditFailDenied.stderr).toContain('no auth change was committed')
+    expect(auditFailDenied.stderr).not.toContain('DupSecret#2026')
 
     // Create API keys for both admins via CLI
     const k1Res = await runCliWithPassword(

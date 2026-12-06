@@ -25,7 +25,7 @@
 | `GET /api/auth/get-session` | Better Auth | Session Cookie | 返回当前管理员会话与基本资料（无密码/密钥） | 返回 `null`（`200`） | 禁止 | `#948` |
 | `POST /api/auth/sign-out` | Better Auth | Session Cookie（需同源） | 删除 `business.auth_session` 行并清除 Cookie（只读部署可用） | 幂等清除/无副作用 | 禁止 | `#948` |
 | `POST /api/auth/change-password` | Better Auth | 管理员 Session（需同源） | 修改本人密码；服务端强制注入 `revokeOtherSessions: true`（`update-user.mjs:161-176`），同步撤销本人其余会话 | 匿名 `401` | 禁止 | `#948` |
-| `POST /api/auth/revoke-session` / `revoke-sessions` | Better Auth | 管理员 Session（需同源） | 立即删除本人指定或全部会话 | 匿名 `401` | 禁止 | `#948` |
+| `POST /api/auth/revoke-session` / `revoke-sessions` | Better Auth | 管理员 Session（需同源） | `revoke-session` 接受公开 `{ id: "<session.id>" }`（拒绝客户端传 `token`），服务端按本人 `user_id` 归属定向删除并保持 `session.token` 私密（非本人或不存在返回 `404`，撤销当前会话时同步清除 Cookie）；`revoke-sessions` 立即删除本人全部会话 | 匿名 `401` / 非本人或不存在 `404` | 禁止 | `#948` |
 | `GET /api/auth/ok` | Better Auth | 公开 | 认证模块健康探活 | 允许 `200`（无业务/账号信息） | 不适用 | `#948` |
 | `/api/auth/**`（未列于上述 7 项白名单的其他核心端点与 `/api/auth/api-key/**`） | Better Auth / `@better-auth/api-key` | **已关闭**（HTTP 分派层方法/路径允许清单 + `disabledPaths`） | 禁止 `updateUser`/`deleteUser`/`changeEmail`/`requestPasswordReset`/`listSessions` 与全部原始 `/api-key/*` 路由 | 返回 `404` | 禁止 | `#948` |
 | `/api/auth/admin/**` | *(未启用 `admin()` 插件)* | **不存在** | 仅管理员角色（支持每人独立实名账号），不启用 `admin()` 插件；账号开通/禁用/恢复走运维 CLI `scripts/admin-auth.mjs` | 返回 `404` | 禁止 | `#948` |

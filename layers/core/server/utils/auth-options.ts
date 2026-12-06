@@ -13,12 +13,17 @@ import {
   resolveApiKeyRpm,
   resolveAuthTrustedOrigins,
   sanitizeUserAgent,
+  shouldUseSecureAuthCookies,
 } from './auth-contract'
 
-export function createBetterAuthOptions(options: { db?: ReturnType<typeof usePostgresAuthDb> } = {}) {
+export function createBetterAuthOptions(options: {
+  db?: ReturnType<typeof usePostgresAuthDb>
+  useSecureCookies?: boolean
+} = {}) {
   const db = options.db ?? usePostgresAuthDb()
   const maxRequests = resolveApiKeyRpm()
   const trustedOrigins = resolveAuthTrustedOrigins()
+  const useSecureCookies = options.useSecureCookies ?? shouldUseSecureAuthCookies()
 
   return {
     database: drizzleAdapter(db, {
@@ -51,6 +56,9 @@ export function createBetterAuthOptions(options: { db?: ReturnType<typeof usePos
       cookieCache: {
         enabled: false,
       },
+    },
+    advanced: {
+      useSecureCookies,
     },
     rateLimit: {
       enabled: true,
