@@ -1,3 +1,4 @@
+import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
 import { businessIdentity, expectedBusinessIdentity } from './fixtures/specialized-export'
 import { execFileSync } from 'node:child_process'
@@ -79,9 +80,9 @@ it('专用入口鉴权去重重生成参数拒绝及OpenAPI共用kind', async ()
   expect((await f.json(duplicate)).jobId).toBe(first.job.id)
   const generic = await fetch(f.url('/api/jobs'),{method:'POST',headers:f.headers,body:JSON.stringify({kind:'current-roster-export',params:{titleCode:'specialized_sme',clientRequestId:'118-dedup'}})})
   expect(generic.status).toBe(202); expect((await f.json(generic)).jobId).toBe(first.job.id)
-  const list = await f.json(await fetch(f.url('/api/jobs?kind=current-roster-export')))
+  const list = await f.getJson('/api/jobs?kind=current-roster-export')
   expect(list.rows.filter((job:any) => job.params.clientRequestId === '118-dedup')).toHaveLength(1)
-  const kinds = await f.json(await fetch(f.url('/api/jobs/kinds')))
+  const kinds = await f.getJson('/api/jobs/kinds')
   expect(kinds.kinds.filter((kind:any) => kind.kind === 'current-roster-export')).toHaveLength(1)
   expect(kinds.kinds.find((kind:any) => kind.kind === 'current-roster-export').paramsHint).toContain('specialized_sme')
   const regenerated = await f.workbook('118-regenerated',{regenerateOf:first.job.id})
@@ -99,18 +100,18 @@ it('专用入口鉴权去重重生成参数拒绝及OpenAPI共用kind', async ()
     expect((await fetch(f.url(route),{method:'POST',headers:{'content-type':'application/json',...auth},body:'{}'})).status).toBe(401)
     expect((await fetch(f.url(first.job.result.artifact.downloadUrl),{headers:auth as Record<string,string>})).status).toBe(401)
   }
-  const xToken = await fetch(f.url(route),{method:'POST',headers:{'content-type':'application/json','x-api-token':f.token},body:JSON.stringify({clientRequestId:'118-dedup'})})
-  expect(xToken.status).toBe(202); expect((await f.json(xToken)).jobId).toBe(first.job.id)
+  const apiKeyResponse = await fetch(f.url(route),{method:'POST',headers:{'content-type':'application/json','x-api-key':f.token},body:JSON.stringify({clientRequestId:'118-dedup'})})
+  expect(apiKeyResponse.status).toBe(202); expect((await f.json(apiKeyResponse)).jobId).toBe(first.job.id)
   const repeated = await f.download(first.job); expect(repeated.bytes.equals(first.bytes)).toBe(true)
   expect(repeated.response.headers.get('etag')).toBe('"' + first.job.result.artifact.sha256 + '"')
   expect(JSON.stringify(first.job)).not.toContain(f.dir)
   expect((await fetch(f.url('/api/job-artifacts/not-a-path'),{headers:f.headers})).status).toBe(400)
   const spec = developmentSpec, endpoint = spec.paths[route].post
   expect(endpoint.summary).toBe('提交专精特新中小企业当前有效名录后台导出')
-  expect(endpoint.security).toEqual([{bearerAuth:[]}]); expect(endpoint.responses['202']).toBeDefined()
+  expect(endpoint.security).toEqual(REST_ADMIN_SECURITY); expect(endpoint.responses['202']).toBeDefined()
   expect(endpoint.requestBody.content['application/json'].schema.additionalProperties).toBe(false)
   expect(Object.keys(endpoint.requestBody.content['application/json'].schema.properties)).toEqual(['clientRequestId','regenerateOf'])
-  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual([{bearerAuth:[]}])
+  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual(REST_ADMIN_SECURITY)
 })
 
 it('空集六表计数及产物过期缺失与成功历史分别可查', async () => {
@@ -122,13 +123,13 @@ it('空集六表计数及产物过期缺失与成功历史分别可查', async (
   await f.runtimeQuery('UPDATE business.job SET result = $1 WHERE id = $2', [
     JSON.stringify({ ...empty.job.result, artifact: { ...empty.job.result.artifact, expiresAt: '2000-01-01T00:00:00Z' } }), empty.job.id,
   ])
-  const expired = await f.json(await fetch(f.url('/api/jobs/' + empty.job.id)))
+  const expired = await f.getJson('/api/jobs/' + empty.job.id)
   expect(expired.state).toBe('done'); expect(expired.result.artifact.availability).toBe('expired')
   expect((await fetch(f.url(empty.job.result.artifact.downloadUrl),{headers:f.headers})).status).toBe(410)
   expect(existsSync(join(f.exportsDir,empty.job.id + '.xlsx'))).toBe(false)
   const missing = await f.workbook('118-missing')
   rmSync(join(f.exportsDir,missing.job.id + '.xlsx'))
-  const read = await f.json(await fetch(f.url('/api/jobs/' + missing.job.id)))
+  const read = await f.getJson('/api/jobs/' + missing.job.id)
   expect(read.state).toBe('done'); expect(read.result.artifact.availability).toBe('missing')
   expect((await fetch(f.url(missing.job.result.artifact.downloadUrl),{headers:f.headers})).status).toBe(404)
   const restored = await f.workbook('118-empty-regenerate',{regenerateOf:empty.job.id})
@@ -174,19 +175,19 @@ it('阻塞真实执行进程仍先返回202并共用队列取消', async () => {
   expect(pid).toBeGreaterThan(0)
   process.kill(pid!,'SIGSTOP')
   try {
-    const active = await f.json(await fetch(f.url('/api/jobs/' + activeId)))
+    const active = await f.getJson('/api/jobs/' + activeId)
     expect(active.state).toBe('running'); expect(active.params.titleCode).toBe('specialized_sme')
     expect((await fetch(f.url('/api/job-artifacts/' + activeId),{headers:f.headers})).status).toBe(404)
     const started = performance.now(), queuedResponse = await f.submit('118-queued')
     const submitMs = performance.now() - started
     expect(queuedResponse.status).toBe(202); expect(submitMs).toBeLessThan(1000)
     const queuedId = (await f.json(queuedResponse)).jobId; ids.push(queuedId)
-    const queued = await f.json(await fetch(f.url('/api/jobs/' + queuedId)))
+    const queued = await f.getJson('/api/jobs/' + queuedId)
     expect(queued.state).toBe('queued'); expect(queued.percent).toBeNull()
     const genericResponse = await fetch(f.url('/api/jobs'),{method:'POST',headers:f.headers,body:JSON.stringify({kind:'current-roster-export',params:{titleCode:'innovative_sme',clientRequestId:'118-shared-queue'}})})
     expect(genericResponse.status).toBe(202)
     const genericId = (await f.json(genericResponse)).jobId; ids.push(genericId)
-    const generic = await f.json(await fetch(f.url('/api/jobs/' + genericId)))
+    const generic = await f.getJson('/api/jobs/' + genericId)
     expect(generic.state).toBe('queued'); expect(generic.kind).toBe(active.kind)
     const duplicate = await f.submit('118-blocked'); expect(duplicate.status).toBe(202)
     expect((await f.json(duplicate)).jobId).toBe(activeId)
