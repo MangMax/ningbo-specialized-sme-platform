@@ -1,6 +1,6 @@
 import { normalizeReviewedUscc } from '../../layers/core/lib/enterprise-uscc.ts'
 import type { DbxReadOnlyClient } from './dbx-client.ts'
-import { sha256Hex, stableJsonHash } from './privacy-guard.ts'
+import { sha256Hex, stableJsonHash, stableStringify } from './privacy-guard.ts'
 import type { LegacySqlContract } from './sql-contract.ts'
 
 export interface TableColumnMeta {
@@ -47,18 +47,37 @@ export interface LegacyCultivationInfoRow {
   [key: string]: unknown
 }
 
+export interface LegacyCluePoolRow {
+  id: number
+  enterprise_name: string | null
+  credit_code: string | null
+  clue_source_1?: string | null
+  clue_source_2?: string | null
+  [key: string]: unknown
+}
+
+export interface SnapshotConsistencySource {
+  mode: 'dbx_mcp_keyset_paginated_non_transactional' | 'external_snapshot_file'
+  readTables: string[]
+  capturedBeforeUtc?: string
+  capturedAfterUtc?: string
+  notes: string
+}
+
 export interface FrozenLegacySnapshot {
   metadata: {
     connectionName: string
     database: string
     capturedAt: string
     statisticalYear: number
+    consistencySource?: SnapshotConsistencySource
   }
   schemaColumns: TableColumnMeta[]
   summaryRows: LegacySummaryRow[]
   mentoringRows: LegacyMentoringRow[]
   mentoringDetailAiRows: LegacyMentoringDetailAiRow[]
   cultivationInfoRows: LegacyCultivationInfoRow[]
+  cluePoolRows?: LegacyCluePoolRow[]
 }
 
 export interface LegacyExportRow {
@@ -74,6 +93,7 @@ export interface BaselineSummaryReport {
   database: string
   statisticalYear: number
   windowYears: readonly number[]
+  consistencySource: SnapshotConsistencySource
   schemaDigest: string
   sqlContract: {
     sqlSha256: string
@@ -99,6 +119,7 @@ export interface BaselineSummaryReport {
     mentoringRows: number
     mentoringDetailAiRows: number
     mentoringDetailOrphanRows: number
+    cluePoolRows: number | null
   }
   distributions: {
     ezsCreditCodeMultiplicity: Record<string, number>
@@ -114,6 +135,13 @@ export interface BaselineSummaryReport {
     duplicateDistributionSha256: string
     sortedJoinedResultSha256: string
     sortedOnePerEnterpriseSha256: string
+    sourceTableDigests: {
+      enterprise_zjtx_summary: string
+      enterprise_mentoring: string
+      enterprise_mentoring_detail_ai: string
+      enterprise_cultivation_info: string
+      enterprise_clue_pool: string | null
+    }
   }
 }
 
@@ -339,12 +367,33 @@ export function buildBaselineSummary(
   const sortedJoinedResultSha256 = hashExportRows(joinedRows, contract.activeHeaders)
   const sortedOnePerEnterpriseSha256 = hashExportRows(onePerEnterpriseRows, contract.activeHeaders)
 
+  const sourceTableDigests = {
+    enterprise_zjtx_summary: hashSourceTableRows(snapshot.summaryRows),
+    enterprise_mentoring: hashSourceTableRows(snapshot.mentoringRows),
+    enterprise_mentoring_detail_ai: hashSourceTableRows(snapshot.mentoringDetailAiRows),
+    enterprise_cultivation_info: hashSourceTableRows(snapshot.cultivationInfoRows),
+    enterprise_clue_pool: snapshot.cluePoolRows !== undefined ? hashSourceTableRows(snapshot.cluePoolRows) : null,
+  }
+
+  const consistencySource: SnapshotConsistencySource = snapshot.metadata.consistencySource ?? {
+    mode: 'external_snapshot_file',
+    readTables: [
+      'enterprise_zjtx_summary',
+      'enterprise_mentoring',
+      'enterprise_mentoring_detail_ai',
+      'enterprise_cultivation_info',
+      ...(snapshot.cluePoolRows !== undefined ? ['enterprise_clue_pool'] : []),
+    ],
+    notes: 'Loaded from an external frozen snapshot file without live DBX transaction metadata.',
+  }
+
   const computedFromRowDiff = joinedRows.length - snapshot.summaryRows.length
   const snapshotId = stableJsonHash({
     connectionName: snapshot.metadata.connectionName,
     database: snapshot.metadata.database,
     schemaDigest,
     sqlSha256: contract.sqlSha256,
+    sourceTableDigests,
     enterpriseSetSha256,
     sortedJoinedResultSha256,
   }).slice(0, 16)
@@ -355,6 +404,7 @@ export function buildBaselineSummary(
     database: snapshot.metadata.database,
     statisticalYear: contract.statisticalYear,
     windowYears: contract.windowYears,
+    consistencySource,
     schemaDigest,
     sqlContract: {
       sqlSha256: contract.sqlSha256,
@@ -380,6 +430,7 @@ export function buildBaselineSummary(
       mentoringRows: snapshot.mentoringRows.length,
       mentoringDetailAiRows: snapshot.mentoringDetailAiRows.length,
       mentoringDetailOrphanRows,
+      cluePoolRows: snapshot.cluePoolRows !== undefined ? snapshot.cluePoolRows.length : null,
     },
     distributions: {
       ezsCreditCodeMultiplicity,
@@ -395,8 +446,15 @@ export function buildBaselineSummary(
       duplicateDistributionSha256,
       sortedJoinedResultSha256,
       sortedOnePerEnterpriseSha256,
+      sourceTableDigests,
     },
   }
+}
+
+function hashSourceTableRows(rows: readonly Record<string, unknown>[]): string {
+  const sorted = [...rows].sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0))
+  const lines = sorted.map(row => stableStringify(row))
+  return sha256Hex(lines.join('\n'))
 }
 
 function hashExportRows(rows: readonly LegacyExportRow[], headers: readonly string[]): string {
@@ -408,19 +466,216 @@ function hashExportRows(rows: readonly LegacyExportRow[], headers: readonly stri
   return sha256Hex(chunks.join('\n'))
 }
 
+export interface SnapshotRevisionComparison {
+  consistent: boolean
+  tableDiffs: Record<string, {
+    rowCountA: number
+    rowCountB: number
+    changedRows: number
+    replacementCharRowsA: number
+    replacementCharRowsB: number
+    digestMatch: boolean
+  }>
+}
+
+export function compareSnapshotsForRevisionMatch(
+  snapA: FrozenLegacySnapshot,
+  snapB: FrozenLegacySnapshot,
+): SnapshotRevisionComparison {
+  const tables: Array<{ name: string, rowsA: readonly Record<string, unknown>[], rowsB: readonly Record<string, unknown>[] }> = [
+    { name: 'enterprise_zjtx_summary', rowsA: snapA.summaryRows, rowsB: snapB.summaryRows },
+    { name: 'enterprise_mentoring', rowsA: snapA.mentoringRows, rowsB: snapB.mentoringRows },
+    { name: 'enterprise_mentoring_detail_ai', rowsA: snapA.mentoringDetailAiRows, rowsB: snapB.mentoringDetailAiRows },
+    { name: 'enterprise_cultivation_info', rowsA: snapA.cultivationInfoRows, rowsB: snapB.cultivationInfoRows },
+  ]
+  if (snapA.cluePoolRows !== undefined || snapB.cluePoolRows !== undefined) {
+    tables.push({
+      name: 'enterprise_clue_pool',
+      rowsA: snapA.cluePoolRows ?? [],
+      rowsB: snapB.cluePoolRows ?? [],
+    })
+  }
+
+  const tableDiffs: SnapshotRevisionComparison['tableDiffs'] = {}
+  let consistent = true
+
+  for (const { name, rowsA, rowsB } of tables) {
+    const mapA = new Map(rowsA.map(r => [Number(r.id), stableStringify(r)]))
+    const mapB = new Map(rowsB.map(r => [Number(r.id), stableStringify(r)]))
+    const allIds = new Set([...mapA.keys(), ...mapB.keys()])
+    let changedRows = 0
+    let replacementCharRowsA = 0
+    let replacementCharRowsB = 0
+    for (const id of allIds) {
+      const sA = mapA.get(id)
+      const sB = mapB.get(id)
+      if (sA !== sB) changedRows += 1
+      if (sA && sA.includes('\uFFFD')) replacementCharRowsA += 1
+      if (sB && sB.includes('\uFFFD')) replacementCharRowsB += 1
+    }
+    const digestMatch = hashSourceTableRows(rowsA) === hashSourceTableRows(rowsB)
+    if (changedRows > 0 || !digestMatch) consistent = false
+    tableDiffs[name] = {
+      rowCountA: rowsA.length,
+      rowCountB: rowsB.length,
+      changedRows,
+      replacementCharRowsA,
+      replacementCharRowsB,
+      digestMatch,
+    }
+  }
+
+  return { consistent, tableDiffs }
+}
+
+export interface LegacySqlReferenceDataset {
+  sourceKind: 'live_dbx_sql'
+  sqlSha256: string
+  connectionName: string
+  database: string
+  capturedAt: string
+  headers: string[]
+  rows: {
+    enterpriseKey: string
+    rowId: string
+    ezsId: number
+    eciId: number | null
+    cells: Record<string, unknown>
+  }[]
+  resultSha256: string
+}
+
+function hasTopLevelClause(sql: string, keyword: 'WHERE' | 'ORDER BY' | 'LIMIT'): boolean {
+  const noComments = sql.replace(/(?:--|#)[^\r\n]*/g, '')
+  let depth = 0
+  let topLevel = ''
+  for (const ch of noComments) {
+    if (ch === '(') {
+      depth += 1
+      continue
+    }
+    if (ch === ')') {
+      depth = Math.max(0, depth - 1)
+      continue
+    }
+    if (depth === 0) topLevel += ch
+  }
+  const re = keyword === 'ORDER BY'
+    ? /\bORDER\s+BY\b/i
+    : new RegExp(`\\b${keyword}\\b`, 'i')
+  return re.test(topLevel)
+}
+
+/**
+ * Executes the real original legacy SQL directly against DBX (read-only) using
+ * deterministic keyset pagination on `(ezs.id, COALESCE(eci.id, 0))`, without
+ * altering the query's semantics (including any existing WHERE/ORDER BY/LIMIT).
+ */
+export async function executeLegacySqlReferenceFromDbx(
+  client: DbxReadOnlyClient,
+  sqlText: string,
+  options: { connectionName?: string, database?: string, pageSize?: number } = {},
+): Promise<LegacySqlReferenceDataset> {
+  const trimmedSql = sqlText.trim().replace(/;\s*$/, '')
+  if (!/^SELECT\b/i.test(trimmedSql)) {
+    throw new Error('Legacy reference SQL must start with SELECT')
+  }
+  const injectedSql = trimmedSql.replace(/^SELECT\b/i, 'SELECT ezs.id AS __ref_ezs_id, eci.id AS __ref_eci_id,')
+  const wrapAsSubquery = hasTopLevelClause(trimmedSql, 'WHERE')
+    || hasTopLevelClause(trimmedSql, 'ORDER BY')
+    || hasTopLevelClause(trimmedSql, 'LIMIT')
+
+  const pageSize = Math.min(Math.max(1, options.pageSize ?? 750), 1000)
+  let headers: string[] | null = null
+  let prevEzs = -1
+  let prevEci = -1
+  const rows: LegacySqlReferenceDataset['rows'] = []
+  const digestLines: string[] = []
+
+  for (;;) {
+    const pageSql = wrapAsSubquery
+      ? `SELECT * FROM (${injectedSql}) AS __legacy_ref WHERE (__ref_ezs_id > ${prevEzs} OR (__ref_ezs_id = ${prevEzs} AND COALESCE(__ref_eci_id, 0) > ${prevEci})) ORDER BY __ref_ezs_id ASC, COALESCE(__ref_eci_id, 0) ASC LIMIT ${pageSize}`
+      : `${injectedSql}\nWHERE (ezs.id > ${prevEzs} OR (ezs.id = ${prevEzs} AND COALESCE(eci.id, 0) > ${prevEci})) ORDER BY ezs.id ASC, COALESCE(eci.id, 0) ASC LIMIT ${pageSize}`
+
+    const res = await client.query(pageSql, pageSize)
+    if (res.columns.length < 2) {
+      throw new Error('Legacy reference SQL query did not return injected keyset columns')
+    }
+    const pageHeaders = res.columns.slice(2)
+    if (!headers) {
+      headers = pageHeaders
+    } else if (headers.length !== pageHeaders.length || headers.some((h, i) => h !== pageHeaders[i])) {
+      throw new Error('Legacy reference SQL returned inconsistent headers across pages')
+    }
+    if (res.rows.length === 0) break
+
+    for (const rawRow of res.rows) {
+      const ezsId = Number(rawRow[0])
+      const eciId = rawRow[1] == null ? null : Number(rawRow[1])
+      const cursorEci = eciId ?? 0
+      if (!Number.isFinite(ezsId) || (ezsId < prevEzs) || (ezsId === prevEzs && cursorEci <= prevEci)) {
+        throw new Error(`Non-monotonic keyset cursor (${ezsId}, ${cursorEci}) after (${prevEzs}, ${prevEci})`)
+      }
+      prevEzs = ezsId
+      prevEci = cursorEci
+
+      const cells: Record<string, unknown> = {}
+      const tuple: unknown[] = [ezsId, eciId]
+      for (let i = 0; i < headers.length; i += 1) {
+        const val = rawRow[i + 2] === undefined ? null : rawRow[i + 2]
+        cells[headers[i]!] = val
+        tuple.push(val)
+      }
+      const rawCc = cells['统一社会信用代码']
+      const normCc = normalizeLegacyCreditCode(rawCc)
+      const enterpriseKey = normCc ? `USCC:${normCc}` : `BLANK_EZS_ID:${ezsId}`
+      rows.push({
+        enterpriseKey,
+        rowId: `${ezsId}:${eciId ?? 0}`,
+        ezsId,
+        eciId,
+        cells,
+      })
+      digestLines.push(JSON.stringify(tuple))
+    }
+
+    if (res.rows.length < pageSize) break
+  }
+
+  return {
+    sourceKind: 'live_dbx_sql',
+    sqlSha256: sha256Hex(sqlText),
+    connectionName: options.connectionName ?? 'local',
+    database: options.database ?? 'nb_zjtx',
+    capturedAt: new Date().toISOString(),
+    headers: headers ?? [],
+    rows,
+    resultSha256: sha256Hex(digestLines.join('\n')),
+  }
+}
+
 export async function collectFrozenSnapshotFromDbx(
   client: DbxReadOnlyClient,
-  options: { connectionName?: string, database?: string, statisticalYear?: number } = {},
+  options: { connectionName?: string, database?: string, statisticalYear?: number, includeCluePool?: boolean } = {},
 ): Promise<FrozenLegacySnapshot> {
   const connectionName = options.connectionName ?? 'local'
   const database = options.database ?? 'nb_zjtx'
   const statisticalYear = options.statisticalYear ?? 2026
+  const includeCluePool = options.includeCluePool ?? true
+  const readTables = [
+    'enterprise_zjtx_summary',
+    'enterprise_mentoring',
+    'enterprise_mentoring_detail_ai',
+    'enterprise_cultivation_info',
+    ...(includeCluePool ? ['enterprise_clue_pool'] : []),
+  ]
+  const capturedBeforeUtc = new Date().toISOString()
 
   const schemaSql = [
     'SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT',
     'FROM information_schema.columns',
     `WHERE table_schema = '${database}'`,
-    `AND table_name IN ('enterprise_zjtx_summary', 'enterprise_mentoring', 'enterprise_mentoring_detail_ai', 'enterprise_cultivation_info')`,
+    `AND table_name IN (${readTables.map(t => `'${t}'`).join(', ')})`,
     'ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC',
   ].join(' ')
 
@@ -435,24 +690,36 @@ export async function collectFrozenSnapshotFromDbx(
     columnComment: String(r.COLUMN_COMMENT ?? ''),
   }))
 
-  const [summaryRows, mentoringRows, mentoringDetailAiRows, cultivationInfoRows] = await Promise.all([
-    client.readTableById<LegacySummaryRow>('enterprise_zjtx_summary', '*', 1000),
-    client.readTableById<LegacyMentoringRow>('enterprise_mentoring', '*', 1000),
-    client.readTableById<LegacyMentoringDetailAiRow>('enterprise_mentoring_detail_ai', '*', 1000),
-    client.readTableById<LegacyCultivationInfoRow>('enterprise_cultivation_info', '*', 1000),
-  ])
+  // Read sequentially to keep single-connection DBX keyset reads clean and deterministic
+  const summaryRows = await client.readTableById<LegacySummaryRow>('enterprise_zjtx_summary', '*', 1000)
+  const mentoringRows = await client.readTableById<LegacyMentoringRow>('enterprise_mentoring', '*', 1000)
+  const mentoringDetailAiRows = await client.readTableById<LegacyMentoringDetailAiRow>('enterprise_mentoring_detail_ai', '*', 1000)
+  const cultivationInfoRows = await client.readTableById<LegacyCultivationInfoRow>('enterprise_cultivation_info', '*', 1000)
+  const cluePoolRows = includeCluePool
+    ? await client.readTableById<LegacyCluePoolRow>('enterprise_clue_pool', '*', 1000)
+    : undefined
+
+  const capturedAfterUtc = new Date().toISOString()
 
   return {
     metadata: {
       connectionName,
       database,
-      capturedAt: new Date().toISOString(),
+      capturedAt: capturedAfterUtc,
       statisticalYear,
+      consistencySource: {
+        mode: 'dbx_mcp_keyset_paginated_non_transactional',
+        readTables,
+        capturedBeforeUtc,
+        capturedAfterUtc,
+        notes: 'Each table was read via independent read-only dbx_query keyset pagination (no multi-query REPEATABLE READ transaction in dbx-mcp); verify revision stability with a second capture or live SQL reference comparison.',
+      },
     },
     schemaColumns,
     summaryRows,
     mentoringRows,
     mentoringDetailAiRows,
     cultivationInfoRows,
+    ...(cluePoolRows !== undefined ? { cluePoolRows } : {}),
   }
 }

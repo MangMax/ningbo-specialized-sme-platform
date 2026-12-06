@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildBaselineSummary,
+  compareSnapshotsForRevisionMatch,
   evaluateLegacyExportRows,
+  executeLegacySqlReferenceFromDbx,
   type FrozenLegacySnapshot,
 } from '../../../tools/legacy-baseline/baseline.ts'
 import { assertReadOnlySql, DbxReadOnlyClient } from '../../../tools/legacy-baseline/dbx-client.ts'
@@ -128,6 +130,7 @@ describe('legacy baseline SQL contract and snapshot reproducibility', () => {
       mentoringRows: 3,
       mentoringDetailAiRows: 4,
       mentoringDetailOrphanRows: 1,
+      cluePoolRows: null,
     })
     expect(reportA.distributions.eciMatchesPerSummaryRow).toEqual({ '0': 1, '1': 1, '3': 1 })
     expect(reportA.distributions.eciExpansionFormulaCheck).toEqual({
@@ -139,6 +142,67 @@ describe('legacy baseline SQL contract and snapshot reproducibility', () => {
     const onePerRow = evaluateLegacyExportRows(snapA, contract, { includeEciExpansion: false })
     const enterprise1 = onePerRow.find(r => r.ezsId === 10)
     expect(enterprise1?.cells['存在问题（第一轮）']).toBe('并列较大ID胜出')
+  })
+
+  it('changes snapshotId when ANY non-exported source column or secondary table cell mutates', () => {
+    const contract = parseLegacyExportSql(SAMPLE_SQL, 2026)
+    const snapA = makeSyntheticSnapshot()
+    const snapB = structuredClone(snapA)
+    // investment_project is NOT in SAMPLE_SQL active headers, yet it is part of the frozen source table
+    snapB.summaryRows[0]!.investment_project = '432.10'
+
+    const reportA = buildBaselineSummary(snapA, contract)
+    const reportB = buildBaselineSummary(snapB, contract)
+    expect(reportB.snapshotId).not.toBe(reportA.snapshotId)
+
+    const snapC = structuredClone(snapA)
+    snapC.cultivationInfoRows[0]!.xiaojuren_remark = 'updated remark'
+    const reportC = buildBaselineSummary(snapC, contract)
+    expect(reportC.snapshotId).not.toBe(reportA.snapshotId)
+
+    const revMatch = compareSnapshotsForRevisionMatch(snapA, snapA)
+    expect(revMatch.consistent).toBe(true)
+    const revDrift = compareSnapshotsForRevisionMatch(snapA, snapB)
+    expect(revDrift.consistent).toBe(false)
+    expect(revDrift.tableDiffs.enterprise_zjtx_summary?.changedRows).toBe(1)
+  })
+
+  it('executes real SQL reference queries with keyset pagination and preserves top-level WHERE clauses', async () => {
+    const executedSqls: string[] = []
+    const fakeClient = {
+      async query(sql: string) {
+        executedSqls.push(sql)
+        if (sql.includes('WHERE 1=0')) {
+          return {
+            columns: ['__ref_ezs_id', '__ref_eci_id', '区县', '统一社会信用代码'],
+            columnTypes: ['int', 'int', 'text', 'varchar'],
+            rows: [],
+            truncated: false,
+            hasMore: false,
+          }
+        }
+        return {
+          columns: ['__ref_ezs_id', '__ref_eci_id', '区县', '统一社会信用代码'],
+          columnTypes: ['int', 'int', 'text', 'varchar'],
+          rows: [
+            [10, 1, '海曙区', '91330200MA20000101'],
+            [10, 2, '海曙区', '91330200MA20000101'],
+          ],
+          truncated: false,
+          hasMore: false,
+        }
+      },
+    } as unknown as DbxReadOnlyClient
+
+    const normalRef = await executeLegacySqlReferenceFromDbx(fakeClient, SAMPLE_SQL)
+    expect(normalRef.headers).toEqual(['区县', '统一社会信用代码'])
+    expect(normalRef.rows).toHaveLength(2)
+    expect(normalRef.rows.map(r => r.rowId)).toEqual(['10:1', '10:2'])
+
+    const whereFalseRef = await executeLegacySqlReferenceFromDbx(fakeClient, `${SAMPLE_SQL}\nWHERE 1=0`)
+    expect(whereFalseRef.rows).toHaveLength(0)
+    expect(executedSqls[1]).toContain('SELECT * FROM (')
+    expect(executedSqls[1]).toContain('WHERE 1=0')
   })
 
   it('enforces read-only SQL and off-Git output path guards', () => {
