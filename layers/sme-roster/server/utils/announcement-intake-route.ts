@@ -10,6 +10,10 @@ export function intakeRoute<T>(handle: (id: number, input: T, filesDir: string, 
   return defineEventHandler(async event => {
     setHeader(event, 'cache-control', 'no-store')
     if (access === 'browser-write') {
+      if (event.req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        setResponseStatus(event, 415)
+        return { error: { code: 'unsupported_media_type', message: '公告补录需要 application/json 请求' } }
+      }
       if (!rosterWriteEnabled()) {
         setResponseStatus(event, 503)
         return { error: { code: 'write_disabled', message: '当前应用为只读模式' } }

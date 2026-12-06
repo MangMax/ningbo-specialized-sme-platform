@@ -100,6 +100,9 @@ it('lists immutable announcement versions and gates a real preflight, plan-bound
     const post = (body: unknown, headers: Record<string, string> = { cookie, origin }) =>
       fetch(url + '/browser-supplement', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
     const preview = { ...review, preflight: true }
+    const unsupported = await post(preview, { cookie, origin, 'content-type': 'text/plain' })
+    expect(unsupported.status).toBe(415)
+    expect(await unsupported.json()).toMatchObject({ error: { code: 'unsupported_media_type' } })
     expect((await post(preview, {})).status).toBe(401)
     const csrfRejectedHeaders: Record<string, string>[] = [
       { cookie },
