@@ -1,7 +1,7 @@
-import pg from 'pg'
 import { listAllMcpTools } from '../../support/mcp-tools'
-import { registerFixtureAdmin } from '../../support/admin-auth'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import pg from 'pg'
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
@@ -22,33 +22,39 @@ const api = { authorization: `Bearer ${token}` }, policyBase = { retentionDays: 
 const children: ChildProcess[] = [], observations: unknown[] = []
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let boundaryRuntime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
-let baseUrl = '', boundaryUrl = '', output = '', boundaryOutput = '', beforeDbHash = ''
+let baseUrl = '', boundaryUrl = '', boundaryCookie = '', output = '', boundaryOutput = '', beforeDbHash = ''
+let sessionHeaders: Record<string, string> = {}, sessionCookie = ''
 async function call(path: string, init: RequestInit = {}) {
   const response = await fetch(baseUrl + path, { ...init, signal: AbortSignal.timeout(5000) })
   const text = await response.text()
   let body: any; try { body = JSON.parse(text) } catch { body = text }
   return { status: response.status, body, headers: response.headers, requestId: response.headers.get('x-request-id') }
 }
-const getPolicy = () => call('/api/logs/policy', { headers: api })
-const patch = (body: unknown, authorized = true) => call('/api/logs/policy', { method: 'PATCH', headers: { 'content-type': 'application/json', ...(authorized ? api : {}) }, body: JSON.stringify(body) })
-const rpc = (name: string, args: unknown, authorized = true, extra = '') => call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? { authorization: `Bearer ${mcpToken}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: extra || 7, method: 'tools/call', params: { name, arguments: args } }) })
+const getPolicy = () => call('/api/logs/policy', { headers: sessionHeaders })
+const patch = (body: unknown, authorized = true) => call('/api/logs/policy', { method: 'PATCH', headers: authorized ? sessionHeaders : { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const rpc = (name: string, args: unknown, authorized = true, extra = '') => call('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? { 'x-mcp-token': mcpToken, cookie: sessionCookie } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: extra || 7, method: 'tools/call', params: { name, arguments: args } }) })
 function rpcBody(result: any) { expect(result.body.error).toBeUndefined(); expect(result.body.result.isError).not.toBe(true); return result.body.result.structuredContent ?? JSON.parse(result.body.result.content[0].text) }
 async function logFor(requestId: string | null) {
   let rows: any[] = []
-  await expect.poll(async () => { const result = await call('/api/logs?' + new URLSearchParams({ requestId: requestId!, limit: '100' }), { headers: api }); expect(result.status).toBe(200); rows = result.body.rows; return rows.length }, { timeout: 6000 }).toBeGreaterThan(0)
+  await expect.poll(async () => { const result = await call('/api/logs?' + new URLSearchParams({ requestId: requestId!, limit: '100' }), { headers: sessionHeaders }); expect(result.status).toBe(200); rows = result.body.rows; return rows.length }, { timeout: 6000 }).toBeGreaterThan(0)
   return rows
 }
 async function boundary(body: string, observedLength?: string, authorized = true, path = '/') {
-  const response = await fetch(boundaryUrl + path, { method: 'PATCH', headers: { 'content-type': 'application/json', ...(authorized ? api : {}), ...(observedLength === undefined ? {} : { 'x-fixture-length': observedLength }) }, body, signal: AbortSignal.timeout(5000) })
+  const response = await fetch(boundaryUrl + path, { method: 'PATCH', headers: { 'content-type': 'application/json', ...(authorized ? { cookie: boundaryCookie, origin: boundaryUrl, 'sec-fetch-site': 'same-origin' } : {}), ...(observedLength === undefined ? {} : { 'x-fixture-length': observedLength }) }, body, signal: AbortSignal.timeout(5000) })
   return { status: response.status, body: await response.json() as any, headers: response.headers }
 }
 
 /** Send only a prefix; the application must respond before the withheld tail. */
 function prefixRequest(base: string, authorized: boolean, prefix = '', observed?: string): Promise<{ status: number; text: string; headers: import('node:http').IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
+    const authHeaders = authorized
+      ? (base === boundaryUrl
+        ? { cookie: boundaryCookie, origin: boundaryUrl, 'sec-fetch-site': 'same-origin' }
+        : { cookie: sessionCookie, origin: baseUrl, 'sec-fetch-site': 'same-origin' })
+      : {}
     const req = request(new URL('/api/logs/policy', base), { method: 'PATCH', headers: {
       'content-type': 'application/json', 'content-length': '50000', connection: 'close',
-      ...(authorized ? api : {}), ...(observed ? { 'x-fixture-length': observed } : {}),
+      ...authHeaders, ...(observed ? { 'x-fixture-length': observed } : {}),
     } }, res => {
       let text = ''; res.on('data', c => { text += c }); res.on('end', () => { resolve({ status: res.statusCode!, text, headers: res.headers }); req.destroy() })
     })
@@ -62,15 +68,20 @@ beforeAll(async () => {
   boundaryRuntime = await postgresRuntimeFixture({ dir: root })
   const pool = new pg.Pool({ connectionString: runtime.url })
   try { await registerFixtureAdmin(pool, token) } finally { await pool.end() }
-  beforeDbHash = businessDigest(runtime)
   for (const name of ['files', 'incoming']) mkdirSync(join(root, name))
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); baseUrl = `http://127.0.0.1:${port}`
   const child = spawnCompiledApp(port, { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '1', NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'), NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } }); children.push(child)
   child.stdout!.on('data', c => { output += c }); child.stderr!.on('data', c => { output += c })
   await waitForHttp(baseUrl + '/api/health', { child })
+  const session = await signInFixtureAdmin(baseUrl)
+  beforeDbHash = businessDigest(runtime)
+  sessionHeaders = session.headers
+  sessionCookie = session.cookie
   const boundaryChild = spawn(process.execPath, ['tests/logging/policy/fixtures/stream-boundary-server.mjs'], { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: { ...process.env, ...boundaryRuntime.env } }); children.push(boundaryChild)
   boundaryChild.stdout!.on('data', c => { boundaryOutput += c }); boundaryChild.stderr!.on('data', c => { boundaryOutput += c })
-  boundaryUrl = await new Promise<string>((resolve, reject) => { boundaryChild.once('error', reject); boundaryChild.once('exit', () => reject(new Error(boundaryOutput))); boundaryChild.once('message', (m: any) => resolve(`http://127.0.0.1:${m.port}`)) })
+  const boundaryReady = await new Promise<{ port: number; cookie: string }>((resolve, reject) => { boundaryChild.once('error', reject); boundaryChild.once('exit', () => reject(new Error(boundaryOutput))); boundaryChild.once('message', (m: any) => resolve(m)) })
+  boundaryUrl = `http://127.0.0.1:${boundaryReady.port}`
+  boundaryCookie = boundaryReady.cookie
   observations.push({ root, baseUrl, boundaryUrl, children: children.map(c => c.pid), artifactHash: hashBuiltServer(), beforeDbHash })
 }, 360000)
 afterAll(async () => {
@@ -88,7 +99,7 @@ afterAll(async () => {
 it('denies REST and MCP before policy execution and reads no unauthorized body or store', async () => {
   expect(storedLogRows(boundaryRuntime)).toBe('')
   const result = await boundary(JSON.stringify({ private: PRIVATE }), undefined, false)
-  expect(result).toMatchObject({ status: 401, body: { error: { code: 'log_access_denied' } } })
+  expect(result).toMatchObject({ status: 401, body: { error: { code: 'unauthorized' } } })
   expect(result.headers.get('cache-control')).toBe('no-store'); expect(result.headers.get('x-fixture-data-readers')).toBe('0')
   expect(storedLogRows(boundaryRuntime)).toBe('')
   const beforeBody = await prefixRequest(baseUrl, false); expect(beforeBody.status).toBe(401); expect(beforeBody.headers['cache-control']).toBe('no-store')
@@ -113,7 +124,7 @@ it('preserves the JSON error envelope and default cache policy for uncacheable A
   expect(missing.headers.get('cache-control')).toBe('no-cache')
   expect(missing.body).toMatchObject({ error: true, statusCode: 404, statusMessage: 'Not Found' })
 
-  const unsupported = await call('/api/files/acceptance-archive.doc', { headers: { accept: 'application/json' } })
+  const unsupported = await call('/api/files/acceptance-archive.doc', { headers: { ...api, accept: 'application/json' } })
   expect(unsupported.status).toBe(415)
   expect(unsupported.headers.get('content-type')).toBe('application/json')
   expect(unsupported.body).toMatchObject({
@@ -130,15 +141,14 @@ for (const action of ['commit', 'preflight'] as const) it(`retains the parse-res
   for (const headers of headerCases) {
     const response = await call(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' })
     expect(response.status).toBe(401)
-    // Nitro echoes the submitted URL here; ID privacy covers protected log responses below.
-    expect(response.body.url).toBe(requestURL)
     expect(response.headers.get('cache-control')).toBe('no-store')
-    expect(response.headers.get('www-authenticate')).toBe('Bearer realm="agent-api"')
+    expect(response.body).toMatchObject({ error: { code: headers.authorization ? 'invalid_api_key' : 'unauthorized' } })
+    expect(JSON.stringify(response.body)).not.toContain(fileId)
     expect(response.requestId).toBeTruthy()
     const rows = await logFor(response.requestId)
     const event = rows.find(row => row.operation === 'http.request')
     expect(event).toMatchObject({ source: 'http', httpMethod: 'POST', httpRoute: template, statusCode: 401 })
-    const detail = await call('/api/logs/' + event.id, { headers: api })
+    const detail = await call('/api/logs/' + event.id, { headers: sessionHeaders })
     expect(detail.status).toBe(200); expect(detail.body).toEqual(event)
     expect(JSON.stringify({ rows, detail: detail.body })).not.toContain(fileId)
   }
@@ -165,12 +175,12 @@ for (const field of LOG_FIELD_PROFILES[0].fields) it(`real request hook omits ${
   // Existing stdout is intentionally limited to ten lines/second. Reserve a fresh
   // window before the specific request whose projection is compared with storage.
   await new Promise(resolve => setTimeout(resolve, 1050))
-  const kinds = await call('/api/jobs/kinds?private=' + PRIVATE, { headers: api }); expect(kinds.status).toBe(200)
+  const kinds = await call('/api/jobs/kinds?private=' + PRIVATE); expect(kinds.status).toBe(200)
   const event = (await logFor(kinds.requestId)).find(e => e.operation === 'http.request')
   expect(event).toMatchObject({ source: 'http', outcome: 'success', level: 'info', requestId: kinds.requestId, fieldCapture: { profile: 'http', revision: saved.body.revision, disabled: [field.key] } })
   expect(event).not.toHaveProperty(field.key)
   for (const retained of LOG_FIELD_PROFILES[0].fields.filter(f => f.key !== field.key)) expect(event).toHaveProperty(retained.key)
-  const detail = await call('/api/logs/' + event.id, { headers: api }); expect(detail.status).toBe(200); expect(detail.body).toEqual(event)
+  const detail = await call('/api/logs/' + event.id, { headers: sessionHeaders }); expect(detail.status).toBe(200); expect(detail.body).toEqual(event)
   await expect.poll(() => output.split('\n').flatMap(line => { try { return [JSON.parse(line)] } catch { return [] } }).find(e => e.id === event.id)).toEqual(event)
   expect((await call('/api/logs/' + event.id)).status).toBe(401)
   expect(JSON.stringify(event)).not.toContain(PRIVATE)
@@ -210,14 +220,14 @@ it('keeps MCP transport fields when every HTTP field is disabled and health resp
 
 for (const size of [4095, 4096, 4097]) it(`bounds actual REST JSON whitespace at ${size} UTF8 bytes`, async () => {
   const text = JSON.stringify(policyBase); const body = text + ' '.repeat(size - Buffer.byteLength(text))
-  const result = await call('/api/logs/policy', { method: 'PATCH', headers: { ...api, 'content-type': 'application/json' }, body })
+  const result = await call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders, body })
   expect(result.status).toBe(size > 4096 ? 413 : 200); expect(result.headers.get('cache-control')).toBe('no-store')
   if (size > 4096) expect(result.body).toEqual({ error: { code: 'log_body_too_large' } })
 })
 for (const size of [4095, 4096, 4097]) it(`counts actual multibyte body rather than character length at ${size} bytes`, async () => {
   const prefix = JSON.stringify({ ...policyBase, privateField: PRIVATE + '汉'.repeat(1200) })
   const body = prefix + ' '.repeat(size - Buffer.byteLength(prefix)); expect(Buffer.byteLength(body)).toBe(size); expect(body.length).toBeLessThan(4096)
-  const result = await call('/api/logs/policy', { method: 'PATCH', headers: { ...api, 'content-type': 'application/json' }, body })
+  const result = await call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders, body })
   expect(result.status).toBe(size > 4096 ? 413 : 400); expect(result.headers.get('cache-control')).toBe('no-store')
   expect(JSON.stringify(result.body)).not.toContain(PRIVATE)
 })
@@ -240,14 +250,15 @@ for (const length of ['missing', 'not-a-number', '1e3', '-1', '0', '4097']) it(`
 })
 
 it('returns stable no-store 400 for malformed JSON without leaking raw input', async () => {
-  const response = await call('/api/logs/policy', { method: 'PATCH', headers: { ...api, 'content-type': 'application/json' }, body: '{"private":"' + PRIVATE })
+  const response = await call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders, body: '{"private":"' + PRIVATE })
   expect(response.status).toBe(400); expect(response.body).toEqual({ error: { code: 'invalid_log_input' } }); expect(response.headers.get('cache-control')).toBe('no-store')
   expect((await call('/api/health')).status).toBe(200)
 })
 
 it('preserves clear authorization explicit range confirmation and safe parse errors', async () => {
-  const clear = (body: string, authorized = true) => call('/api/logs/clear', { method: 'POST', headers: { 'content-type': 'application/json', ...(authorized ? api : {}) }, body })
+  const clear = (body: string, authorized = true) => call('/api/logs/clear', { method: 'POST', headers: authorized ? sessionHeaders : { 'content-type': 'application/json' }, body })
   expect((await clear('{}', false)).status).toBe(401)
+  expect((await call('/api/logs/clear', { method: 'POST', headers: { ...api, 'content-type': 'application/json' }, body: JSON.stringify({ from: '2000-01-01', to: '2000-01-02', confirm: true }) })).status).toBe(403)
   for (const body of [{ confirm: true }, { from: '2000-01-01', to: '2000-01-02', confirm: false }]) { const result = await clear(JSON.stringify(body)); expect(result.status).toBe(400); expect(result.body.error.code).toBe('invalid_log_input') }
   const valid = await clear(JSON.stringify({ from: '2000-01-01', to: '2000-01-02', confirm: true })); expect(valid.status).toBe(200); expect(valid.body).toEqual({ deleted: 0, hasMore: false })
   const malformed = await clear('{"private":"' + PRIVATE); expect(malformed.status).toBe(400); expect(malformed.body).toEqual({ error: { code: 'invalid_log_input' } }); expect(malformed.headers.get('cache-control')).toBe('no-store')
@@ -310,9 +321,7 @@ it('uses policy argument budget rather than the JSONRPC envelope and preserves p
   const previous = (await getPolicy()).body.fieldControls
   const result = await rpc('set_runtime_log_policy', policyBase, true, ' '.repeat(5000)); expect(result.status).toBe(200); expect(rpcBody(result).fieldControls).toEqual(previous)
   for (const path of ['/_openapi.json', '/_scalar', '/_swagger']) expect((await call(path)).status).toBe(404)
-  expect((await call('/api/health')).status).toBe(200)
-  expect((await call('/api/jobs/kinds')).status).toBe(401)
-  expect((await call('/api/jobs/kinds', { headers: api })).status).toBe(200)
+  for (const path of ['/api/health', '/api/jobs/kinds']) expect((await call(path)).status).toBe(200)
   expect(output + boundaryOutput).not.toContain(PRIVATE)
   expect(storedLogRows(runtime)).not.toContain(PRIVATE)
   expect(businessDigest(runtime)).toBe(beforeDbHash)
@@ -321,7 +330,7 @@ it('uses policy argument budget rather than the JSONRPC envelope and preserves p
 
 it('keeps missing length rejection in real HTTP and separates native invalid length parsing', async () => {
   const missing = await new Promise<{ status: number; text: string; noStore: unknown }>((resolve, reject) => {
-    const req = request(new URL('/api/logs/policy', baseUrl), { method: 'PATCH', headers: { ...api, 'content-type': 'application/json', 'transfer-encoding': 'chunked', connection: 'close' } }, res => {
+    const req = request(new URL('/api/logs/policy', baseUrl), { method: 'PATCH', headers: { ...sessionHeaders, 'transfer-encoding': 'chunked', connection: 'close' } }, res => {
       let text = ''; res.on('data', c => { text += c }); res.on('end', () => resolve({ status: res.statusCode!, text, noStore: res.headers['cache-control'] }))
     }); req.on('error', reject); req.end(JSON.stringify(policyBase))
   })

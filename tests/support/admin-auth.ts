@@ -1,7 +1,7 @@
 import { defaultKeyHasher } from '@better-auth/api-key'
 import { hashPassword } from 'better-auth/crypto'
 import type pg from 'pg'
-import { AUTH_API_KEY_PRESETS } from '../../layers/core/server/utils/auth-contract'
+import { AUTH_API_KEY_PRESETS, type AuthApiKeyPreset } from '../../layers/core/server/utils/auth-contract'
 
 const SYNTHETIC_ADMIN_ID = 'fixture-admin-u1'
 export const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
@@ -9,6 +9,25 @@ export const SYNTHETIC_ADMIN_PASSWORD = 'FixtureAdminPass#2026'
 const SYNTHETIC_KEY_ID = 'fixture-admin-k1'
 export const fixtureKeyActor = { type: 'agent', id: `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}` } as const
 export const fixtureSessionActor = { type: 'user', id: `admin:${SYNTHETIC_ADMIN_ID}` } as const
+
+export async function registerFixtureApiKey(
+  pool: Pick<pg.Pool, 'query'>,
+  input: { id: string; name: string; token: string; preset: AuthApiKeyPreset },
+) {
+  const keyHash = await defaultKeyHasher(input.token)
+  const spec = AUTH_API_KEY_PRESETS[input.preset]
+  const permissions = JSON.stringify(spec.permissions)
+  await pool.query(
+    `INSERT INTO business.auth_api_key (
+       id, config_id, name, start, reference_id, prefix, key,
+       enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
+       created_at, updated_at, permissions
+     )
+     VALUES ($1, 'default', $2, $3, $4, $5, $6, true, false, 60000, 60000, 0, now(), now(), $7)
+     ON CONFLICT (id) DO UPDATE SET key = EXCLUDED.key, enabled = true, permissions = EXCLUDED.permissions`,
+    [input.id, input.name, input.token.slice(0, 6), SYNTHETIC_ADMIN_ID, spec.prefix, keyHash, permissions],
+  )
+}
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
   const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)

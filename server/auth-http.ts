@@ -10,6 +10,8 @@ import {
   verifySameOriginCsrf,
 } from '../layers/core/server/utils/auth-contract'
 
+import { setRequestLogMetadata } from '../layers/core/lib/logging'
+
 const MAX_AUTH_BODY_BYTES = 16 * 1024
 
 function jsonResponse(status: number, body: unknown, setCookies: readonly string[] = []): Response {
@@ -93,6 +95,7 @@ export default defineHandler(async (event) => {
       return jsonResponse(401, { error: { code: 'unauthorized', message: 'Authentication required' } })
     }
 
+    setRequestLogMetadata(event, { actor: { type: 'admin', id: current.user.id, via: 'session' } })
     const authDb = usePostgresAuthDb()
     const [target] = await authDb
       .select({ id: authSession.id, token: authSession.token })
@@ -115,6 +118,14 @@ export default defineHandler(async (event) => {
       ? revokeCookies
       : [...sessionResult.headers.getSetCookie(), ...revokeCookies]
     return jsonResponse(200, { status: Boolean(revoked.response?.status) }, responseCookies)
+  }
+
+  if (routeKey === 'POST /sign-out' || routeKey === 'POST /revoke-sessions') {
+    // Capture the current actor before Better Auth removes the session.
+    const current = await auth.api.getSession({ headers: request.headers, query: { disableRefresh: true } }).catch(() => null)
+    if (current?.user.role === 'admin' && !current.user.banned) {
+      setRequestLogMetadata(event, { actor: { type: 'admin', id: current.user.id, via: 'session' } })
+    }
   }
 
   let forwardRequest = request
@@ -161,6 +172,9 @@ export default defineHandler(async (event) => {
   }
   try {
     const parsed = JSON.parse(text)
+    if ((subpath === '/sign-in/email' || subpath === '/change-password') && parsed?.user?.role === 'admin' && !parsed.user.banned && typeof parsed.user.id === 'string') {
+      setRequestLogMetadata(event, { actor: { type: 'admin', id: parsed.user.id, via: 'session' } })
+    }
     const projected = projectAuthHttpBody(subpath, parsed)
     return buildProjectedResponse(upstream, JSON.stringify(projected))
   } catch {

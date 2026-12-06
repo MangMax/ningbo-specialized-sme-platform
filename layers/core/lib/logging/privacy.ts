@@ -1,10 +1,11 @@
 import { clientRequestReference } from '../client-logging/request-reference'
 import { randomUUID } from 'node:crypto'
 import {
+  LOG_ACTOR_INITIATOR_TYPES, LOG_ACTOR_TYPES, LOG_ACTOR_VIAS,
   LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, LOG_SUPPORTED_INTEGRATIONS,
   MCP_CLIENT_CLASSES, MCP_PROTOCOL_VERSIONS, MCP_RPC_METHODS,
   TUS_UPLOAD_METHODS, TUS_UPLOAD_PHASES,
-  type LogEvent, type LogInput, type McpClientMetadata, type McpLogContext, type TusLogContext,
+  type LogActor, type LogEvent, type LogInput, type McpClientMetadata, type McpLogContext, type TusLogContext,
 } from './contract'
 import { safeHttpMethod, safeHttpRoute } from './http'
 import { httpLogModule, mcpLogModule, registeredLogModule } from './module'
@@ -16,6 +17,9 @@ const mcpRpcMethods = new Set<string>(MCP_RPC_METHODS)
 const mcpProtocolVersions = new Set<string>(MCP_PROTOCOL_VERSIONS)
 const tusUploadMethods = new Set<string>(TUS_UPLOAD_METHODS)
 const tusUploadPhases = new Set<string>(TUS_UPLOAD_PHASES)
+const logActorTypes = new Set<string>(LOG_ACTOR_TYPES)
+const logActorVias = new Set<string>(LOG_ACTOR_VIAS)
+const logActorInitiatorTypes = new Set<string>(LOG_ACTOR_INITIATOR_TYPES)
 const semanticVersion = /^\d{1,4}(?:\.\d{1,4}){0,3}(?:-[0-9A-Za-z.-]{1,24})?$/
 /** Default @tus/utils Uid.rand(): 16 random bytes rendered as 32 lowercase hex. */
 const tusUploadId = /^[a-f0-9]{32}$/
@@ -90,6 +94,46 @@ export function safeTusContext(value: unknown): TusLogContext | undefined {
     ...(offset !== undefined ? { offset } : {}),
   }
 }
+/** Strict allowlist projection for operator/service/worker/anonymous attribution. */
+export function safeLogActor(value: unknown): LogActor | undefined {
+  const raw = record(value)
+  if (typeof raw.type !== 'string' || !logActorTypes.has(raw.type)) return undefined
+  const type = raw.type as LogActor['type']
+  if (type === 'anonymous') return { type: 'anonymous' }
+  const actor: LogActor = { type }
+  if (typeof raw.id === 'string' && identifier.test(raw.id)) actor.id = raw.id
+  if (typeof raw.via === 'string' && logActorVias.has(raw.via)) actor.via = raw.via as LogActor['via']
+  if (type === 'job_worker') {
+    if (typeof raw.initiatedByType === 'string' && logActorInitiatorTypes.has(raw.initiatedByType)) {
+      actor.initiatedByType = raw.initiatedByType as LogActor['initiatedByType']
+    }
+    if (typeof raw.initiatedById === 'string' && identifier.test(raw.initiatedById)) actor.initiatedById = raw.initiatedById
+    if (typeof raw.reopenedById === 'string' && identifier.test(raw.reopenedById)) actor.reopenedById = raw.reopenedById
+  }
+  return actor
+}
+/** Project an application principal or job execution principal into a safe LogActor. */
+export function logActorFromPrincipal(principal: unknown): LogActor | undefined {
+  const raw = record(principal)
+  if (raw.type === 'anonymous') return { type: 'anonymous' }
+  if (raw.type === 'admin' || raw.type === 'service') {
+    return safeLogActor({ type: raw.type, id: raw.id, via: raw.via })
+  }
+  if (raw.type === 'job_worker') {
+    const initiatedBy = record(raw.initiatedBy)
+    const reopenedBy = record(raw.reopenedBy)
+    return safeLogActor({
+      type: 'job_worker',
+      id: raw.id,
+      via: raw.via,
+      ...(initiatedBy.type === 'admin' || initiatedBy.type === 'service'
+        ? { initiatedByType: initiatedBy.type, initiatedById: initiatedBy.id }
+        : {}),
+      ...(typeof reopenedBy.id === 'string' ? { reopenedById: reopenedBy.id } : {}),
+    })
+  }
+  return undefined
+}
 /** No free text, objects, headers, URL/query, errors or host paths cross this boundary. */
 export function safeLogEvent(input: LogInput): LogEvent {
   const event: LogEvent = {
@@ -105,6 +149,8 @@ export function safeLogEvent(input: LogInput): LogEvent {
     event.origin = { runtime: origin.runtime, integration: origin.integration, capture: origin.capture } as NonNullable<LogEvent['origin']>
     if (['request', 'background', 'worker', 'page'].includes(origin.execution as string)) event.origin.execution = origin.execution as NonNullable<LogEvent['origin']>['execution']
   }
+  const actor = safeLogActor(input.actor)
+  if (actor) event.actor = actor
   for (const key of ['requestId', 'traceId', 'taskId', 'resourceType', 'parentEventId'] as const) {
     const value = input[key]
     if (typeof value === 'string' && identifier.test(value)) event[key] = value
@@ -174,6 +220,7 @@ export function projectEvlog(input: Record<string, unknown>): LogInput {
     requestId: typeof input.requestId === 'string' ? input.requestId : undefined,
     traceId: typeof input.traceId === 'string' ? input.traceId : undefined,
     // App entry metadata wins; toolkit's own `mcp` object can only fill method.
+    actor: safeLogActor(input.applicationLogActor),
     mcp,
     tus: safeTusContext(input.applicationLogTus),
   }

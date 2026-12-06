@@ -56,10 +56,13 @@ export function decodeStoredLogCollection(value: unknown, initial: LogCollection
   const raw = record(legacy ? value : envelope!.collection, ['sources', 'integrations'])
   const validated = validate(raw)
   const collection = {} as LogCollection
+  const additiveSources = new Set(['auth', 'log'])
   for (const dimension of ['sources', 'integrations'] as const) {
     const rules = validated[dimension]!
     for (const key of Object.keys(initial[dimension])) {
-      if (!Object.hasOwn(rules, key) && !(legacy && dimension === 'integrations')) throw new Error('invalid_log_policy')
+      if (!Object.hasOwn(rules, key)
+        && !(legacy && dimension === 'integrations')
+        && !(dimension === 'sources' && additiveSources.has(key))) throw new Error('invalid_log_policy')
     }
     collection[dimension] = { ...initial[dimension], ...rules } as never
   }

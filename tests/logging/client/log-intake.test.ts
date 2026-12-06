@@ -131,3 +131,44 @@ it('retains only a bounded untrusted related request reference beside trusted in
   expect(await applicationLogs().detail(id)).toMatchObject({ untrustedRelatedRequestId: 'original-response-180', requestId: 'intake-180', traceId: 'intake-trace-180' })
   expect(JSON.stringify(await applicationLogs().detail(id))).not.toContain('forged')
 })
+
+it('accepts pure pre-login diagnostic batches anonymously and rejects any mixed batch atomically with 401', async () => {
+  const intake = createClientLogIntake()
+  const allowed = intake.accept([
+    { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+    { event: { kind: 'interaction_failure', page: 'login', level: 'warn' } },
+    { event: { kind: 'unhandled_rejection', page: 'login', level: 'error' } },
+  ], 'anon-peer-1', { requestId: 'req-anon-ok' }, { mode: 'anonymous_login', actor: { type: 'anonymous' } })
+  expect(allowed).toEqual({ status: 202, accepted: 3, duplicates: 0 })
+  await applicationLogs().flush()
+  const okRows = (await applicationLogs().list({ requestId: 'req-anon-ok', source: 'client' })).rows
+  expect(okRows).toHaveLength(3)
+  for (const row of okRows) {
+    expect(row).toMatchObject({ module: 'core', source: 'client', actor: { type: 'anonymous' } })
+  }
+
+  for (const [label, batch] of [
+    ['unrecognized event', [
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'unknown', page: 'login', level: 'error' } },
+    ]],
+    ['mixed non-login page', [
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'vue_error', page: 'logs', level: 'error' } },
+    ]],
+    ['mixed library signal', [
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'library_signal', page: 'login', signal: 'router_navigation_error' } },
+    ]],
+    ['mixed script_error', [
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'script_error', page: 'login', level: 'error' } },
+    ]],
+  ] as const) {
+    const reqId = `req-anon-bad-${label.replace(/\s+/g, '-')}`
+    const rejected = intake.accept(batch, 'anon-peer-2', { requestId: reqId }, { mode: 'anonymous_login', actor: { type: 'anonymous' } })
+    expect(rejected, label).toEqual({ status: 401, accepted: 0, duplicates: 0 })
+    await applicationLogs().flush()
+    expect((await applicationLogs().list({ requestId: reqId })).rows, label).toEqual([])
+  }
+})
