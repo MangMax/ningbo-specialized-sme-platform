@@ -1,7 +1,8 @@
 import { defineEventHandler, getHeader, setHeader, setResponseStatus, type H3Event } from 'h3'
-import { requestLogContext } from '../../lib/logging'
-import { logAccessAllowed } from './logging-access'
-import { createClientLogIntake } from './client-log-intake'
+import { requestLogContext, type LogActor } from '../../lib/logging'
+import { resolveAuthTrustedOrigins, verifySameOriginCsrf } from './auth-contract'
+import { resolveAuthPrincipal, setEventAuthPrincipal, type BetterAuthRuntimeLike } from './auth-principal'
+import { createClientLogIntake, type ClientLogIntakeMode } from './client-log-intake'
 
 const intake = createClientLogIntake()
 /** Bounded before parsing, even for chunked or falsely declared bodies. No decompression. */
@@ -37,18 +38,70 @@ async function readClientBody(event: H3Event): Promise<{ status: number; body?: 
 }
 export default defineEventHandler(async event => {
   setHeader(event, 'cache-control', 'no-store')
-  // Same default same-origin access as log UI; same-origin is not user identity.
-  if (!logAccessAllowed(event)) {
-    setResponseStatus(event, 401); return { error: { code: 'log_access_denied' } }
+  const auth = await ensureServerAuth(event as never) as unknown as BetterAuthRuntimeLike
+  const resolved = await resolveAuthPrincipal(event.req.headers, auth)
+  if (!resolved.ok) {
+    setResponseStatus(event, resolved.status)
+    if (resolved.status === 429 && resolved.retryAfterSeconds) {
+      setHeader(event, 'retry-after', String(resolved.retryAfterSeconds))
+    }
+    return { error: { code: resolved.code, message: resolved.message } }
   }
+  for (const cookie of resolved.setCookies ?? []) {
+    event.res.headers.append('set-cookie', cookie)
+  }
+
+  let mode: ClientLogIntakeMode
+  let actor: LogActor
+  const url = new URL(event.req.url)
+  const sameOrigin = verifySameOriginCsrf({
+    secFetchSite: event.req.headers.get('sec-fetch-site'),
+    origin: event.req.headers.get('origin'),
+    expectedOrigin: url.origin,
+    trustedOrigins: resolveAuthTrustedOrigins(),
+  })
+
+  if (resolved.principal.type === 'admin') {
+    if (resolved.principal.via !== 'session') {
+      setResponseStatus(event, 403)
+      return { error: { code: 'forbidden', message: 'Browser administrator session required' } }
+    }
+    if (!sameOrigin.ok) {
+      setResponseStatus(event, 403)
+      return { error: { code: 'csrf_rejected', message: 'Cross-origin request rejected' } }
+    }
+    setEventAuthPrincipal(event, resolved.principal)
+    mode = 'admin'
+    actor = { type: 'admin', id: resolved.principal.id, via: 'session' }
+  } else {
+    if (!sameOrigin.ok) {
+      setResponseStatus(event, 401)
+      return { error: { code: 'log_access_denied' } }
+    }
+    mode = 'anonymous_login'
+    actor = { type: 'anonymous' }
+  }
+
   const body = await readClientBody(event)
   if (body.status !== 200) {
     setResponseStatus(event, body.status); return { error: { code: 'invalid_client_log_body' } }
   }
   // Socket address is budget-only, never stored; forwarded headers are untrusted.
-  const result = intake.accept(body.body, event.node?.req.socket.remoteAddress ?? 'unknown', requestLogContext(event))
+  const result = intake.accept(
+    body.body,
+    event.node?.req.socket.remoteAddress ?? 'unknown',
+    requestLogContext(event),
+    { mode, actor },
+  )
   setResponseStatus(event, result.status)
   if (result.status === 429) setHeader(event, 'retry-after', '60')
-  if (result.status !== 202) return { error: { code: result.status === 429 ? 'client_log_rate_limited' : 'invalid_client_log_body' } }
+  if (result.status !== 202) {
+    const code = result.status === 429
+      ? 'client_log_rate_limited'
+      : result.status === 401
+        ? 'log_access_denied'
+        : 'invalid_client_log_body'
+    return { error: { code } }
+  }
   return { accepted: result.accepted, duplicates: result.duplicates }
 })

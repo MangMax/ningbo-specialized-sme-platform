@@ -16,7 +16,7 @@ import {
 } from '../../../layers/core/server/utils/job-contract'
 import { createPostgresJobRunner, stageJob } from '../../../layers/core/server/utils/job-runner-postgres'
 import { registerJob } from '../../../layers/core/server/utils/job-spec-registry'
-import { cancelPostgresJob, createPostgresJob, getJob } from '../../../layers/core/server/utils/job-store-postgres'
+import { cancelPostgresJob, createPostgresJob, getJob, reopenJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import {
   registerPlatformBatchJob, retryPostgresPlatformBatch,
@@ -119,6 +119,19 @@ it('enforces explicit initiator, isolates schedule: namespace, and keeps lastSch
       lastReopenedVia: null,
     })
 
+    await applicationLogs().flush()
+    const actor = { type: 'job_worker', id: 'worker:roster_export_cleanup', via: 'job_runner', initiatedByType: 'admin', initiatedById: adminA.id }
+    const started = async () => (await applicationLogs().list({ taskId: manual.id, operation: 'task.started' })).rows
+    expect(await started()).toMatchObject([{ taskId: manual.id, actor }])
+    const completed = (await getJob(db, manual.id))!
+    await reopenJob(db, manual.id, manual.kind, { state: 'done', claimToken: completed.claimToken },
+      manual.params, undefined, jobReopenerFromAdmin({ id: adminB.id, via: 'session' }))
+    await runner.wake()
+    await applicationLogs().flush()
+    const reopened = (await started()).find(row => row.actor?.reopenedById === adminB.id)
+    expect(reopened).toBeDefined()
+    expect(await applicationLogs().detail(reopened!.id)).toMatchObject({ taskId: manual.id, actor: { ...actor, reopenedById: adminB.id } })
+
     const beforeScheduled = await readScheduledJobs(new Date('2026-12-06T12:00:00Z'))
     const cleanupItemBefore = beforeScheduled.items.find(item => item.id === 'roster_export_cleanup')
     expect(cleanupItemBefore?.lastRun).toBeNull()
@@ -141,6 +154,10 @@ it('enforces explicit initiator, isolates schedule: namespace, and keeps lastSch
     lastReopenedById: null,
     lastReopenedVia: null,
   })
+
+  await applicationLogs().flush()
+  const serviceLogs = await applicationLogs().list({ taskId: scheduledId, operation: 'task.started' })
+  expect(serviceLogs.rows).toMatchObject([{ taskId: scheduledId, actor: { type: 'service', id: 'scheduler:roster_export_cleanup', via: 'nitro_schedule' } }])
 
   const afterScheduled = await readScheduledJobs(new Date('2026-12-06T12:05:00Z'))
   expect(afterScheduled.items.find(item => item.id === 'roster_export_cleanup')?.lastRun?.id).toBe(scheduledId)
@@ -227,7 +244,7 @@ it('allows already-queued jobs to complete after revoking a single API key, but 
     expect(executed.map(e => e.id)).not.toContain(bannedJobId)
 
     await applicationLogs().flush()
-    const deniedLogs = (await applicationLogs().list({ taskId: bannedJobId })).rows
+    const deniedLogs = (await applicationLogs().list({ taskId: bannedJobId, source: 'auth' })).rows
     expect(deniedLogs.some(r => r.operation === 'task.authorization.denied' && r.errorCode === 'initiator_revoked')).toBe(true)
   } finally {
     await runner.stop()
@@ -273,7 +290,7 @@ it('blocks historical NULL-initiator rows during both recovery and claim without
 
     await applicationLogs().flush()
     for (const id of [histRunningId, histQueuedId]) {
-      const logs = (await applicationLogs().list({ taskId: id })).rows
+      const logs = (await applicationLogs().list({ taskId: id, source: 'auth' })).rows
       expect(logs.some(r => r.operation === 'task.authorization.denied' && r.errorCode === 'initiator_unknown')).toBe(true)
     }
   } finally {
@@ -414,6 +431,9 @@ it('supports in-place reopen on platform-query-batch and difference-snapshot pre
     const blocked = (await getJob(db, blockedReopenId))!.row
     expect(blocked.state).toBe('failed')
     expect(blocked.error).toContain('停用')
+    await applicationLogs().flush()
+    const { rows } = await applicationLogs().list({ taskId: blockedReopenId, source: 'auth' })
+    expect(rows).toMatchObject([{ operation: 'task.authorization.denied', outcome: 'denied', errorCode: 'initiator_revoked' }])
   } finally {
     await runner.stop()
   }

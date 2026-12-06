@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import pg from 'pg'
+import { registerFixtureAdmin, registerFixtureApiKey, signInFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { storedLogRows } from '../fixtures/runtime'
@@ -16,12 +18,16 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
  * never touched.
  */
 const root = mkdtempSync(join(tmpdir(), 'log-usability-180-http-'))
-const token = 'synthetic-log180-api', mcpToken = 'synthetic-log180-mcp'
+const token = 'synthetic-log180-api', logsReadToken = 'nblogs_synthetic_log180_read', mcpToken = 'synthetic-log180-mcp'
 const PRIVATE = 'PRIVATE180_HTTP_NONCE'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let child: ReturnType<typeof spawnCompiledApp>, baseUrl = '', output = ''
+let sessionHeaders: Record<string, string> = {}, sessionCookie = ''
 
 const apiHeaders = { authorization: `Bearer ${token}` }
+const apiKeyHeader = { 'x-api-key': token }
+const logsReadHeaders = { authorization: `Bearer ${logsReadToken}` }
+const logsReadApiKeyHeader = { 'x-api-key': logsReadToken }
 const url = (path: string) => baseUrl + path
 async function json(response: Response) { return response.json() as Promise<any> }
 async function call(path: string, init: RequestInit = {}) {
@@ -32,7 +38,7 @@ async function call(path: string, init: RequestInit = {}) {
   return { status: response.status, body, headers: response.headers, requestId: response.headers.get('x-request-id')! }
 }
 async function logs(filter: string) {
-  const response = await call('/api/logs?' + new URLSearchParams({ limit: '100', ...Object.fromEntries(new URLSearchParams(filter)) }), { headers: apiHeaders })
+  const response = await call('/api/logs?' + new URLSearchParams({ limit: '100', ...Object.fromEntries(new URLSearchParams(filter)) }), { headers: logsReadHeaders })
   expect(response.status).toBe(200)
   return response.body.rows as any[]
 }
@@ -45,20 +51,32 @@ async function waitLog(requestId: string) {
   throw new Error('request log did not persist')
 }
 async function detail(id: string) {
-  const response = await call('/api/logs/' + id, { headers: apiHeaders })
+  const response = await call('/api/logs/' + id, { headers: logsReadHeaders })
   expect(response.status).toBe(200)
   return response.body
 }
-async function mcp(method: string, params: unknown, tokenValue?: string) {
+async function mcp(method: string, params: unknown, tokenValue?: string, extraHeaders: Record<string, string> = {}) {
   return call('/mcp', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(tokenValue ? { authorization: `Bearer ${tokenValue}` } : {}) },
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(tokenValue ? { 'x-mcp-token': tokenValue } : {}),
+      ...extraHeaders,
+    },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
 }
 
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir: root })
+  const pool = new pg.Pool({ connectionString: runtime.url })
+  try {
+    await registerFixtureAdmin(pool, token)
+    await registerFixtureApiKey(pool, { id: 'fixture-log-read-k1', name: 'fixture-ops-logs-read', token: logsReadToken, preset: 'ops_logs_read' })
+  } finally {
+    await pool.end()
+  }
   const port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
   child = spawnCompiledApp(port, {
@@ -76,6 +94,9 @@ beforeAll(async () => {
   mkdirSync(join(root, 'files'), { recursive: true })
   mkdirSync(join(root, 'incoming'), { recursive: true })
   await waitForHttp(url('/api/health'), { child, timeoutMs: 120_000 })
+  const session = await signInFixtureAdmin(baseUrl)
+  sessionHeaders = session.headers
+  sessionCookie = session.cookie
 }, 360_000)
 
 afterAll(async () => {
@@ -86,7 +107,7 @@ afterAll(async () => {
 })
 
 it('records a real matched HTTP template and method in the protected list and detail', async () => {
-  const health = await call(`/api/file-library?probe=${PRIVATE}`, { headers: { authorization: `Bearer ${PRIVATE}`, cookie: PRIVATE } })
+  const health = await call(`/api/file-library?probe=${PRIVATE}`, { headers: { ...apiHeaders, cookie: PRIVATE } })
   expect(health.status).toBe(200)
   const rows = await waitLog(health.requestId)
   expect(rows).toHaveLength(1)
@@ -95,17 +116,19 @@ it('records a real matched HTTP template and method in the protected list and de
     source: 'http', module: 'core', operation: 'http.request', outcome: 'success', statusCode: 200,
     origin: {runtime:'node',integration:'nuxt-nitro',capture:'framework',execution:'request'},
     httpMethod: 'GET', httpRoute: '/api/file-library',
+    actor: { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' },
   })
   const event = await detail(summary.id)
-  expect(event).toMatchObject({ id: summary.id, module: 'core', httpMethod: 'GET', httpRoute: '/api/file-library', statusCode: 200 })
+  expect(event).toMatchObject({ id: summary.id, module: 'core', httpMethod: 'GET', httpRoute: '/api/file-library', statusCode: 200, actor: { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' } })
   expect(await logs(`requestId=${health.requestId}&module=core&source=http&level=info&outcome=success`))
     .toMatchObject([{ id: summary.id, module: 'core' }])
   expect(await logs(`requestId=${health.requestId}&module=sme-roster`)).toEqual([])
-  expect((await call('/api/logs?module=unknown-module', { headers: apiHeaders })).status).toBe(400)
+  expect((await call('/api/logs?module=unknown-module', { headers: logsReadHeaders })).status).toBe(400)
+  expect((await call('/api/logs?limit=5', { headers: apiHeaders })).status).toBe(403)
   expect(JSON.stringify({ summary, event })).not.toContain(PRIVATE)
   expect(output).not.toContain(PRIVATE)
 
-  const listed = await call('/api/logs?limit=5', { headers: apiHeaders })
+  const listed = await call('/api/logs?limit=5', { headers: logsReadHeaders })
   expect(listed.status).toBe(200)
   const denied = await call('/api/logs?limit=5')
   expect(denied.status).toBe(401)
@@ -121,7 +144,7 @@ it('records a real matched HTTP template and method in the protected list and de
 })
 
 it('uses a dynamic route template without persisting the concrete id or query value', async () => {
-  const response = await call(`/api/files/987654321?name=${PRIVATE}`, { headers: { 'x-request-id': PRIVATE, cookie: PRIVATE } })
+  const response = await call(`/api/files/987654321?name=${PRIVATE}`, { headers: { ...apiHeaders, 'x-request-id': PRIVATE, cookie: PRIVATE } })
   expect([400, 404, 415, 500]).toContain(response.status)
   const rows = await waitLog(response.requestId)
   expect(rows).toHaveLength(1)
@@ -166,13 +189,17 @@ it('records the MCP transport template and exposes the same facts through MCP', 
   const rows = await waitLog(listed.requestId)
   expect(rows[0]).toMatchObject({ source: 'mcp', module: 'core', operation: 'mcp.request', httpMethod: 'POST', httpRoute: '/mcp', origin: {runtime:'node',integration:'mcp-toolkit',capture:'framework',execution:'request'} })
 
-  const rpc = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'core', source: 'mcp' } }, mcpToken)
+  const rpc = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'core', source: 'mcp' } }, mcpToken, logsReadApiKeyHeader)
   expect(rpc.status).toBe(200)
   const payload = rpc.body.result.structuredContent ?? JSON.parse(rpc.body.result.content[0].text)
   expect(payload.rows).toMatchObject([{ module: 'core', httpMethod: 'POST', httpRoute: '/mcp' }])
-  const excluded = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'sme-roster' } }, mcpToken)
+  const excluded = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId, module: 'sme-roster' } }, mcpToken, logsReadApiKeyHeader)
   expect(excluded.status).toBe(200)
   expect((excluded.body.result.structuredContent ?? JSON.parse(excluded.body.result.content[0].text)).rows).toEqual([])
+  const forbiddenMcp = await mcp('tools/call', { name: 'list_runtime_logs', arguments: { requestId: rows[0].requestId } }, mcpToken, apiKeyHeader)
+  expect(forbiddenMcp.status).toBe(200)
+  expect(forbiddenMcp.body.result.isError).toBe(true)
+  expect(JSON.parse(forbiddenMcp.body.result.content[0].text)).toEqual({ error: { code: 'forbidden' } })
 })
 
 it('records one successful tool call after a progress stream completes', async () => {
@@ -241,7 +268,7 @@ it('records a real tus create and final PATCH with the server upload id and per-
   const tus = { 'Tus-Resumable': '1.0.0' }
   const created = await call('/api/uploads', {
     method: 'POST',
-    headers: { ...tus, 'Upload-Length': String(data.length), 'Upload-Metadata': metadata },
+    headers: { ...apiHeaders, ...tus, 'Upload-Length': String(data.length), 'Upload-Metadata': metadata },
   })
   expect(created.status).toBe(201)
   const id = (created.headers.get('location') ?? '').split('/').filter(Boolean).pop()!
@@ -254,7 +281,7 @@ it('records a real tus create and final PATCH with the server upload id and per-
 
   const finished = await call(`/api/uploads/${id}`, {
     method: 'PATCH',
-    headers: { ...tus, 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' },
+    headers: { ...apiHeaders, ...tus, 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream' },
     body: data,
   })
   expect(finished.status).toBe(204)
@@ -304,7 +331,7 @@ it('carries the MCP template into request-scoped semantic tool events', async ()
 })
 
 it('records the matched HTTP template on a semantic operation', async () => {
-  const response = await call('/api/roster/enterprises/999999/aliases')
+  const response = await call('/api/roster/enterprises/999999/aliases', { headers: apiHeaders })
   expect([200, 404]).toContain(response.status)
   for (let i = 0; i < 80; i++) {
     const rows = await logs('requestId=' + response.requestId)
@@ -320,7 +347,7 @@ it('records the matched HTTP template on a semantic operation', async () => {
 
 
 it('records the requested file id on a real delete failure', async () => {
-  const response = await call('/api/files/987654321', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}' })
+  const response = await call('/api/files/987654321', { method: 'DELETE', headers: { ...apiHeaders, 'content-type': 'application/json' }, body: '{}' })
   expect([400, 404, 409]).toContain(response.status)
   const rows = await waitLog(response.requestId)
   expect(rows.find(row => row.operation === 'file.maintenance.remove')).toMatchObject({
@@ -329,7 +356,7 @@ it('records the requested file id on a real delete failure', async () => {
 })
 
 it('does not fabricate a file target for an invalid delete id', async () => {
-  const response = await call('/api/files/alice', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}' })
+  const response = await call('/api/files/alice', { method: 'DELETE', headers: { ...apiHeaders, 'content-type': 'application/json' }, body: '{}' })
   expect(response.status).toBe(400)
   const rows = await waitLog(response.requestId)
   expect(rows.some(row => row.source === 'file')).toBe(false)
@@ -337,48 +364,55 @@ it('does not fabricate a file target for an invalid delete id', async () => {
 
 
 it('saves dual collection rules through protected REST and MCP while disabled business requests still return 200', async () => {
-  const patch = (body:unknown, authorized=true) => call('/api/logs/policy',{method:'PATCH',headers:{'content-type':'application/json',...(authorized?apiHeaders:{})},body:JSON.stringify(body)})
-  const initial = await call('/api/logs/policy',{headers:apiHeaders})
+  const patch = (body:unknown, authorized=true) => call('/api/logs/policy',{method:'PATCH',headers:authorized?sessionHeaders:{'content-type':'application/json'},body:JSON.stringify(body)})
+  const initial = await call('/api/logs/policy',{headers:logsReadHeaders})
   expect(initial.status).toBe(200)
-  expect(Object.keys(initial.body.collection.sources)).toHaveLength(11)
+  expect(Object.keys(initial.body.collection.sources)).toHaveLength(13)
   expect(Object.keys(initial.body.collection.integrations)).toHaveLength(11)
   expect(initial.body.catalog.integrations.find((x:any)=>x.key==='drizzle')).toMatchObject({state:'supported',configurable:true,category:'technical',runtimes:['node']})
   const base = {retentionDays:initial.body.retentionDays,maxBytes:initial.body.maxBytes}
   expect((await patch({...base,collection:{sources:{http:{enabled:false,minLevel:'debug'}}}},false)).status).toBe(401)
+  expect((await call('/api/logs/policy',{method:'PATCH',headers:{...logsReadHeaders,'content-type':'application/json'},body:JSON.stringify(base)})).status).toBe(403)
   const disabled=await patch({...base,collection:{sources:{http:{enabled:false,minLevel:'debug'}}}})
   expect(disabled.status).toBe(200)
   expect(disabled.body.revision).toBe(initial.body.revision+1)
-  const health=await call('/api/file-library')
+  const health=await call('/api/file-library',{headers:apiHeaders})
   expect(health.status).toBe(200)
   await new Promise(r=>setTimeout(r,250))
   expect(await logs('requestId='+health.requestId)).toEqual([])
   expect(output).not.toContain(health.requestId)
   expect((await patch({...base})).status).toBe(200)
-  expect((await call('/api/logs/policy',{headers:apiHeaders})).body.collection.sources.http.enabled).toBe(false)
+  expect((await call('/api/logs/policy',{headers:logsReadHeaders})).body.collection.sources.http.enabled).toBe(false)
   for(const invalid of [{...base,revision:1},{...base,catalog:{}},{...base,collection:{sources:{http:{enabled:true}}}},{...base,collection:{integrations:{unknown_library:{enabled:true,minLevel:'debug'}}}}]) {
     expect((await patch(invalid)).status).toBe(400)
-    const rpc=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:invalid},mcpToken)
+    const rpc=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:invalid},mcpToken,{cookie:sessionCookie})
     expect(rpc.status).toBe(200)
     expect(rpc.body.error.data.code).toBe('invalid_log_input')
   }
   const denied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base})
   expect(denied.status).toBe(401)
   expect(denied.requestId).toBeTruthy()
-  const restored=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:{...base,collection:{sources:{http:{enabled:true,minLevel:'debug'}}}}},mcpToken)
+  const keyWriteDenied=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:base},mcpToken,logsReadApiKeyHeader)
+  expect(keyWriteDenied.status).toBe(200)
+  expect(keyWriteDenied.body.result.isError).toBe(true)
+  expect(JSON.parse(keyWriteDenied.body.result.content[0].text)).toEqual({ error: { code: 'forbidden' } })
+  const restored=await mcp('tools/call',{name:'set_runtime_log_policy',arguments:{...base,collection:{sources:{http:{enabled:true,minLevel:'debug'}}}}},mcpToken,{cookie:sessionCookie})
   expect(restored.status).toBe(200)
   expect(restored.body.result.isError).not.toBe(true)
-  const read=await mcp('tools/call',{name:'get_runtime_log_policy',arguments:{}},mcpToken)
+  const read=await mcp('tools/call',{name:'get_runtime_log_policy',arguments:{}},mcpToken,logsReadApiKeyHeader)
   const policy=read.body.result.structuredContent??JSON.parse(read.body.result.content[0].text)
   expect(policy.collection.sources.http).toEqual({enabled:true,minLevel:'debug'})
-  const after=await call('/api/file-library')
+  const policyAudit = await waitOperation(restored.requestId, 'logging.policy')
+  expect(policyAudit[0]).toMatchObject({ source: 'log', operation: 'logging.policy', outcome: 'success', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
+  const after=await call('/api/file-library',{headers:apiHeaders})
   expect(after.status).toBe(200)
   expect((await waitLog(after.requestId))[0]).toMatchObject({source:'http',outcome:'success'})
-  expect((await call('/api/logs/policy',{headers:apiHeaders})).body.status.filtered).toBeGreaterThan(0)
+  expect((await call('/api/logs/policy',{headers:logsReadHeaders})).body.status.filtered).toBeGreaterThan(0)
 })
 
 async function policyPatch(collection: unknown) {
-  const current = await call('/api/logs/policy', { headers: apiHeaders })
-  const response = await call('/api/logs/policy', { method: 'PATCH', headers: { ...apiHeaders, 'content-type': 'application/json' },
+  const current = await call('/api/logs/policy', { headers: logsReadHeaders })
+  const response = await call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders,
     body: JSON.stringify({ retentionDays: current.body.retentionDays, maxBytes: current.body.maxBytes, collection }) })
   expect(response.status).toBe(200)
   return response.body
@@ -396,7 +430,7 @@ async function waitFiltered(minimum: number) {
   // Intake transport endpoints intentionally have no http.request event.
   // The writer's filtered counter is the observable negative-path witness.
   for (let i = 0; i < 80; i++) {
-    const policy = await call('/api/logs/policy', { headers: apiHeaders })
+    const policy = await call('/api/logs/policy', { headers: logsReadHeaders })
     if (policy.body.status.filtered >= minimum) return
     await new Promise(resolve => setTimeout(resolve, 100))
   }
@@ -411,18 +445,59 @@ it.each([
 ])('stores the registered module for the %s browser page through Nitro intake', async (page, module, operation) => {
   const accepted = await call('/api/logs/client', {
     method: 'POST',
-    headers: { ...apiHeaders, 'content-type': 'application/json' },
+    headers: sessionHeaders,
     body: JSON.stringify([{ event: { kind: 'script_error', page, level: 'error', url: PRIVATE, module: 'forged' } }]),
   })
   expect(accepted.status).toBe(202)
   expect(accepted.body.accepted).toBe(1)
   const [row] = await waitOperation(accepted.requestId, operation)
-  expect(row).toMatchObject({ source: 'client', module, level: 'error', outcome: 'failure', requestId: accepted.requestId })
+  expect(row).toMatchObject({ source: 'client', module, level: 'error', outcome: 'failure', requestId: accepted.requestId, actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
   expect(JSON.stringify(await detail(row.id))).not.toContain(PRIVATE)
 })
 
+it('accepts same-origin pre-login diagnostic batches anonymously and rejects mixed batches and API keys', async () => {
+  const sameOrigin = { origin: baseUrl, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
+  const accepted = await call('/api/logs/client', {
+    method: 'POST',
+    headers: sameOrigin,
+    body: JSON.stringify([
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'interaction_failure', page: 'login', level: 'warn' } },
+    ]),
+  })
+  expect(accepted.status).toBe(202)
+  expect(accepted.body.accepted).toBe(2)
+  const [row] = await waitOperation(accepted.requestId, 'client.login.vue_error')
+  expect(row).toMatchObject({ source: 'client', module: 'core', actor: { type: 'anonymous' } })
+
+  const mixed = await call('/api/logs/client', {
+    method: 'POST',
+    headers: sameOrigin,
+    body: JSON.stringify([
+      { event: { kind: 'vue_error', page: 'login', level: 'error' } },
+      { event: { kind: 'vue_error', page: 'logs', level: 'error' } },
+    ]),
+  })
+  expect(mixed.status).toBe(401)
+  expect(await logs('requestId=' + mixed.requestId)).toEqual([])
+
+  const crossOrigin = await call('/api/logs/client', {
+    method: 'POST',
+    headers: { origin: 'https://evil.invalid', 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' },
+    body: JSON.stringify([{ event: { kind: 'vue_error', page: 'login', level: 'error' } }]),
+  })
+  expect(crossOrigin.status).toBe(401)
+
+  const keyClient = await call('/api/logs/client', {
+    method: 'POST',
+    headers: { ...logsReadHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify([{ event: { kind: 'vue_error', page: 'login', level: 'error' } }]),
+  })
+  expect(keyClient.status).toBe(403)
+})
+
 it('persists the four real client integration mappings and applies their protected runtime rules', async () => {
-  const previous = (await call('/api/logs/policy', { headers: apiHeaders })).body.collection
+  const previous = (await call('/api/logs/policy', { headers: logsReadHeaders })).body.collection
   const keys = ['tus-client', 'embedpdf', 'pinia-colada', 'vue-router']
   const rules = (enabled: boolean, minLevel = 'debug') => Object.fromEntries(keys.map(key => [key, { enabled, minLevel }]))
   const samples = [
@@ -432,7 +507,7 @@ it('persists the four real client integration mappings and applies their protect
     ['router_navigation_success', 'vue-router', 'client.router.navigation_success'],
   ]
   const send = (page: string, signals = samples.map(item => item[0]!)) => call('/api/logs/client', {
-    method: 'POST', headers: { ...apiHeaders, 'content-type': 'application/json' },
+    method: 'POST', headers: sessionHeaders,
     body: JSON.stringify(signals.map(signal => ({ event: { kind: 'library_signal', signal, page,
       origin: { runtime: 'node', integration: 'drizzle' }, operation: PRIVATE, params: [PRIVATE], url: PRIVATE, level: 'fatal', outcome: 'denied',
     } }))),
@@ -449,13 +524,13 @@ it('persists the four real client integration mappings and applies their protect
       expect(JSON.stringify(await detail(row.id))).not.toContain(PRIVATE)
     }
     await policyPatch({ integrations: rules(false) })
-    const beforeDisabled = (await call('/api/logs/policy', { headers: apiHeaders })).body.status.filtered
+    const beforeDisabled = (await call('/api/logs/policy', { headers: logsReadHeaders })).body.status.filtered
     const disabled = await send('tasks')
     expect(disabled.status).toBe(202)
     await waitFiltered(beforeDisabled + 4)
     expect((await logs('requestId=' + disabled.requestId)).filter(row => row.source === 'client')).toEqual([])
     await policyPatch({ sources: { client: { enabled: false, minLevel: 'debug' } }, integrations: rules(true) })
-    const beforeSource = (await call('/api/logs/policy', { headers: apiHeaders })).body.status.filtered
+    const beforeSource = (await call('/api/logs/policy', { headers: logsReadHeaders })).body.status.filtered
     const sourceDisabled = await send('roster')
     expect(sourceDisabled.status).toBe(202)
     await waitFiltered(beforeSource + 4)
@@ -476,9 +551,9 @@ it('persists the four real client integration mappings and applies their protect
 })
 
 it('keeps real worker queries successful while Drizzle and system rules independently suppress attempts', async () => {
-  const previous = (await call('/api/logs/policy', { headers: apiHeaders })).body.collection
+  const previous = (await call('/api/logs/policy', { headers: logsReadHeaders })).body.collection
   const read = async () => {
-    const response = await call('/api/roster/current-enterprises?titleCode=specialized_sme&q=' + PRIVATE)
+    const response = await call('/api/roster/current-enterprises?titleCode=specialized_sme&q=' + PRIVATE, { headers: apiHeaders })
     expect(response.status).toBe(200)
     // The terminal witness is emitted by the same child after its query hooks.
     const events = await waitOperation(response.requestId, 'enterprise_read.execute')
@@ -497,7 +572,7 @@ it('keeps real worker queries successful while Drizzle and system rules independ
       expect(row.counts.total).toBeGreaterThan(0)
       expect((await detail(row.id)).counts).toEqual(row.counts)
     }
-    const status = (await call('/api/logs/policy', { headers: apiHeaders })).body.status
+    const status = (await call('/api/logs/policy', { headers: logsReadHeaders })).body.status
     expect(status).toMatchObject({ dropped: 0, writeUnknown: 0 })
     expect(Number.isSafeInteger(status.coalesced)).toBe(true)
     await policyPatch({ integrations: { drizzle: { enabled: false, minLevel: 'debug' } } })
@@ -510,3 +585,97 @@ it('keeps real worker queries successful while Drizzle and system rules independ
   } finally { await policyPatch(previous) }
 // Three real isolated worker executions plus durable log/policy acknowledgements.
 }, 15_000)
+
+it('reads key issuance and revocation audits through REST and MCP without storing the issued key', async () => {
+  const issued = await call('/api/settings/api-keys', {
+    method: 'POST', headers: sessionHeaders,
+    body: JSON.stringify({ name: PRIVATE, preset: 'ops_logs_read' }),
+  })
+  expect(issued.status).toBe(201)
+  const key = issued.body.key
+  expect(key).toEqual(expect.any(String))
+  const [audit] = await waitOperation(issued.requestId, 'auth.api_key.create')
+  expect(audit).toMatchObject({
+    source: 'auth', outcome: 'success', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' },
+  })
+  const read = await mcp('tools/call', { name: 'get_runtime_log', arguments: { id: audit.id } },
+    mcpToken, { 'x-api-key': key })
+  expect(read.status).toBe(200)
+  expect(read.body.result.structuredContent ?? JSON.parse(read.body.result.content[0].text)).toEqual(await detail(audit.id))
+  const revoked = await call('/api/settings/api-keys/' + issued.body.id, { method: 'DELETE', headers: sessionHeaders })
+  expect(revoked.status).toBe(200)
+  const [revocation] = await waitOperation(revoked.requestId, 'auth.api_key.revoke')
+  expect(revocation).toMatchObject({ source: 'auth', actor: audit.actor, outcome: 'success' })
+  expect((await call('/api/logs', { headers: { 'x-api-key': key } })).status).toBe(401)
+  expect(await logs('source=auth&operation=auth.sign_in')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ actor: audit.actor, outcome: 'success' }),
+  ]))
+  const update = await call('/api/settings/credentials', {
+    method: 'PATCH', headers: sessionHeaders, body: JSON.stringify({ 'core.ocrToken': PRIVATE }),
+  })
+  expect(update.status).toBe(200)
+  const reveal = await call('/api/settings/credentials/core.ocrToken/reveal', {
+    method: 'POST', headers: sessionHeaders, body: '{}',
+  })
+  expect(reveal.body).toEqual({ value: PRIVATE })
+  for (const [id, operation] of [[update.requestId, 'auth.credentials.update'], [reveal.requestId, 'auth.credentials.reveal']] as const) {
+    const [event] = await waitOperation(id, operation)
+    expect(event).toMatchObject({ source: 'auth', actor: audit.actor, outcome: 'success' })
+  }
+  const raw = storedLogRows(runtime)
+  for (const secret of [key, PRIVATE, sessionCookie, 'fixture-admin@example.com', 'FixtureAdminPass#2026']) {
+    expect(raw).not.toContain(secret)
+  }
+})
+
+it('restricts log clearing to sessions and records the actor through the tool and REST paths', async () => {
+  const filter = { from: '2000-01-01', to: '2000-01-02', confirm: true }
+  const invoke = (headers: Record<string, string>) => mcp('tools/call',
+    { name: 'clear_runtime_logs', arguments: filter }, mcpToken, headers)
+  const denied = await invoke(logsReadApiKeyHeader)
+  expect(JSON.parse(denied.body.result.content[0].text).error.code).toBe('forbidden')
+  const clear = (headers: Record<string, string>) => call('/api/logs/clear',
+    { method: 'POST', headers, body: JSON.stringify(filter) })
+  expect((await clear({ ...sessionHeaders, origin: 'https://another.invalid' })).status).toBe(403)
+  expect((await clear(logsReadHeaders)).status).toBe(403)
+  const rest = await clear(sessionHeaders)
+  expect(rest.status).toBe(200)
+  const tool = await invoke({ cookie: sessionCookie })
+  expect(tool.body.result.isError).not.toBe(true)
+  for (const response of [rest, tool]) {
+    const [audit] = await waitOperation(response.requestId, 'logging.clear')
+    expect(audit).toMatchObject({ source: 'log', counts: { done: 0 }, actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
+  }
+})
+
+it('keeps policy and clear audits when the new log threshold excludes ordinary info events', async () => {
+  const current = await call('/api/logs/policy', { headers: logsReadHeaders })
+  const patch = (collection: unknown) => call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders,
+    body: JSON.stringify({ retentionDays: current.body.retentionDays, maxBytes: current.body.maxBytes, collection }) })
+  try {
+    const change = await patch({ sources: { log: { enabled: true, minLevel: 'warn' } } })
+    expect(change.status).toBe(200)
+    const clear = await call('/api/logs/clear', { method: 'POST', headers: sessionHeaders,
+      body: JSON.stringify({ from: '2000-01-01', to: '2000-01-02', confirm: true }) })
+    expect(clear.status).toBe(200)
+    for (const [request, operation] of [[change, 'logging.policy'], [clear, 'logging.clear']] as const) {
+      const rows = await logs(new URLSearchParams({ requestId: request.requestId, source: 'log' }).toString())
+      expect(rows).toMatchObject([{ operation, level: 'info', outcome: 'success', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } }])
+    }
+  } finally {
+    expect((await patch(current.body.collection)).status).toBe(200)
+  }
+})
+
+it('attributes a denied password change to the authenticated session', async () => {
+  const currentPassword = 'incorrect-fixture-secret'
+  const newPassword = 'replacement-fixture-secret'
+  const denial = await call('/api/auth/change-password', { method: 'POST', headers: sessionHeaders,
+    body: JSON.stringify({ currentPassword, newPassword }) })
+  expect(denial.status).toBe(400)
+  const [audit] = await waitOperation(denial.requestId, 'auth.password.change')
+  expect(audit).toMatchObject({ source: 'auth', outcome: 'denied', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
+  const raw = storedLogRows(runtime)
+  expect(raw).not.toContain(currentPassword)
+  expect(raw).not.toContain(newPassword)
+})

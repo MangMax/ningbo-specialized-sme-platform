@@ -1,5 +1,16 @@
 /** Runtime diagnostics, never business audit. Identifiers must be facts known to the caller. */
-export const LOG_SOURCES = ['http', 'mcp', 'task', 'worker', 'platform', 'file', 'ocr', 'import', 'export', 'client', 'system'] as const
+export const LOG_SOURCES = ['http', 'mcp', 'task', 'worker', 'platform', 'file', 'ocr', 'import', 'export', 'client', 'auth', 'log', 'system'] as const
+export const LOG_ACTOR_TYPES = ['admin', 'service', 'job_worker', 'anonymous'] as const
+export const LOG_ACTOR_VIAS = ['session', 'api_key', 'nitro_schedule', 'job_runner'] as const
+export const LOG_ACTOR_INITIATOR_TYPES = ['admin', 'service'] as const
+export interface LogActor {
+  type: typeof LOG_ACTOR_TYPES[number]
+  id?: string
+  via?: typeof LOG_ACTOR_VIAS[number]
+  initiatedByType?: typeof LOG_ACTOR_INITIATOR_TYPES[number]
+  initiatedById?: string
+  reopenedById?: string
+}
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
 export const LOG_OUTCOMES = ['started', 'success', 'failure', 'denied', 'timeout', 'cancelled', 'unknown', 'partial', 'no_record', 'skipped'] as const
 /**
@@ -60,6 +71,7 @@ export type TusLogOutput = Omit<TusLogContext, 'uploadId'> & { uploadId?: string
 
 export interface LogContext {
   module?: string | null
+  actor?: LogActor
   requestId?: string; traceId?: string; taskId?: string; fileId?: number; page?: number
   batchId?: string | number; resourceType?: string; resourceId?: string | number
   auditId?: string | number; receiptId?: string | number; parentEventId?: string

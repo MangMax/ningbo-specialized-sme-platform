@@ -7,6 +7,11 @@ export function logErrorCode(error: unknown): string {
 }
 const logErrors: Record<string, string> = {
   log_access_denied: '当前未开放日志页面访问。请联系维护者。',
+  unauthorized: '未登录或会话已失效，请重新登录。',
+  invalid_api_key: '凭据无效或已撤销，请核对后重试。',
+  account_disabled: '账号已禁用，无法访问日志。',
+  forbidden: '当前凭据无权执行该日志操作。',
+  csrf_rejected: '请求来源校验未通过，请刷新页面后重试。',
   invalid_log_input: '筛选或策略值无效，请核对范围和标识。',
   log_not_found: '日志不存在或已过期、清理。',
   policy_capacity_pending:

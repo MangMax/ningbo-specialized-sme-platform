@@ -3,11 +3,12 @@ import { isMainThread } from 'node:worker_threads'
 import { randomUUID } from 'node:crypto'
 import type { LogService } from './service'
 import { createPostgresLogService } from './postgres-service'
-import { applicationLogRedaction, projectEvlog, safeLogEvent } from './privacy'
-import { LOG_DEFAULTS, type LogContext, type LogInput } from './contract'
+import { applicationLogRedaction, logActorFromPrincipal, projectEvlog, safeLogActor, safeLogEvent } from './privacy'
+import { LOG_DEFAULTS, type LogActor, type LogContext, type LogInput } from './contract'
 import { isSuccessfulProbe } from './http'
 import { httpLogModule, mcpLogModule } from './module'
 export * from './contract'
+export { logActorFromPrincipal, safeLogActor } from './privacy'
 let service: LogService | undefined
 let loggingClosed = false
 let workerExecution = !isMainThread
@@ -63,9 +64,11 @@ export function requestLogContext(event: { context?: Record<string, any>; method
   const module = request?.mcp ? mcpLogModule(request.mcp)
     : route ? httpLogModule(route) ?? request?.module
     : request?.module
+  const actor = request?.actor ?? logActorFromPrincipal(context.authPrincipal)
   return {
     ...request,
     ...(module !== undefined ? { module } : {}),
+    ...(actor ? { actor } : {}),
     ...(typeof event.method === 'string' ? { httpMethod: event.method } : {}),
     ...(route ? { httpRoute: route } : {}),
   }
@@ -78,13 +81,15 @@ export function requestLogContext(event: { context?: Record<string, any>; method
  */
 export function setRequestLogMetadata(
   event: { context: Record<string, any>; log?: { set?: (context: Record<string, unknown>) => void } | null },
-  patch: Pick<LogContext, 'mcp' | 'tus' | 'module'>,
+  patch: Pick<LogContext, 'mcp' | 'tus' | 'module' | 'actor'>,
 ): void {
   try {
     const current: LogContext = event.context.applicationLogContext ?? {}
+    const actor = patch.actor ? safeLogActor(patch.actor) : undefined
     const next: LogContext = {
       ...current,
       ...(patch.module !== undefined ? { module: patch.module } : {}),
+      ...(actor ? { actor } : {}),
       ...(patch.mcp ? { mcp: { ...current.mcp, ...patch.mcp } } : {}),
       ...(patch.tus ? { tus: { ...current.tus, ...patch.tus } } : {}),
     }
@@ -93,6 +98,7 @@ export function setRequestLogMetadata(
     // keys are the only raw metadata the custom drain will project.
     event.context.log?.set?.({
       ...(next.module !== undefined ? { applicationLogModule: next.module } : {}),
+      ...(next.actor ? { applicationLogActor: next.actor } : {}),
       ...(next.mcp ? { applicationLogMcp: next.mcp } : {}),
       ...(next.tus ? { applicationLogTus: next.tus } : {}),
     })
