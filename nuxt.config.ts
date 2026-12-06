@@ -114,23 +114,9 @@ export default defineNuxtConfig({
     // 跨源白名单(逗号分隔);默认只放行本机开发来源,避免 tus 默认的 `*`。
     tusAllowedOrigins:
       'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3470,http://127.0.0.1:3470',
-    /**
-     * MCP **写入** tool 的鉴权 token(票 18)。
-     *
-     * 空字符串 = **写入整体关闭**(只读 tool 不受影响)。这是有意的默认:反向默认
-     * (空 = 放行)会让「忘了配」变成「静默的公开写入口」。
-     *
-     * 生产/测试用 `NUXT_MCP_TOKEN` 覆盖 —— **凭证不入库、不入仓库**,仓库里只有
-     * `.env.example` 占位()。
-     */
+    // 历史配置值仍供脱敏使用。/mcp 按管理员会话或带 MCP 权限的 API Key 授权。
     mcpToken: '',
-    /**
-     * **HTTP 能力面**的鉴权 token(票 19):`POST /api/jobs` 与 `DELETE /api/jobs/:id`。
-     *
-     * 与 `mcpToken` 同一套反向默认(空 = 写/任务类整体关闭),但**是另一个变量**:
-     * 两个面各一把钥匙就可以各自吊销(见 `server/utils/api-auth.ts` 顶部)。
-     * 想让两边共用一个值,把两个变量设成一样即可 —— 那是配置时的选择。
-     */
+    // 旧 HTTP 配置仍供历史资料脱敏和内部调用方使用。
     apiToken: '',
     /**
      * **通路 a(在线 PaddleOCR API)的凭证**(票 14)。

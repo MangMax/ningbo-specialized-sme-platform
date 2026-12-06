@@ -16,7 +16,7 @@ import { saveOcrImport, ocrExpectedVersionSchema, ocrPageSchema } from '../../ut
  * ── 边界(与票 18 一致,没变)────────────────────────────────────────────
  * 只写 `ocr_result`。**不碰** `record` / `record_event` / `record_evidence` / `enterprise`
  * —— 「谁被认定了」只由 pipeline 写(见 data-integrity 的安全阀)。
- * 本 tool 是**写入** tool,需要鉴权(`Authorization: Bearer <NUXT_MCP_TOKEN>`),
+ * 本 tool 是**写入** tool,需要管理员 MCP files:write 权限,
  * 未鉴权时不出现在 `tools/list` 里,强行调用得到 HTTP 401(见 `server/mcp/index.ts`)。
  *
  * ── 幂等 ────────────────────────────────────────────────────────────────

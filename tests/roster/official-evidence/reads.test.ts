@@ -615,7 +615,7 @@ it('raw auth precedes legacy strict malformed and batch dispatch', async () => {
     for (const args of [{ batchId: 1 }, { batchId: 1, pageSize: 51 }, {}, null, { ...events399, pageSize: 51 }]) {
       const response = officialEvidenceRpcError(rpc399(args), resolveMcpAuth(auth).writeAuthorized)
       expect(response?.status).toBe(401)
-      expect(await response!.json()).toEqual({ jsonrpc: '2.0', id: 399, error: { code: -32001, message: 'Configured MCP token required' } })
+      expect(await response!.json()).toEqual({ jsonrpc: '2.0', id: 399, error: { code: -32001, message: 'MCP authentication required' } })
     }
   }
   const publicRead = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_roster_evidence', arguments: { id: 1, legacyIgnored: 1 } } }

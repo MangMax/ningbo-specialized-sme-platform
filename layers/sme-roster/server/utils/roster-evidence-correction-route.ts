@@ -1,6 +1,7 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
 import { getHeader, getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
-import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
+import { getEventAuthPrincipal } from '../../../core/server/utils/auth-principal'
+import { injectEvidenceCorrectionActors } from './roster-import-actor'
 import { handlePostgresOfficialEvidenceRead } from './official-evidence-read-postgres'
 import { usePostgresRosterDb } from './postgres-roster-db'
 import { handlePostgresEvidenceCorrectionWrite } from './roster-evidence-correction-write-postgres'
@@ -19,9 +20,9 @@ export function evidenceCorrectionRoute(action: 'get' | 'audit' | 'batch' | 'pre
     const authorized = Boolean(principal)
     const headers = { authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }, query = getQuery(event)
     const injectedBody = action === 'preflight'
-      ? injectStructuredActor(body, principal)
-      : action === 'commit'
-        ? injectNestedStructuredActor(body, 'request', principal)
+      ? injectEvidenceCorrectionActors(body, principal)
+      : action === 'commit' && body && typeof body === 'object' && 'request' in body
+        ? { ...body, request: injectEvidenceCorrectionActors(body.request, principal) }
         : body
     const output = action !== 'preflight' && action !== 'commit'
       ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), headers, query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), apiToken: config.apiToken, authorized })

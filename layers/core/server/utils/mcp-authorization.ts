@@ -23,19 +23,20 @@ export type McpToolPolicy =
     resolve: (args: unknown) => AuthorizationRequirement | null
   }
 
-function mcpPerm(permission: PermissionToken): McpToolPolicy {
+export function mcpPerm(permission: PermissionToken): McpToolPolicy {
   return { kind: 'static', requirement: { surface: 'mcp', permission } }
 }
 
-function mcpSessionOnly(): McpToolPolicy {
+export function mcpSessionOnly(): McpToolPolicy {
   return { kind: 'static', requirement: { surface: 'mcp', requireSession: true } }
 }
 
 /**
- * Exhaustive authorization matrix for all 78 registered MCP tools (ADR 2026-12-06 §2.2).
+ * Core layer MCP tool authorization policies (18 tools).
+ * Module-specific policies are declared in their owning layers and composed at root `server/mcp-access-policy.ts`.
  * Unknown tool names fail closed (403 forbidden).
  */
-export const MCP_TOOL_AUTH_POLICIES = {
+export const CORE_MCP_TOOL_AUTH_POLICIES = {
   // core (18)
   clear_runtime_logs: mcpSessionOnly(),
   set_runtime_log_policy: mcpSessionOnly(),
@@ -55,106 +56,16 @@ export const MCP_TOOL_AUTH_POLICIES = {
   restore_file: mcpPerm('files:write'),
   save_ocr_result: mcpPerm('files:write'),
   update_file: mcpPerm('files:write'),
-
-  // sme-roster: files (2)
-  list_file_parts: mcpPerm('files:read'),
-  set_file_category: mcpPerm('files:write'),
-
-  // sme-roster: jobs (5, including parameter-branched difference_snapshot)
-  get_platform_batch: mcpPerm('jobs:read'),
-  get_platform_batch_item: mcpPerm('jobs:read'),
-  retry_platform_batch: mcpPerm('jobs:write'),
-  submit_platform_batch: mcpPerm('jobs:write'),
-  difference_snapshot: {
-    kind: 'branched',
-    catalogAnyOf: [
-      { surface: 'mcp', permission: 'jobs:read' },
-      { surface: 'mcp', permission: 'jobs:write' },
-    ],
-    resolve(args: unknown): AuthorizationRequirement | null {
-      const action = args && typeof args === 'object' && !Array.isArray(args)
-        ? (args as { action?: unknown }).action
-        : undefined
-      if (action === 'read') return { surface: 'mcp', permission: 'jobs:read' }
-      if (action === 'create' || action === 'retry') return { surface: 'mcp', permission: 'jobs:write' }
-      return null
-    },
-  },
-
-  // sme-roster: business:write (18)
-  commit_enterprise_fact: mcpPerm('business:write'),
-  commit_event_corrections: mcpPerm('business:write'),
-  commit_file_parse_result: mcpPerm('business:write'),
-  commit_qualification_decision: mcpPerm('business:write'),
-  commit_roster_evidence_corrections: mcpPerm('business:write'),
-  commit_title_cycle_disposition: mcpPerm('business:write'),
-  maintain_enterprise_alias: mcpPerm('business:write'),
-  patch_enterprise_profile: mcpPerm('business:write'),
-  preflight_enterprise_fact: mcpPerm('business:write'),
-  preflight_event_corrections: mcpPerm('business:write'),
-  preflight_file_parse_result: mcpPerm('business:write'),
-  preflight_qualification_decision: mcpPerm('business:write'),
-  preflight_roster_batch: mcpPerm('business:write'),
-  preflight_roster_evidence_corrections: mcpPerm('business:write'),
-  preflight_title_cycle_disposition: mcpPerm('business:write'),
-  save_difference_decision: mcpPerm('business:write'),
-  save_parse_result: mcpPerm('business:write'),
-  save_roster_batch: mcpPerm('business:write'),
-
-  // sme-roster: business:read (35)
-  get_current_difference_decision: mcpPerm('business:read'),
-  get_current_title_cycle_dispositions: mcpPerm('business:read'),
-  get_difference_decision: mcpPerm('business:read'),
-  get_enterprise_alias: mcpPerm('business:read'),
-  get_enterprise_alias_history: mcpPerm('business:read'),
-  get_enterprise_detail: mcpPerm('business:read'),
-  get_enterprise_facts: mcpPerm('business:read'),
-  get_enterprise_profile: mcpPerm('business:read'),
-  get_enterprise_profile_history: mcpPerm('business:read'),
-  get_event_correction_audit: mcpPerm('business:read'),
-  get_file_parse_history: mcpPerm('business:read'),
-  get_file_parse_result: mcpPerm('business:read'),
-  get_official_event: mcpPerm('business:read'),
-  get_platform_business_process: mcpPerm('business:read'),
-  get_platform_capabilities: mcpPerm('business:read'),
-  get_platform_declaration: mcpPerm('business:read'),
-  get_platform_recognized_record: mcpPerm('business:read'),
-  get_roster_evidence: mcpPerm('business:read'),
-  get_roster_evidence_audit: mcpPerm('business:read'),
-  get_roster_evidence_correction_batch: mcpPerm('business:read'),
-  get_roster_import_receipt: mcpPerm('business:read'),
-  list_current_qualified_enterprises: mcpPerm('business:read'),
-  list_difference_decision_history: mcpPerm('business:read'),
-  list_differences: mcpPerm('business:read'),
-  list_enterprise_aliases: mcpPerm('business:read'),
-  list_enterprises: mcpPerm('business:read'),
-  list_platform_business_processes: mcpPerm('business:read'),
-  list_platform_declarations: mcpPerm('business:read'),
-  list_platform_queries: mcpPerm('business:read'),
-  list_platform_recognized_directory: mcpPerm('business:read'),
-  list_roster_import_items: mcpPerm('business:read'),
-  list_roster_import_receipts: mcpPerm('business:read'),
-  list_title_cycle_disposition_history: mcpPerm('business:read'),
-  query_platform: mcpPerm('business:read'),
-  query_records: mcpPerm('business:read'),
 } as const satisfies Record<string, McpToolPolicy>
-
-export type McpRegisteredToolName = keyof typeof MCP_TOOL_AUTH_POLICIES
-
-export const MCP_REGISTERED_TOOLS = Object.keys(MCP_TOOL_AUTH_POLICIES) as McpRegisteredToolName[]
-
-export function isMcpToolRegistered(name: string): name is McpRegisteredToolName {
-  return Object.prototype.hasOwnProperty.call(MCP_TOOL_AUTH_POLICIES, name)
-}
 
 export function isMcpToolVisibleToPrincipal(
   name: string,
   principal: AuthPrincipal,
-  extraPolicies?: Readonly<Record<string, McpToolPolicy>>,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = CORE_MCP_TOOL_AUTH_POLICIES,
 ): boolean {
-  const policy = extraPolicies && Object.prototype.hasOwnProperty.call(extraPolicies, name)
-    ? extraPolicies[name]
-    : isMcpToolRegistered(name) ? MCP_TOOL_AUTH_POLICIES[name] : undefined
+  const policy = Object.prototype.hasOwnProperty.call(toolPolicies, name)
+    ? toolPolicies[name]
+    : undefined
   if (!policy) return false
   if (policy.kind === 'static') {
     return authorizePrincipal(principal, policy.requirement).ok
@@ -165,31 +76,37 @@ export function isMcpToolVisibleToPrincipal(
 export function filterVisibleMcpTools(
   knownTools: Iterable<string>,
   principal: AuthPrincipal,
-  extraPolicies?: Readonly<Record<string, McpToolPolicy>>,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = CORE_MCP_TOOL_AUTH_POLICIES,
 ): Set<string> {
   const visible = new Set<string>()
   for (const name of knownTools) {
-    if (isMcpToolVisibleToPrincipal(name, principal, extraPolicies)) {
+    if (isMcpToolVisibleToPrincipal(name, principal, toolPolicies)) {
       visible.add(name)
     }
   }
   return visible
 }
 
+export function authorizeEventMcpTool(event: { context: Record<string, unknown> }, name: string, args: unknown) {
+  const principal = getEventAuthPrincipal(event) ?? { type: 'anonymous' as const }
+  const policies = event.context.mcpToolPolicies as Readonly<Record<string, McpToolPolicy>> | undefined
+  return authorizeMcpToolCall(principal, name, args, policies ?? {})
+}
+
 export function authorizeMcpToolCall(
   principal: AuthPrincipal,
   toolName: unknown,
   args: unknown,
-  extraPolicies?: Readonly<Record<string, McpToolPolicy>>,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = CORE_MCP_TOOL_AUTH_POLICIES,
 ): AuthorizationResult {
   const surfaceCheck = authorizePrincipal(principal, { surface: 'mcp' })
   if (!surfaceCheck.ok) return surfaceCheck
   if (typeof toolName !== 'string' || !toolName) {
     return { ok: false, status: 403, code: 'forbidden', message: 'MCP tool is not authorized' }
   }
-  const policy = extraPolicies && Object.prototype.hasOwnProperty.call(extraPolicies, toolName)
-    ? extraPolicies[toolName]
-    : isMcpToolRegistered(toolName) ? MCP_TOOL_AUTH_POLICIES[toolName] : undefined
+  const policy = Object.prototype.hasOwnProperty.call(toolPolicies, toolName)
+    ? toolPolicies[toolName]
+    : undefined
   if (!policy) {
     return { ok: false, status: 403, code: 'forbidden', message: `MCP tool "${toolName}" is not authorized` }
   }
@@ -221,15 +138,12 @@ export interface McpPromptPolicy {
 export function authorizeMcpResourceUri(
   principal: AuthPrincipal,
   uri: unknown,
-  policies?: readonly McpResourcePolicy[],
+  policies: readonly McpResourcePolicy[] = [],
 ): AuthorizationResult {
   const surfaceCheck = authorizePrincipal(principal, { surface: 'mcp' })
   if (!surfaceCheck.ok) return surfaceCheck
-  if (!policies?.length) {
-    return { ok: true, principal: surfaceCheck.principal }
-  }
   if (typeof uri !== 'string' || !uri) {
-    return { ok: true, principal: surfaceCheck.principal }
+    return { ok: false, status: 403, code: 'forbidden', message: 'Resource URI is not authorized' }
   }
   const matched = policies.find(policy => policy.match(uri))
   if (!matched) {
@@ -241,15 +155,12 @@ export function authorizeMcpResourceUri(
 export function authorizeMcpPromptName(
   principal: AuthPrincipal,
   name: unknown,
-  policies?: readonly McpPromptPolicy[],
+  policies: readonly McpPromptPolicy[] = [],
 ): AuthorizationResult {
   const surfaceCheck = authorizePrincipal(principal, { surface: 'mcp' })
   if (!surfaceCheck.ok) return surfaceCheck
-  if (!policies?.length) {
-    return { ok: true, principal: surfaceCheck.principal }
-  }
   if (typeof name !== 'string' || !name) {
-    return { ok: true, principal: surfaceCheck.principal }
+    return { ok: false, status: 403, code: 'forbidden', message: 'Prompt is not authorized' }
   }
   const matched = policies.find(policy => policy.name === name)
   if (!matched) {
@@ -257,6 +168,16 @@ export function authorizeMcpPromptName(
   }
   return authorizePrincipal(principal, { surface: 'mcp', ...matched.requirement })
 }
+
+export type McpFilteredCatalogMethod = 'resources/list' | 'resources/templates/list' | 'prompts/list'
+
+export const MCP_CATALOG_PAGE_SIZE = 50
+
+export const MCP_FILTERED_CATALOG_METHODS = new Set<McpFilteredCatalogMethod>([
+  'resources/list',
+  'resources/templates/list',
+  'prompts/list',
+])
 
 export const MCP_PAGINATED_LIST_METHODS = new Set([
   'tools/list',
@@ -451,10 +372,16 @@ export interface PrepareMcpJsonRpcInput {
   body: unknown
   principal: AdminPrincipal
   effectiveToolNames?: readonly string[]
-  extraToolPolicies?: Readonly<Record<string, McpToolPolicy>>
+  toolPolicies?: Readonly<Record<string, McpToolPolicy>>
   resourcePolicies?: readonly McpResourcePolicy[]
   promptPolicies?: readonly McpPromptPolicy[]
   scopeItemsForMethod?: (method: string) => readonly string[] | undefined
+}
+
+export interface PreparedCatalogListRequest {
+  method: McpFilteredCatalogMethod
+  offset: number
+  fingerprint: string
 }
 
 export type PrepareMcpJsonRpcResult =
@@ -464,6 +391,7 @@ export type PrepareMcpJsonRpcResult =
     rewrittenBody: unknown
     fingerprintsById: Map<string | number, string>
     fallbackFingerprint?: string
+    catalogListRequests: Map<number, PreparedCatalogListRequest>
   }
   | {
     ok: false
@@ -472,8 +400,9 @@ export type PrepareMcpJsonRpcResult =
   }
 
 export function prepareAuthorizedMcpJsonRpc(input: PrepareMcpJsonRpcInput): PrepareMcpJsonRpcResult {
-  const { body, principal, effectiveToolNames, extraToolPolicies, resourcePolicies, promptPolicies, scopeItemsForMethod } = input
+  const { body, principal, effectiveToolNames, toolPolicies, resourcePolicies, promptPolicies, scopeItemsForMethod } = input
   const fingerprintsById = new Map<string | number, string>()
+  const catalogListRequests = new Map<number, PreparedCatalogListRequest>()
   let fallbackFingerprint: string | undefined
   let bodyRewritten = false
 
@@ -493,7 +422,7 @@ export function prepareAuthorizedMcpJsonRpc(input: PrepareMcpJsonRpcInput): Prep
 
     if (method === 'tools/call') {
       const toolName = params?.name
-      const authz = authorizeMcpToolCall(principal, toolName, params?.arguments, extraToolPolicies)
+      const authz = authorizeMcpToolCall(principal, toolName, params?.arguments, toolPolicies)
       if (!authz.ok) {
         return {
           ok: false,
@@ -561,6 +490,7 @@ export function prepareAuthorizedMcpJsonRpc(input: PrepareMcpJsonRpcInput): Prep
       }
       fallbackFingerprint = fp
 
+      let offset = 0
       if (params && 'cursor' in params && params.cursor !== undefined) {
         const decoded = decodeMcpBoundCursor(params.cursor, fp)
         if (!decoded.ok) {
@@ -576,23 +506,39 @@ export function prepareAuthorizedMcpJsonRpc(input: PrepareMcpJsonRpcInput): Prep
             ),
           }
         }
+        offset = Number(decoded.offset)
         rewrittenEntries[i] = {
           ...entry,
           params: {
             ...params,
-            cursor: decoded.offset,
+            // Catalog offsets count visible entries. Scan engine pages from the start.
+            cursor: MCP_FILTERED_CATALOG_METHODS.has(method as McpFilteredCatalogMethod) ? undefined : decoded.offset,
           },
         }
         bodyRewritten = true
       }
+      if (MCP_FILTERED_CATALOG_METHODS.has(method as McpFilteredCatalogMethod)) {
+        catalogListRequests.set(i, {
+          method: method as McpFilteredCatalogMethod,
+          offset,
+          fingerprint: fp,
+        })
+      }
     }
   }
 
+  if (isBatch && catalogListRequests.size) {
+    const ids = entries.flatMap(entry => entry && typeof entry === 'object' && 'id' in entry ? [entry.id] : [])
+    if (new Set(ids).size !== ids.length) {
+      return { ok: false, errorCode: 'invalid_request', response: mcpJsonRpcErrorResponse(400, null, -32600, 'Ambiguous batch request IDs') }
+    }
+  }
   return {
     ok: true,
     bodyRewritten,
     rewrittenBody: isBatch ? rewrittenEntries : rewrittenEntries[0],
     fingerprintsById,
     ...(fallbackFingerprint ? { fallbackFingerprint } : {}),
+    catalogListRequests,
   }
 }

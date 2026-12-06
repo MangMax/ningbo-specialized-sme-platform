@@ -1,6 +1,6 @@
 import { requestLogContext } from '../../../../core/lib/logging'
 import { legacyFileMaintenanceControlShape } from '../../../../core/server/utils/file-maintenance-contract'
-import { hasFileMaintenanceControls, parseFileMaintenanceOptions } from '../../../../core/server/utils/file-maintenance-shared'
+import { parseFileMaintenanceOptions } from '../../../../core/server/utils/file-maintenance-shared'
 import { z } from 'zod'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 import { mcpTextActor } from '../../../../core/server/utils/mcp-authorization'
@@ -70,16 +70,14 @@ export default defineApplicationMcpTool({
       if (input[key] !== undefined) meta[key] = input[key]
     }
 
-    const normalizedInput = hasFileMaintenanceControls(input)
-      ? { ...input, actor: mcpTextActor(event) }
-      : input
-    const options = parseFileMaintenanceOptions(normalizedInput)
+    const auditActor = mcpTextActor(event)
+    const options = parseFileMaintenanceOptions(input, auditActor)
     const context = requestLogContext(event)
     const pg = usePostgresFileDb()
     const file = await requirePostgresFileRef(pg, input)
     if (!Object.keys(meta).length) throw createError({ statusCode: 400, message: '至少给一个分类字段:source / kind / year / batch / titleCode' })
     try {
-      const row = await maintainPostgresFile(pg, useRuntimeConfig().filesDir, file.id, 'update', meta, options, context, { requireActive: true })
+      const row = await maintainPostgresFile(pg, useRuntimeConfig().filesDir, file.id, 'update', meta, options, context, { requireActive: true, auditActor })
       return { file: row }
     } catch (error) {
       throw createError({ statusCode: (error as { statusCode?: number }).statusCode ?? 500, message: (error as Error).message })

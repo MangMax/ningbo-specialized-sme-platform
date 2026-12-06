@@ -1,8 +1,9 @@
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { requestLogContext } from '../../../lib/logging'
-import { getEventAuthPrincipal, injectTextActor } from '../../utils/auth-principal'
-import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
+import { formatTextAuditActor } from '../../utils/auth-contract'
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
+import { splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
  * 改文件元数据,或只改用户可见名称。改名不改磁盘 `filename` / `relPath`、文件 ID、OCR、页图或出处,
@@ -100,13 +101,13 @@ export default defineEventHandler(async (event) => {
   const rawBody = await readBody(event)
   setHeader(event, 'cache-control', 'no-store')
   const principal = getEventAuthPrincipal(event)
-  const body = hasFileMaintenanceControls(rawBody) ? injectTextActor(rawBody, principal) : rawBody
+  const auditActor = principal ? formatTextAuditActor(principal) : undefined
   const pg = usePostgresFileDb()
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })
   try {
-    const { options, patch } = splitFileMaintenanceBody(body, 'update')
-    return await maintainPostgresFile(pg, useRuntimeConfig().filesDir, id, 'update', patch, options, requestLogContext(event))
+    const { options, patch } = splitFileMaintenanceBody(rawBody, 'update', auditActor)
+    return await maintainPostgresFile(pg, useRuntimeConfig().filesDir, id, 'update', patch, options, requestLogContext(event), { auditActor })
   } catch (error) {
     throw createError({ statusCode: (error as { statusCode?: number }).statusCode ?? 500, message: (error as Error).message })
   }

@@ -225,28 +225,49 @@ describe("file maintenance public transports", () => {
 
   it('accepts exact baseline REST and MCP payloads and invalidates modern revisions after legacy writes', async () => {
     const f = await file()
+    await pool.query(`INSERT INTO business.file_maintenance_audit
+      (file_id, revision, action, request_hash, mode, before_json, after_json, created_at)
+      VALUES ($1, 1, 'update', 'historical-classification', 'legacy', '{}', '{}', '2024-01-01')`, [f.id])
     expect((await rest(`${f.id}`, 'PATCH', { year: 2025 }, false)).status).toBe(401)
     expect((await rest(`${f.id}`, 'PATCH', { year: 2025 })).status).toBe(200)
     expect((await rest(`${f.id}`, 'PATCH', { displayName: 'baseline display.txt' })).status).toBe(200)
     expect((await rest(`${f.id}`, 'PATCH', {}, false)).status).toBe(401)
     expect((await rest(`${f.id}`, 'PATCH', {})).status).toBe(200)
     const before = (await rest(`${f.id}/maintenance`)).body
-    const legacy = await rpc('set_file_category', { fileId: f.id, year: 2026 })
+    expect(before.rows.map((row: { actor: string | null }) => row.actor)).toEqual([null, fixtureSessionTextActor, fixtureSessionTextActor])
+    const legacy = await rpc('set_file_category', { fileId: f.id, year: 2026 }, mcpIngestionKey.key)
     expect(legacy.value.file.year).toBe(2026)
     expect(Object.keys(legacy.value)).toEqual(['file'])
     expect(Object.keys(legacy.value.file)).not.toContain('revision')
     const after = (await rest(`${f.id}/maintenance`)).body
     expect(after.revision).toBe(before.revision + 1)
-    expect(after.rows.at(-1)).toMatchObject({ mode: 'legacy', actor: null, basis: null })
+    expect(after.total).toBe(before.total + 1)
+    expect(after.rows.find((r: { revision: number }) => r.revision === 1)).toMatchObject({ mode: 'legacy', actor: null, basis: null })
+    expect(after.rows.at(-1)).toMatchObject({ mode: 'legacy', actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, basis: null })
+    expect((await pool.query(`SELECT actor, mode FROM business.file_maintenance_audit
+      WHERE file_id = $1 AND revision > $2`, [f.id, before.revision])).rows).toEqual([
+      { actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, mode: 'legacy' },
+    ])
     const registered = await rest('register', 'POST', { relPath: f.relPath, source: 'jxj', kind: 'announcement', year: '2024', batch: '1' })
     expect(registered.status).toBe(200)
     expect(registered.body.id).toBe(f.id)
     expect((await rest(`${f.id}/maintenance`)).body.revision).toBe(after.revision + 1)
     const stale = await rest(`${f.id}`, 'PATCH', { year: 2027, expectedRevision: before.revision, idempotencyKey: `modern-stale-${f.id}`, actor: 'fixture-agent', basis: 'Synthetic test reviewed year' })
     expect(stale.status).toBe(409)
+    const controls = await modernControls(f.id)
+    const category = { fileId: f.id, year: 2028, ...controls }
+    const updated = await rpc('set_file_category', category, mcpIngestionKey.key)
+    expect(updated.value.file.year).toBe(2028)
+    expect((await rpc('set_file_category', category, mcpIngestionKey.key)).value).toEqual(updated.value)
+    const versioned = await rest(`${f.id}/maintenance`)
+    expect(versioned.body.revision).toBe(controls.expectedRevision + 1)
+    expect(versioned.body.rows.at(-1)).toMatchObject({
+      mode: 'versioned', actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, basis: controls.basis,
+    })
     const removed = await rest(`${f.id}`, 'DELETE')
     expect(removed.status).toBe(200)
     expect(Object.keys(removed.body).sort()).toEqual(['diskDeleted', 'referenceCount', 'removed'])
+    expect((await rest(`${f.id}/maintenance`)).body.rows.at(-1)).toMatchObject({ action: 'remove', mode: 'legacy', actor: fixtureSessionTextActor, basis: null })
   })
   it('publishes the shared maintenance controls, restore operation and bounded history in OpenAPI', async () => {
     const spec = discovery
@@ -409,7 +430,7 @@ describe("file maintenance public transports", () => {
     const preview = await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: apiHeaders })
     expect(await preview.text()).toBe('original synthetic file bytes')
   })
-  it('rejects unauthenticated external writes and keeps new MCP writes undiscoverable without its own token', async () => {
+  it('rejects unauthenticated external writes and limits MCP write discovery to authorized principals', async () => {
     const f = await file()
     for (const [method, path, body] of [['PATCH', `${f.id}`, { year: 2026 }], ['DELETE', `${f.id}`, {}], ['POST', `${f.id}/restore`, {}]] as const) {
       expect((await modernRest(path, method, body, false)).status).toBe(401)

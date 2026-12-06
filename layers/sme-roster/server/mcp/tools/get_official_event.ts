@@ -1,8 +1,7 @@
 import { z } from 'zod'
 import { dispatchPostgresOfficialEvidenceMcp } from '../../utils/official-evidence-read-postgres'
 import { eventReadShape } from '../../utils/official-evidence-read'
-import { getEventAuthPrincipal } from '../../../../core/server/utils/auth-principal'
-import { authorizeMcpToolCall } from '../../../../core/server/utils/mcp-authorization'
+import { authorizeEventMcpTool } from '../../../../core/server/utils/mcp-authorization'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
 
 export default defineApplicationMcpTool({
@@ -12,8 +11,7 @@ export default defineApplicationMcpTool({
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   inputSchema: z.object(eventReadShape),
   handler: async (input, event) => {
-    const principal = getEventAuthPrincipal(event as { context?: Record<string, unknown> })
-    const authorized = authorizeMcpToolCall(principal ?? { type: 'anonymous' }, 'get_official_event', input).ok
+    const authorized = authorizeEventMcpTool(event, 'get_official_event', input).ok
     const result = await dispatchPostgresOfficialEvidenceMcp('event', 'get', input, authorized)
     return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] }
   },

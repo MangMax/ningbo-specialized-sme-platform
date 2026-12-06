@@ -6,8 +6,7 @@ import {
 } from '@nuxtjs/mcp-toolkit/server'
 import { requestLogContext } from '../../lib/logging'
 import { mcpToolLogModule } from '../../lib/logging/module'
-import { getEventAuthPrincipal } from './auth-principal'
-import { authorizeMcpToolCall } from './mcp-authorization'
+import { authorizeEventMcpTool } from './mcp-authorization'
 import { logSemanticOperation, semanticErrorCode } from './semantic-operation-log'
 
 const runtimeLogTools = new Set(['list_runtime_logs', 'get_runtime_log', 'get_runtime_log_policy', 'set_runtime_log_policy', 'clear_runtime_logs'])
@@ -44,8 +43,7 @@ async function invoke<Result>(name: string, args: unknown, event: McpEvent, run:
   }
 
   // Execution-time authorization re-check against the unified principal attached by transport.
-  const principal = getEventAuthPrincipal(event as { context?: Record<string, unknown> })
-  const authz = authorizeMcpToolCall(principal ?? { type: 'anonymous' }, name, args)
+  const authz = authorizeEventMcpTool(event, name, args)
   if (!authz.ok) {
     const error = createError({
       statusCode: authz.status,

@@ -3,6 +3,7 @@ import { submitRosterImportMcp } from '../../utils/roster-import-mcp-submission'
 import { z } from 'zod'
 import { rosterImportMcpPayloadSchema } from '../../utils/roster-import-schema'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { requireMcpEventPrincipal } from '../../../../core/server/utils/mcp-authorization'
 
 export default defineApplicationMcpTool({
   name: 'save_roster_batch',
@@ -40,5 +41,5 @@ export default defineApplicationMcpTool({
     sourceSha256: z.string().optional().describe('源文件内容 SHA-256；给不出留空'),
     payload: rosterImportMcpPayloadSchema,
   }),
-  handler: (input, event) => submitRosterImportMcp('commit', input, requestLogContext(event)),
+  handler: (input, event) => submitRosterImportMcp('commit', input, requestLogContext(event), requireMcpEventPrincipal(event)),
 })

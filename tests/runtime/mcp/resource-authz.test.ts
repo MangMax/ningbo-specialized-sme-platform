@@ -1,49 +1,66 @@
 import { createMcpHandler, defineMcpPrompt, defineMcpResource } from '@nuxtjs/mcp-toolkit/server'
-import { H3, defineEventHandler } from 'h3'
-import { describe, expect, it } from 'vitest'
+import { H3 } from 'h3'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest'
+import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb, usePostgresAuthDb } from '../../../db/postgresql/auth-client'
+import { createAdminApiKey, type ApiKeyCreatorAuthLike } from '../../../layers/core/server/utils/auth-api-keys'
 import {
-  AUTH_API_KEY_PRESETS,
-  FULL_ADMIN_SESSION_PERMISSIONS,
-  type AdminPrincipal,
-} from '../../../layers/core/server/utils/auth-contract'
-import { authorizePrincipal, extractApiKeyHeader } from '../../../layers/core/server/utils/auth-principal'
-import {
-  authorizeMcpPromptName,
-  authorizeMcpResourceUri,
-  prepareAuthorizedMcpJsonRpc,
-  rewriteMcpResponseCursors,
   type McpPromptPolicy,
   type McpResourcePolicy,
-} from '../../../layers/core/server/utils/mcp-authorization'
+} from '../../../server/mcp-access-policy'
+import { createRosterMcpHttpHandler } from '../../../server/mcp-http-handler'
 
-/**
- * Test-only isolated Resource / ResourceTemplate / Prompt fixture (ADR 2026-12-06 §5.3).
- *
- * Boundary: the production app currently registers 0 MCP Resources/Templates/Prompts.
- * This isolated fixture mounts real `createMcpHandler` definitions (>50 items so h3-mcp's
- * 50-item pagination fires naturally) behind the exact same shared authorization and
- * permission-bound cursor helpers used by `server/roster-mcp-http.ts`.
- */
+const dir = await mkdtemp(join(tmpdir(), 'mcp-resource-auth-'))
+let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>>
+let cookie: string
+let readKey: Awaited<ReturnType<typeof createAdminApiKey>>
+let logKey: string
+let restKey: string
+const issueKey = (preset: 'mcp_readonly' | 'ops_logs_read' | 'rest_readonly') => createAdminApiKey(
+  (globalThis as unknown as { ensureServerAuth(): ApiKeyCreatorAuthLike }).ensureServerAuth(), { userId: 'fixture-admin-u1', name: preset, preset, expiresInSeconds: null },
+)
+beforeAll(async () => {
+  postgres = await postgresRuntimeFixture({ dir })
+  vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', postgres.url)
+  cookie = (await fixtureRestSession()).cookie
+  logKey = (await issueKey('ops_logs_read')).key
+  restKey = (await issueKey('rest_readonly')).key
+})
+beforeEach(async () => { readKey = await issueKey('mcp_readonly') })
+afterAll(async () => {
+  await closePostgresAuthDb()
+  postgres?.close()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  await rm(dir, { recursive: true, force: true })
+})
 
-const RESOURCE_POLICIES: McpResourcePolicy[] = [
+const FIXTURE_RESOURCE_POLICIES: readonly McpResourcePolicy[] = [
   { match: uri => uri.startsWith('business://') || uri.startsWith('tpl://business/'), requirement: { permission: 'business:read' } },
   { match: uri => uri.startsWith('logs://') || uri.startsWith('tpl://logs/'), requirement: { permission: 'logs:read' } },
 ]
 
-const PROMPT_POLICIES: McpPromptPolicy[] = [
+const extraLogPrompts = Array.from({ length: 50 }, (_, i) => `log_report_${i + 1}`)
+const FIXTURE_PROMPT_POLICIES: readonly McpPromptPolicy[] = [
   { name: 'business_summary', requirement: { permission: 'business:read' } },
   { name: 'logs_digest', requirement: { permission: 'logs:read' } },
+  ...extraLogPrompts.map(name => ({ name, requirement: { permission: 'logs:read' as const } })),
 ]
 
-function buildFixtureServer() {
+function buildFixtureServer(options: { includePolicies?: boolean } = {}) {
+  const { includePolicies = true } = options
+  const invokedHandlers: string[] = []
+
   const businessResources = Array.from({ length: 52 }, (_, i) =>
     defineMcpResource({
       name: `business-item-${i + 1}`,
       uri: `business://items/${i + 1}`,
-      handler: (uri, event) => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpResourceUri(principal, uri.toString(), RESOURCE_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: uri => {
+        invokedHandlers.push(uri.toString())
         return { contents: [{ uri: uri.toString(), text: `business-body-${i + 1}` }] }
       },
     }),
@@ -52,10 +69,8 @@ function buildFixtureServer() {
     defineMcpResource({
       name: `log-entry-${i + 1}`,
       uri: `logs://entries/${i + 1}`,
-      handler: (uri, event) => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpResourceUri(principal, uri.toString(), RESOURCE_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: uri => {
+        invokedHandlers.push(uri.toString())
         return { contents: [{ uri: uri.toString(), text: `log-body-${i + 1}` }] }
       },
     }),
@@ -65,10 +80,8 @@ function buildFixtureServer() {
     defineMcpResource({
       name: `business-tpl-${i + 1}`,
       uriTemplate: `tpl://business/group-${i + 1}/{id}`,
-      handler: (uri, variables, event) => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpResourceUri(principal, uri.toString(), RESOURCE_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: (uri, variables) => {
+        invokedHandlers.push(uri.toString())
         return { contents: [{ uri: uri.toString(), text: `tpl-business-${i + 1}:${variables.id}` }] }
       },
     }),
@@ -77,141 +90,50 @@ function buildFixtureServer() {
     defineMcpResource({
       name: `log-tpl-${i + 1}`,
       uriTemplate: `tpl://logs/stream-${i + 1}/{id}`,
-      handler: (uri, variables, event) => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpResourceUri(principal, uri.toString(), RESOURCE_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: (uri, variables) => {
+        invokedHandlers.push(uri.toString())
         return { contents: [{ uri: uri.toString(), text: `tpl-logs-${i + 1}:${variables.id}` }] }
       },
     }),
   )
 
   const prompts = [
+    ...extraLogPrompts.map(name => defineMcpPrompt({ name, handler: () => ({ messages: [] }) })),
     defineMcpPrompt({
       name: 'business_summary',
-      handler: event => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpPromptName(principal, 'business_summary', PROMPT_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: () => {
+        invokedHandlers.push('prompt:business_summary')
         return { messages: [{ role: 'user', content: { type: 'text', text: 'business-prompt-ok' } }] }
       },
     }),
     defineMcpPrompt({
       name: 'logs_digest',
-      handler: event => {
-        const principal = (event.context.authPrincipal ?? { type: 'anonymous' }) as AdminPrincipal
-        const check = authorizeMcpPromptName(principal, 'logs_digest', PROMPT_POLICIES)
-        if (!check.ok) throw Object.assign(new Error(check.message), { statusCode: check.status })
+      handler: () => {
+        invokedHandlers.push('prompt:logs_digest')
         return { messages: [{ role: 'user', content: { type: 'text', text: 'logs-prompt-ok' } }] }
       },
     }),
   ]
 
-  const allResources = [...businessResources, ...logResources, ...businessTemplates, ...logTemplates]
-  const principals = new Map<string, AdminPrincipal>()
+  // Single unfiltered MCP engine containing all example resources, templates, and prompts.
+  const unfilteredEngine = new H3()
+  unfilteredEngine.all('/mcp', createMcpHandler({
+    name: 'isolated-resource-fixture',
+    version: '1.0.0',
+    resources: [...businessResources, ...logResources, ...businessTemplates, ...logTemplates],
+    prompts,
+  }))
 
-  const makeKey = (token: string, keyId: string, preset: keyof typeof AUTH_API_KEY_PRESETS) => {
-    principals.set(token, {
-      type: 'admin',
-      id: 'admin-fixture',
-      name: 'Fixture Admin',
-      email: 'fixture@local.test',
-      via: 'api_key',
-      keyId,
-      permissions: Object.fromEntries(
-        Object.entries(AUTH_API_KEY_PRESETS[preset].permissions).map(([k, v]) => [k, [...v]]),
-      ),
-    })
-  }
-
-  makeKey('tok-readonly', 'k-ro', 'mcp_readonly')
-  makeKey('tok-logs', 'k-logs', 'ops_logs_read')
-  makeKey('tok-rest', 'k-rest', 'rest_readonly')
-  principals.set('tok-session', {
-    type: 'admin',
-    id: 'admin-fixture',
-    name: 'Fixture Admin',
-    email: 'fixture@local.test',
-    via: 'session',
-    permissions: { ...FULL_ADMIN_SESSION_PERMISSIONS },
-  })
-
-  // Dynamic per-principal catalog selection matching production authorization rules.
-  const handlerFor = (principal: AdminPrincipal) => {
-    const allowedResources = allResources.filter(res => {
-      const def = res as { uri?: string; uriTemplate?: string }
-      const uri = def.uri ?? def.uriTemplate ?? ''
-      return authorizeMcpResourceUri(principal, uri, RESOURCE_POLICIES).ok
-    })
-    const allowedPrompts = prompts.filter(p => authorizeMcpPromptName(principal, p.name, PROMPT_POLICIES).ok)
-    return createMcpHandler({
-      name: 'isolated-resource-fixture',
-      version: '1.0.0',
-      resources: allowedResources,
-      prompts: allowedPrompts,
-    })
-  }
-
+  // Mount the exact production `/mcp` HTTP handler factory.
   const app = new H3()
-  app.all('/mcp', defineEventHandler(async event => {
-    const extracted = extractApiKeyHeader(event.req.headers)
-    if (extracted.kind !== 'key') {
-      return new Response(JSON.stringify({ error: { code: 'unauthorized' } }), {
-        status: 401,
-        headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer realm="mcp"', 'cache-control': 'no-store' },
-      })
-    }
-    const principal = principals.get(extracted.key)
-    if (!principal) {
-      return new Response(JSON.stringify({ error: { code: 'invalid_api_key' } }), {
-        status: 401,
-        headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer realm="mcp"', 'cache-control': 'no-store' },
-      })
-    }
-    const surface = authorizePrincipal(principal, { surface: 'mcp' })
-    if (!surface.ok) {
-      return new Response(JSON.stringify({ error: { code: 'forbidden' } }), {
-        status: 403,
-        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-      })
-    }
-    event.context.authPrincipal = principal
-
-    let body: unknown
-    try { body = await event.req.clone().json() } catch { body = undefined }
-    let forwardedEvent = event
-    let cursorBindings: Map<string | number, string> | undefined
-    let fallbackCursorFp: string | undefined
-
-    if (body !== undefined) {
-      const prepared = prepareAuthorizedMcpJsonRpc({
-        body,
-        principal,
-        resourcePolicies: RESOURCE_POLICIES,
-        promptPolicies: PROMPT_POLICIES,
-      })
-      if (!prepared.ok) return prepared.response
-      cursorBindings = prepared.fingerprintsById
-      fallbackCursorFp = prepared.fallbackFingerprint
-      if (prepared.bodyRewritten) {
-        const nextHeaders = new Headers(event.req.headers)
-        nextHeaders.delete('content-length')
-        Object.defineProperty(event, 'req', {
-          value: new Request(event.req.url, {
-            method: event.req.method,
-            headers: nextHeaders,
-            body: JSON.stringify(prepared.rewrittenBody),
-          }),
-          configurable: true,
-        })
-      }
-    }
-
-    const response = await handlerFor(principal)(event) as Response
-    if (cursorBindings && (cursorBindings.size > 0 || fallbackCursorFp)) {
-      return rewriteMcpResponseCursors(response, cursorBindings, fallbackCursorFp)
-    }
-    return response
+  app.all('/mcp', createRosterMcpHttpHandler({
+    server: {
+      definitions: [],
+      fetch: req => unfilteredEngine.fetch(req),
+    },
+    ...(includePolicies
+      ? { resourcePolicies: FIXTURE_RESOURCE_POLICIES, promptPolicies: FIXTURE_PROMPT_POLICIES }
+      : {}),
   }))
 
   async function rpc(method: string, params: Record<string, unknown> = {}, token?: string) {
@@ -223,7 +145,7 @@ function buildFixtureServer() {
         'MCP-Protocol-Version': '2026-07-28',
         'Mcp-Method': method,
         ...(typeof params.uri === 'string' ? { 'Mcp-Name': params.uri } : typeof params.name === 'string' ? { 'Mcp-Name': params.name } : {}),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(token === 'session' ? { cookie, origin: 'http://localhost', 'sec-fetch-site': 'same-origin' } : token ? { authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -246,95 +168,134 @@ function buildFixtureServer() {
     return { status: res.status, headers: res.headers, body: payload ? JSON.parse(payload) : null }
   }
 
-  return { rpc, principals }
+  return { rpc, invokedHandlers }
 }
 
-describe('MCP 隔离 Resource / Template / Prompt 授权夹具 (ADR §5.3)', () => {
+describe('MCP 隔离 Resource / Template / Prompt 授权夹具 (生产 /mcp 装配, ADR §5.3)', () => {
   it('匿名返回 401，仅 rest 面 Key 返回 403', async () => {
     const { rpc } = buildFixtureServer()
     const anon = await rpc('resources/list')
     expect(anon.status).toBe(401)
     expect(anon.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
 
-    const rest = await rpc('resources/list', {}, 'tok-rest')
+    const rest = await rpc('resources/list', {}, restKey)
     expect(rest.status).toBe(403)
   })
 
-  it('resources/list 与 resources/templates/list 按权限分页，降权拒绝旧游标，撤销返回 401', async () => {
-    const { rpc, principals } = buildFixtureServer()
+  it('resources/list 与 resources/templates/list 经生产守卫过滤并分页，降权拒绝旧游标，撤销返回 401', async () => {
+    const { rpc } = buildFixtureServer()
 
-    // Page 1 & Page 2 for mcp_readonly (52 business resources, 0 log resources)
-    const p1 = await rpc('resources/list', {}, 'tok-readonly')
+    // Page 1 & Page 2 for mcp_readonly (52 business resources, 0 log resources out of 55 engine items)
+    const p1 = await rpc('resources/list', {}, readKey.key)
     expect(p1.status).toBe(200)
     expect(p1.body.result.resources).toHaveLength(50)
     expect(p1.body.result.nextCursor).toMatch(/^v1\.50\.[a-f0-9]{16}$/)
 
-    const p2 = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, 'tok-readonly')
+    const p2 = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, readKey.key)
     expect(p2.status).toBe(200)
     expect(p2.body.result.resources).toHaveLength(2)
     expect(p2.body.result.nextCursor).toBeUndefined()
     const allUris = [...p1.body.result.resources, ...p2.body.result.resources].map((r: { uri: string }) => r.uri)
+    expect(allUris).toHaveLength(52)
     expect(allUris.every(uri => uri.startsWith('business://'))).toBe(true)
 
-    // Templates pagination (52 business templates)
-    const tp1 = await rpc('resources/templates/list', {}, 'tok-readonly')
+    // ops_logs_read sees only the 3 log resources (none of the 52 business resources)
+    const logsList = await rpc('resources/list', {}, logKey)
+    expect(logsList.status).toBe(200)
+    expect(logsList.body.result.resources).toHaveLength(3)
+    expect(logsList.body.result.nextCursor).toBeUndefined()
+    expect(logsList.body.result.resources.every((r: { uri: string }) => r.uri.startsWith('logs://'))).toBe(true)
+
+    // Templates pagination (52 business templates, 0 log templates)
+    const tp1 = await rpc('resources/templates/list', {}, readKey.key)
     expect(tp1.status).toBe(200)
     expect(tp1.body.result.resourceTemplates).toHaveLength(50)
     expect(tp1.body.result.nextCursor).toMatch(/^v1\.50\.[a-f0-9]{16}$/)
-    const tp2 = await rpc('resources/templates/list', { cursor: tp1.body.result.nextCursor }, 'tok-readonly')
+    const tp2 = await rpc('resources/templates/list', { cursor: tp1.body.result.nextCursor }, readKey.key)
     expect(tp2.status).toBe(200)
     expect(tp2.body.result.resourceTemplates).toHaveLength(2)
+    expect(tp2.body.result.nextCursor).toBeUndefined()
 
     // Downgrade tok-readonly -> remove business:read; reusing old cursor must be rejected (400 invalid_cursor)
-    principals.set('tok-readonly', {
-      ...principals.get('tok-readonly')!,
-      permissions: { surface: ['mcp'], files: ['read'] },
-    })
-    const downgraded = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, 'tok-readonly')
+    await usePostgresAuthDb().$client.query('UPDATE business.auth_api_key SET permissions = $1 WHERE id = $2',
+      [JSON.stringify({ surface: ['mcp'], files: ['read'] }), readKey.id])
+    const downgraded = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, readKey.key)
     expect(downgraded.status).toBe(400)
     expect(downgraded.body.error.data.code).toBe('invalid_cursor')
 
-    const downgradedTpl = await rpc('resources/templates/list', { cursor: tp1.body.result.nextCursor }, 'tok-readonly')
+    const downgradedTpl = await rpc('resources/templates/list', { cursor: tp1.body.result.nextCursor }, readKey.key)
     expect(downgradedTpl.status).toBe(400)
     expect(downgradedTpl.body.error.data.code).toBe('invalid_cursor')
 
     // Revoke tok-readonly -> reusing old cursor immediately returns 401
-    principals.delete('tok-readonly')
-    const revoked = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, 'tok-readonly')
+    await usePostgresAuthDb().$client.query('UPDATE business.auth_api_key SET enabled = false WHERE id = $1', [readKey.id])
+    const revoked = await rpc('resources/list', { cursor: p1.body.result.nextCursor }, readKey.key)
     expect(revoked.status).toBe(401)
   })
 
-  it('resources/read 与 prompts/get 执行期按 URI / Prompt 复核权限，仅知 URI 不能越权读取', async () => {
-    const { rpc } = buildFixtureServer()
+  it('resources/read 与 prompts/get 执行期经生产守卫复核权限，越权请求不会触发底层 handler', async () => {
+    const { rpc, invokedHandlers } = buildFixtureServer()
 
     // mcp_readonly can read business://items/1 and tpl://business/group-1/42, cannot read logs://entries/1
-    const okBusiness = await rpc('resources/read', { uri: 'business://items/1' }, 'tok-readonly')
+    const okBusiness = await rpc('resources/read', { uri: 'business://items/1' }, readKey.key)
     expect(okBusiness.status).toBe(200)
     expect(okBusiness.body.result.contents[0].text).toBe('business-body-1')
 
-    const okTemplate = await rpc('resources/read', { uri: 'tpl://business/group-1/42' }, 'tok-readonly')
+    const okTemplate = await rpc('resources/read', { uri: 'tpl://business/group-1/42' }, readKey.key)
     expect(okTemplate.status).toBe(200)
     expect(okTemplate.body.result.contents[0].text).toBe('tpl-business-1:42')
 
-    const deniedLogs = await rpc('resources/read', { uri: 'logs://entries/1' }, 'tok-readonly')
+    const deniedLogs = await rpc('resources/read', { uri: 'logs://entries/1' }, readKey.key)
     expect(deniedLogs.status).toBe(403)
+    expect(invokedHandlers).not.toContain('logs://entries/1')
 
     // ops_logs_read can read logs://entries/1, cannot read business://items/1
-    const okLogs = await rpc('resources/read', { uri: 'logs://entries/1' }, 'tok-logs')
+    const okLogs = await rpc('resources/read', { uri: 'logs://entries/1' }, logKey)
     expect(okLogs.status).toBe(200)
     expect(okLogs.body.result.contents[0].text).toBe('log-body-1')
 
-    const deniedBusiness = await rpc('resources/read', { uri: 'business://items/1' }, 'tok-logs')
+    const deniedBusiness = await rpc('resources/read', { uri: 'business://items/2' }, logKey)
     expect(deniedBusiness.status).toBe(403)
+    expect(invokedHandlers).not.toContain('business://items/2')
 
     // prompts/list & prompts/get
-    const listPromptsRo = await rpc('prompts/list', {}, 'tok-readonly')
+    const listPromptsRo = await rpc('prompts/list', {}, readKey.key)
     expect(listPromptsRo.status).toBe(200)
     expect(listPromptsRo.body.result.prompts.map((p: { name: string }) => p.name)).toEqual(['business_summary'])
 
-    const okPrompt = await rpc('prompts/get', { name: 'business_summary' }, 'tok-readonly')
+    const logPrompts = await rpc('prompts/list', {}, logKey)
+    expect(logPrompts.body.result.prompts).toHaveLength(50)
+    const remaining = await rpc('prompts/list', { cursor: logPrompts.body.result.nextCursor }, logKey)
+    expect(remaining.body.result.nextCursor).toBeUndefined()
+    const listed = [...logPrompts.body.result.prompts, ...remaining.body.result.prompts].map((item: { name: string }) => item.name)
+    expect(listed.sort()).toEqual([...extraLogPrompts, 'logs_digest'].sort())
+
+    const okPrompt = await rpc('prompts/get', { name: 'business_summary' }, readKey.key)
     expect(okPrompt.status).toBe(200)
-    const deniedPrompt = await rpc('prompts/get', { name: 'logs_digest' }, 'tok-readonly')
+    const deniedPrompt = await rpc('prompts/get', { name: 'logs_digest' }, readKey.key)
     expect(deniedPrompt.status).toBe(403)
+    expect(invokedHandlers).not.toContain('prompt:logs_digest')
+  })
+
+  it('未声明策略时生产默认 fail-closed：目录过滤为空且读取/获取返回 403', async () => {
+    const { rpc, invokedHandlers } = buildFixtureServer({ includePolicies: false })
+
+    const resList = await rpc('resources/list', {}, 'session')
+    expect(resList.status).toBe(200)
+    expect(resList.body.result.resources).toEqual([])
+
+    const tplList = await rpc('resources/templates/list', {}, 'session')
+    expect(tplList.status).toBe(200)
+    expect(tplList.body.result.resourceTemplates).toEqual([])
+
+    const promptList = await rpc('prompts/list', {}, 'session')
+    expect(promptList.status).toBe(200)
+    expect(promptList.body.result.prompts).toEqual([])
+
+    const readDenied = await rpc('resources/read', { uri: 'business://items/1' }, 'session')
+    expect(readDenied.status).toBe(403)
+    const promptDenied = await rpc('prompts/get', { name: 'business_summary' }, 'session')
+    expect(promptDenied.status).toBe(403)
+    expect(invokedHandlers).toEqual([])
   })
 })

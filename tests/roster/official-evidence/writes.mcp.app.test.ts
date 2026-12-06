@@ -24,6 +24,8 @@ let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pool: pg.Pool | undefined
 let child: ReturnType<typeof spawnCompiledApp> | undefined
 let client: Client | undefined
+let mcpKey: { id: string; key: string } | undefined
+let appBase = ''
 let readFirst: ReturnType<typeof postgresFixtureRows>['readFirst']
 let serial = 0
 let caseSerial = 0
@@ -70,9 +72,10 @@ beforeEach(async () => {
   let output = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-8000) })
   const base = 'http://127.0.0.1:' + port
+  appBase = base
   try { await waitForHttp(base + '/api/health', { timeoutMs: 60000, child }) }
   catch (cause) { throw new Error('Official evidence test app did not start\n' + output, { cause }) }
-  const mcpKey = await issueFixtureApiKey(base, 'mcp_ingestion', 'official-evidence-writes-mcp')
+  mcpKey = await issueFixtureApiKey(base, 'mcp_ingestion', 'official-evidence-writes-mcp')
   client = new Client({ name: 'official-evidence-fixture', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), {
     requestInit: { headers: { authorization: 'Bearer ' + mcpKey.key } },
@@ -153,6 +156,7 @@ it('rejects a cross-owner claim atomically through actual MCP preflight and app 
 })
 it('combines append and raw-only correction using one original event version and one CAS through MCP', async () => {
   await seedPair()
+  const expectedActor = { type: 'agent', id: `admin:fixture-admin-u1:key:${mcpKey!.id}` }
   const evidenceId = Number((await readFirst('SELECT id FROM record_evidence WHERE record_event_id=1'))!.id)
   const before = await call('get_roster_evidence', { id: evidenceId })
   const originalVersion = Number((await readFirst('SELECT revision FROM record_event WHERE id=1'))!.revision)
@@ -160,8 +164,51 @@ it('combines append and raw-only correction using one original event version and
   const saved = await commit({ officialEvidenceAppends: [await append(1, row({ listNo: 20 }))], officialEvidenceCorrections: { actor: { type: 'agent', id: 'synthetic' }, basis: 'Explicit correction', operations: [{ evidenceId, eventId: 1, recordId: 1, enterpriseId: 1, expectedVersion: before.version, expectedRowRevision: 1, coordinate: { sourceFile: 'notice.txt', attachment: null, listNo: 10, page: null }, publishedRow }] } })
   expect((await call('get_roster_evidence', { id: evidenceId, official: 'latest' })).official.row).toMatchObject({ revision: 2, nameRaw: 'Explicit corrected raw' })
   expect(await readFirst('SELECT revision FROM record_event WHERE id=1')).toEqual({ revision: originalVersion + 1 })
-  const audit = (await readFirst('SELECT batch_key AS "batchKey", "after"::json FROM evidence_correction_audit'))!
-  expect(audit.batchKey).toBeNull(); expect(z.object({ importBatchId: z.number().int().positive() }).passthrough().parse(audit.after).importBatchId).toBe(saved.batchId)
+  const audit = (await readFirst('SELECT batch_key AS "batchKey", actor::json, "after"::json FROM evidence_correction_audit'))!
+  expect(audit.batchKey).toBeNull()
+  expect(audit.actor).toEqual(expectedActor)
+  expect(z.object({ importBatchId: z.number().int().positive() }).passthrough().parse(audit.after).importBatchId).toBe(saved.batchId)
+  // Verify all new revisions written via MCP mixed import carry the server-verified principal actor, not client-supplied synthetic actor, and same-principal replay produced no duplicates.
+  const revisions = (await pool!.query('SELECT evidence_id, revision, actor::json FROM official_evidence_row_revision ORDER BY evidence_id, revision')).rows
+  expect(revisions).toHaveLength(4)
+  for (const rev of revisions) {
+    expect(rev.actor).toEqual(expectedActor)
+  }
+  expect(await readFirst('SELECT count(*) n FROM evidence_correction_audit')).toEqual({ n: 1 })
+})
+it('injects server-verified principal actor on REST mixed import and preserves historical revision actors', async () => {
+  await seedPair()
+  const restKey = await issueFixtureApiKey(appBase, 'rest_automation', 'official-evidence-rest')
+  const restInput = request({ officialEvidenceAppends: [await append(1, row({ listNo: 25 }))] })
+  const preflightRes = await fetch(appBase + '/api/roster/import/preflight', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + restKey.key },
+    body: JSON.stringify(restInput),
+  })
+  expect(preflightRes.status).toBe(200)
+  const plan = await preflightRes.json()
+  expect(plan.preflight.conflicts).toEqual([])
+  const bound = { ...restInput, payload: { ...restInput.payload, officialEvidencePlanHash: plan.preflight.officialEvidencePlanHash } }
+  const commitRes = await fetch(appBase + '/api/roster/import/commit', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + restKey.key },
+    body: JSON.stringify(bound),
+  })
+  expect(commitRes.status).toBe(200)
+  const saved = await commitRes.json()
+  expect(saved.status).toBe('committed')
+  // Same-principal REST replay returns identical receipt with no duplicate revision.
+  const replayRes = await fetch(appBase + '/api/roster/import/commit', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + restKey.key },
+    body: JSON.stringify(bound),
+  })
+  expect(replayRes.status).toBe(200)
+  expect(await replayRes.json()).toEqual(saved)
+  const newEvidenceId = saved.items.find((item: any) => item.kind === 'official_evidence').detail.evidence[0].evidenceId
+  expect((await readFirst('SELECT actor::json FROM official_evidence_row_revision WHERE evidence_id = 1 AND revision = 1'))!.actor).toEqual({ type: 'agent', id: `admin:fixture-admin-u1:key:${mcpKey!.id}` })
+  expect((await readFirst('SELECT actor::json FROM official_evidence_row_revision WHERE evidence_id = $1 AND revision = 1', [newEvidenceId]))!.actor).toEqual({ type: 'agent', id: `admin:fixture-admin-u1:key:${restKey.id}` })
+  expect(await readFirst('SELECT count(*) n FROM official_evidence_row_revision')).toEqual({ n: 3 })
 })
 it('rechecks the actual configured file bytes inside the import process after MCP preflight', async () => {
   await seedPair()

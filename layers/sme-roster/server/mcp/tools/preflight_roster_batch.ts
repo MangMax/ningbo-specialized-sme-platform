@@ -3,6 +3,7 @@ import { submitRosterImportMcp } from '../../utils/roster-import-mcp-submission'
 import { z } from 'zod'
 import { rosterImportMcpPayloadSchema } from '../../utils/roster-import-schema'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { requireMcpEventPrincipal } from '../../../../core/server/utils/mcp-authorization'
 
 export default defineApplicationMcpTool({
   name: 'preflight_roster_batch',
@@ -30,5 +31,5 @@ export default defineApplicationMcpTool({
     sourceSha256: z.string().optional(),
     payload: rosterImportMcpPayloadSchema,
   }),
-  handler: (input, event) => submitRosterImportMcp('preflight', input, requestLogContext(event)),
+  handler: (input, event) => submitRosterImportMcp('preflight', input, requestLogContext(event), requireMcpEventPrincipal(event)),
 })
