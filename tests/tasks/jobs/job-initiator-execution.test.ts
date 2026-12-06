@@ -16,7 +16,7 @@ import {
 } from '../../../layers/core/server/utils/job-contract'
 import { createPostgresJobRunner, stageJob } from '../../../layers/core/server/utils/job-runner-postgres'
 import { registerJob } from '../../../layers/core/server/utils/job-spec-registry'
-import { cancelPostgresJob, createPostgresJob, getJob } from '../../../layers/core/server/utils/job-store-postgres'
+import { cancelPostgresJob, createPostgresJob, getJob, reopenJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import {
   registerPlatformBatchJob, retryPostgresPlatformBatch,
@@ -119,6 +119,19 @@ it('enforces explicit initiator, isolates schedule: namespace, and keeps lastSch
       lastReopenedVia: null,
     })
 
+    await applicationLogs().flush()
+    const actor = { type: 'job_worker', id: 'worker:roster_export_cleanup', via: 'job_runner', initiatedByType: 'admin', initiatedById: adminA.id }
+    const started = async () => (await applicationLogs().list({ taskId: manual.id, operation: 'task.started' })).rows
+    expect(await started()).toMatchObject([{ taskId: manual.id, actor }])
+    const completed = (await getJob(db, manual.id))!
+    await reopenJob(db, manual.id, manual.kind, { state: 'done', claimToken: completed.claimToken },
+      manual.params, undefined, jobReopenerFromAdmin({ id: adminB.id, via: 'session' }))
+    await runner.wake()
+    await applicationLogs().flush()
+    const reopened = (await started()).find(row => row.actor?.reopenedById === adminB.id)
+    expect(reopened).toBeDefined()
+    expect(await applicationLogs().detail(reopened!.id)).toMatchObject({ taskId: manual.id, actor: { ...actor, reopenedById: adminB.id } })
+
     const beforeScheduled = await readScheduledJobs(new Date('2026-12-06T12:00:00Z'))
     const cleanupItemBefore = beforeScheduled.items.find(item => item.id === 'roster_export_cleanup')
     expect(cleanupItemBefore?.lastRun).toBeNull()
@@ -141,6 +154,10 @@ it('enforces explicit initiator, isolates schedule: namespace, and keeps lastSch
     lastReopenedById: null,
     lastReopenedVia: null,
   })
+
+  await applicationLogs().flush()
+  const serviceLogs = await applicationLogs().list({ taskId: scheduledId, operation: 'task.started' })
+  expect(serviceLogs.rows).toMatchObject([{ taskId: scheduledId, actor: { type: 'service', id: 'scheduler:roster_export_cleanup', via: 'nitro_schedule' } }])
 
   const afterScheduled = await readScheduledJobs(new Date('2026-12-06T12:05:00Z'))
   expect(afterScheduled.items.find(item => item.id === 'roster_export_cleanup')?.lastRun?.id).toBe(scheduledId)
