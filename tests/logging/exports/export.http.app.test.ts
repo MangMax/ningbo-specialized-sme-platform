@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import pg from 'pg'
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
@@ -15,6 +16,7 @@ const exportDir = join(root, 'workbooks')
 const token = 'synthetic-export-188-token'
 const privateText = 'PRIVATE_EXPORT188_CONTENT'
 const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+let logHeaders: Record<string, string> = {}
 const endpoint = '/api/roster/exports/current/specialized-sme'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let postgres: pg.Pool
@@ -26,13 +28,13 @@ async function json(response: Response) { return response.json() as Promise<any>
 const eventDetails = new Map<string, any>()
 let lastLogStatus: unknown
 async function logs(filter: Record<string, string> = {}) {
-  const response = await fetch(url('/api/logs?' + new URLSearchParams({ limit: '100', ...filter })), { headers })
+  const response = await fetch(url('/api/logs?' + new URLSearchParams({ limit: '100', ...filter })), { headers: logHeaders })
   expect(response.status, output.slice(-3000)).toBe(200)
   const listed = await json(response)
   lastLogStatus = listed.status
   return Promise.all(listed.rows.map(async (row: any) => {
     if (eventDetails.has(row.id)) return eventDetails.get(row.id)
-    const detail = await fetch(url('/api/logs/' + row.id), { headers })
+    const detail = await fetch(url('/api/logs/' + row.id), { headers: logHeaders })
     expect(detail.status).toBe(200)
     const event = await json(detail)
     eventDetails.set(row.id, event)
@@ -123,11 +125,13 @@ async function start() {
   const readiness = await waitForHttp(url('/api/jobs/kinds'), { timeoutMs: 60000, child })
   const { kinds } = await readiness.json()
   expect(kinds).toContainEqual(expect.objectContaining({ kind: 'current-roster-export', status: 'ready' }))
+  logHeaders = (await signInFixtureAdmin(baseUrl)).headers
   writeFileSync(join(root, 'fixture.txt'), root)
 }
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir: root })
   postgres = new pg.Pool({ connectionString: runtime.url })
+  await registerFixtureAdmin(postgres, token)
   await postgresCandidate(postgres, privateText)
   await start()
 }, 90000)
@@ -372,7 +376,7 @@ it('returns independently readable originals when the real logging storage is un
     for(const name of expectedNames) expect(wb.getWorksheet(sheet)!.getColumn(1).values).toContain(name)
   }
   expect(await businessDigest()).toBe(digest)
-  const response = await fetch(url('/api/logs'), { headers }); expect(response.status).toBe(503)
+  const response = await fetch(url('/api/logs'), { headers: logHeaders }); expect(response.status).toBe(503)
   const unavailable = await json(response)
   expect(unavailable.status).toMatchObject({ unavailable: true })
   expect(unavailable.status.dropped).toBeGreaterThan(0)

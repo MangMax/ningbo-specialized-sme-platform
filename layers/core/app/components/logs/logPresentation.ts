@@ -22,6 +22,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   import: '数据导入',
   export: '数据导出',
   client: '客户端上报',
+  auth: '认证授权',
+  log: '日志管理',
   system: '系统'
 }
 export function sourceLabel(source: string): string {

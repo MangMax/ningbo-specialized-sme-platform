@@ -1,7 +1,7 @@
 import { readLogCursor, validatedLogSort } from './list-sort'
 import { registeredLogModule } from './module'
 import { boundedLogOutput } from './output'
-import { LOG_DEFAULTS, LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, UNLABELED_LOG_MODULE, type LogEvent, type FieldCapturedLogEvent, type LogFilter, type LogInput, type LogPolicy, type LogPolicyPatch, type EffectiveLogPolicy, type LogSummary } from './contract'
+import { LOG_DEFAULTS, LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, UNLABELED_LOG_MODULE, type LogActor, type LogEvent, type FieldCapturedLogEvent, type LogFilter, type LogInput, type LogPolicy, type LogPolicyPatch, type EffectiveLogPolicy, type LogSummary } from './contract'
 import { LOG_FIELD_PROFILES, validateFieldControlsPatch } from './field-controls'
 import { validateCollection } from './policy'
 import { LOG_INTEGRATIONS } from './contract'
@@ -241,17 +241,17 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
       return guarded<FieldCapturedLogEvent | null>('detail', id)
     },
     async policy() { return { ...await guarded<PolicyView>('policy'), catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES }, status: status() } },
-    async setPolicy(input: LogPolicyPatch) {
+    async setPolicy(input: LogPolicyPatch, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
       const result = await guarded<PolicyView | { transitionPending: true }>('policy', validatePolicy(input))
       if ('transitionPending' in result) throw new LogServiceError('policy_capacity_pending', 409)
-      emit({ origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'system', operation: 'logging.policy', outcome: 'success' })
+      emit({ ...auditContext, origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation: 'logging.policy', outcome: 'success' })
       return { ...result, catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES } }
     },
-    async clear(input: LogFilter & { confirm: boolean }) {
+    async clear(input: LogFilter & { confirm: boolean }, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
       const f = validateLogFilter(input)
       if (input.confirm !== true || !f.from || !f.to) return invalid()
       const result = await guarded<{ deleted: number; hasMore: boolean }>('clear', f)
-      emit({ origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'system', operation: 'logging.clear', outcome: 'success', counts: { done: result.deleted } })
+      emit({ ...auditContext, origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation: 'logging.clear', outcome: 'success', counts: { done: result.deleted } })
       return result
     },
     async close() {
