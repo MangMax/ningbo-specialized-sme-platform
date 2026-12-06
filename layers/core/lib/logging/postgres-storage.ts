@@ -162,7 +162,8 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
       signal.addEventListener('abort', abort, { once: true })
       const readOnly = action === 'detail' || (action === 'policy' && !data)
       const db = drizzle({ client })
-      return await db.transaction(async tx => {
+      let auditLine: string | undefined
+      const result = await db.transaction(async tx => {
         // Take the writer lock in its own statement. A READ COMMITTED snapshot
         // taken before waiting for the lock could otherwise see an old joined
         // collection row alongside the new storage policy.
@@ -190,6 +191,7 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             }).where(eq(logCollection.id, policyId))
             const written = await writeAudit(tx, audit, { ...patch, storageBytes: bytes }, now)
             if (!written.stored) throw new Error(written.code)
+            if (stdout && collectionAllows(audit, collection)) auditLine = JSON.stringify(audit)
             result = await readPolicy(tx, tables)
             break
           }
@@ -205,6 +207,7 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             audit.counts = { done: removed.deleted }
             const written = await writeAudit(tx, audit, { ...policy, storageBytes: policy.storageBytes - removed.bytes }, now)
             if (!written.stored) throw new Error(written.code)
+            if (stdout && collectionAllows(audit, policy.collection)) auditLine = JSON.stringify(audit)
             result = { deleted: removed.deleted, hasMore: more.length > 0 }
             break
           }
@@ -312,6 +315,10 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
         commitSent = action === 'write' || action === 'write_auth_audit' || action === 'clear' || (action === 'policy' && !!data)
         return result
       }, readOnly ? { isolationLevel: 'repeatable read', accessMode: 'read only' } : undefined)
+      if ((action === 'policy' && data) || action === 'clear') {
+        return { value: result, fallbackSkipped: auditLine && !stdout!.write(auditLine + '\n') ? 1 : 0 }
+      }
+      return result
     } catch (error) {
       if (client && !released && client.getTransactionStatus() !== 'I') abort()
       throw new PostgresLogError(failureCode(error), commitSent ? 'unknown' : 'not_written')

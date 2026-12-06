@@ -229,6 +229,17 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     try { return await call<T>(action, data) }
     catch (error) { fault(error instanceof LogServiceError ? error.code : 'storage_unavailable'); throw error }
   }
+  async function mutate<T>(action: 'policy' | 'clear', data: unknown) {
+    const { value, fallbackSkipped } = await guarded<{ value: T; fallbackSkipped: number }>(action, data)
+    if (!(value && typeof value === 'object' && 'transitionPending' in value)) {
+      counters.accepted++
+      counters.stored++
+      counters.fallbackSkipped += fallbackSkipped
+      counters.unavailable = false
+      queryRows.clear()
+    }
+    return value
+  }
   function managementAudit(operation: 'logging.policy' | 'logging.clear', context?: Pick<LogEvent, 'actor' | 'requestId' | 'traceId'>) {
     return safeLogEvent({ actor: context?.actor, requestId: context?.requestId, traceId: context?.traceId,
       origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation, outcome: 'success' })
@@ -246,15 +257,14 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     },
     async policy() { return { ...await guarded<PolicyView>('policy'), catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES }, status: status() } },
     async setPolicy(input: LogPolicyPatch, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
-      const result = await guarded<PolicyView | { transitionPending: true }>('policy', { patch: validatePolicy(input), audit: managementAudit('logging.policy', auditContext) })
+      const result = await mutate<PolicyView | { transitionPending: true }>('policy', { patch: validatePolicy(input), audit: managementAudit('logging.policy', auditContext) })
       if ('transitionPending' in result) throw new LogServiceError('policy_capacity_pending', 409)
       return { ...result, catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES } }
     },
     async clear(input: LogFilter & { confirm: boolean }, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
       const f = validateLogFilter(input)
       if (input.confirm !== true || !f.from || !f.to) return invalid()
-      const result = await guarded<{ deleted: number; hasMore: boolean }>('clear', { filter: f, audit: managementAudit('logging.clear', auditContext) })
-      return result
+      return mutate<{ deleted: number; hasMore: boolean }>('clear', { filter: f, audit: managementAudit('logging.clear', auditContext) })
     },
     async close() {
       if (closed) return
