@@ -507,3 +507,5 @@ layers/economic-indicators/server/utils/panorama-filter.ts	TQYOb9sa2smMZYf11K3LE
 layers/economic-indicators/server/utils/panorama-filter.ts	TM95FtYwQ0jPRvEi022_sQxUBKvytgDn25GHMRV35peU	表达式减法保留括号及 numeric 精度。
 layers/economic-indicators/server/utils/panorama-filter.ts	T4tSovDwUfIoBjSX5DXydKuGgWr10k9GJbZr0ZvQokac	表达式乘法保留括号及 numeric 精度。
 layers/economic-indicators/server/utils/panorama-filter.ts	TQgvdWwb6ajlInk1JMWRdgVCiI9IYvqyZcHV4PNuH8ls	表达式除法使用 NULLIF 排除零除数，允许其他或条件独立匹配。
+tools/legacy-baseline/dbx-client.ts	C_zGi1ykLHGDnvug80az3q7BOJ8FlTfXswI8wR4Qwp80	离线只读 DBX MCP 客户端封装 queryObjects 转发到受只读守卫保护的 dbx_query。
+tools/legacy-baseline/dbx-client.ts	LeBIrTTQrH6lvQDVg5vpapcKXwlh2dqv0fIFRN9Qdqa0	离线只读 DBX 客户端按自增主键键集分页读取冻结旧库副本表。

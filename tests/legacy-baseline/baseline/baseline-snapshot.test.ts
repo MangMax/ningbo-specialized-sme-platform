@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildBaselineSummary,
+  evaluateLegacyExportRows,
+  type FrozenLegacySnapshot,
+} from '../../../tools/legacy-baseline/baseline.ts'
+import { assertReadOnlySql } from '../../../tools/legacy-baseline/dbx-client.ts'
+import { assertOffGitOutputPath } from '../../../tools/legacy-baseline/privacy-guard.ts'
+import { parseLegacyExportSql } from '../../../tools/legacy-baseline/sql-contract.ts'
+
+const SAMPLE_SQL = `
+SELECT
+    ezs.county AS \`区县\`,
+    ezs.enterprise_name AS \`企业名称\`,
+    ezs.credit_code AS \`统一社会信用代码\`,
+    r1.mentoring_time AS \`辅导时间（第一轮）\`,
+    r1.issue_description AS \`存在问题（第一轮）\`
+#   eci.little_giant_batch AS \`培育批次\`,
+#   eci.xiaojuren_remark AS \`小巨人备注\`
+FROM enterprise_zjtx_summary AS ezs
+LEFT JOIN enterprise_mentoring AS em
+    ON em.id = (
+        SELECT em2.id
+        FROM enterprise_mentoring AS em2
+        WHERE em2.social_credit_code = ezs.credit_code
+          AND em2.declare_year IS NOT NULL
+        ORDER BY em2.declare_year DESC, em2.id DESC
+        LIMIT 1
+    )
+LEFT JOIN enterprise_mentoring_detail_ai AS r1
+    ON r1.id = (
+        SELECT ai1.id
+        FROM enterprise_mentoring_detail_ai AS ai1
+        WHERE ai1.enterprise_mentoring_id = em.id
+          AND ai1.mentoring_round = 1
+        ORDER BY ai1.mentoring_time DESC, ai1.id DESC
+        LIMIT 1
+    )
+LEFT JOIN enterprise_cultivation_info AS eci
+    ON eci.credit_code = ezs.credit_code
+`
+
+function makeSyntheticSnapshot(): FrozenLegacySnapshot {
+  return {
+    metadata: {
+      connectionName: 'local',
+      database: 'nb_zjtx',
+      capturedAt: '2026-12-06T00:00:00.000Z',
+      statisticalYear: 2026,
+    },
+    schemaColumns: [
+      { tableName: 'enterprise_zjtx_summary', ordinalPosition: 1, columnName: 'id', columnType: 'int', isNullable: 'NO', columnDefault: null, columnComment: '' },
+      { tableName: 'enterprise_zjtx_summary', ordinalPosition: 2, columnName: 'county', columnType: 'text', isNullable: 'YES', columnDefault: null, columnComment: '区县' },
+      { tableName: 'enterprise_zjtx_summary', ordinalPosition: 3, columnName: 'enterprise_name', columnType: 'varchar(255)', isNullable: 'YES', columnDefault: null, columnComment: '企业名称' },
+      { tableName: 'enterprise_zjtx_summary', ordinalPosition: 4, columnName: 'credit_code', columnType: 'varchar(255)', isNullable: 'YES', columnDefault: null, columnComment: '统一社会信用代码' },
+    ],
+    summaryRows: [
+      { id: 10, county: '海曙区', enterprise_name: '合成企业甲', credit_code: '91330200MA20000101' },
+      { id: 20, county: '鄞州区', enterprise_name: '合成企业乙', credit_code: '91330200MA20000202' },
+      { id: 30, county: '镇海区', enterprise_name: '合成无码企业丙', credit_code: null },
+    ],
+    mentoringRows: [
+      { id: 101, social_credit_code: '91330200MA20000101', declare_year: 2025 },
+      { id: 102, social_credit_code: '91330200MA20000101', declare_year: 2026 },
+      { id: 103, social_credit_code: '91330200MA20000101', declare_year: 2026 },
+    ],
+    mentoringDetailAiRows: [
+      { id: 501, enterprise_mentoring_id: 103, mentoring_round: 1, mentoring_time: '2026-03-01', issue_description: '旧记录', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+      { id: 502, enterprise_mentoring_id: 103, mentoring_round: 1, mentoring_time: '2026-03-05', issue_description: '并列较早ID', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+      { id: 503, enterprise_mentoring_id: 103, mentoring_round: 1, mentoring_time: '2026-03-05', issue_description: '并列较大ID胜出', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+      { id: 999, enterprise_mentoring_id: 8888, mentoring_round: 2, mentoring_time: '2026-03-06', issue_description: '孤儿记录', next_step_suggestion: null, organizer_opinion: null, department_opinion: null },
+    ],
+    cultivationInfoRows: [
+      { id: 1, credit_code: '91330200MA20000101' },
+      { id: 2, credit_code: '91330200MA20000101' },
+      { id: 3, credit_code: '91330200MA20000101' },
+      { id: 4, credit_code: '91330200MA20000202' },
+    ],
+  }
+}
+
+describe('legacy baseline SQL contract and snapshot reproducibility', () => {
+  it('parses active and commented headers in original order and detects missing outermost ORDER BY', () => {
+    const contract = parseLegacyExportSql(SAMPLE_SQL, 2026)
+    expect(contract.activeHeaders).toEqual([
+      '区县',
+      '企业名称',
+      '统一社会信用代码',
+      '辅导时间（第一轮）',
+      '存在问题（第一轮）',
+    ])
+    expect(contract.commentedColumns.map(c => c.headerAlias)).toEqual(['培育批次', '小巨人备注'])
+    expect(contract.hasOutermostOrderBy).toBe(false)
+    expect(contract.windowYears).toEqual([2023, 2024, 2025, 2026, 2027])
+  })
+
+  it('produces identical digests across repeated runs even when input row order is shuffled', () => {
+    const contract = parseLegacyExportSql(SAMPLE_SQL, 2026)
+    const snapA = makeSyntheticSnapshot()
+    const snapB: FrozenLegacySnapshot = {
+      ...snapA,
+      summaryRows: [...snapA.summaryRows].reverse(),
+      mentoringRows: [...snapA.mentoringRows].reverse(),
+      mentoringDetailAiRows: [...snapA.mentoringDetailAiRows].reverse(),
+      cultivationInfoRows: [...snapA.cultivationInfoRows].reverse(),
+    }
+
+    const reportA = buildBaselineSummary(snapA, contract)
+    const reportB = buildBaselineSummary(snapB, contract)
+
+    expect(reportA.snapshotId).toBe(reportB.snapshotId)
+    expect(reportA.digests).toEqual(reportB.digests)
+    expect(reportA.counts).toEqual({
+      summaryRows: 3,
+      distinctSummaryIds: 3,
+      distinctCreditCodes: 2,
+      blankCreditCodeRows: 1,
+      duplicateCreditCodeGroups: 0,
+      duplicateCreditCodeExtraRows: 0,
+      eciRows: 4,
+      eciDistinctCreditCodes: 2,
+      eciBlankCreditCodeRows: 0,
+      joinedRows: 5,
+      eciExpansionRows: 2,
+      mentoringRows: 3,
+      mentoringDetailAiRows: 4,
+      mentoringDetailOrphanRows: 1,
+    })
+    expect(reportA.distributions.eciMatchesPerSummaryRow).toEqual({ '0': 1, '1': 1, '3': 1 })
+    expect(reportA.distributions.eciExpansionFormulaCheck).toEqual({
+      computedFromHistogram: 2,
+      computedFromRowDiff: 2,
+      consistent: true,
+    })
+
+    const onePerRow = evaluateLegacyExportRows(snapA, contract, { includeEciExpansion: false })
+    const enterprise1 = onePerRow.find(r => r.ezsId === 10)
+    expect(enterprise1?.cells['存在问题（第一轮）']).toBe('并列较大ID胜出')
+  })
+
+  it('enforces read-only SQL and off-Git output path guards', () => {
+    expect(() => assertReadOnlySql('SELECT 1')).not.toThrow()
+    expect(() => assertReadOnlySql('DELETE FROM enterprise_zjtx_summary')).toThrow()
+    expect(() => assertReadOnlySql('SELECT 1; DROP TABLE x')).toThrow()
+    expect(() => assertReadOnlySql('SELECT * FROM t FOR UPDATE')).toThrow()
+
+    expect(() => assertOffGitOutputPath('/repo/out/raw.json', '/repo')).toThrow()
+    expect(() => assertOffGitOutputPath('/tmp/artifacts/raw.json', '/repo')).not.toThrow()
+  })
+})
