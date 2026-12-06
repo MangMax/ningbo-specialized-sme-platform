@@ -3,8 +3,7 @@ import { credentialsHandler } from '../../../utils/credentials-route'
 defineRouteMeta({ openAPI: {
   tags: ['Settings'],
   summary: '保存已登记凭据；省略字段保持不变，空白拒绝',
-  description: '配置接口无需 API 管理 token。响应 Cache-Control: no-store。', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: {}, additionalProperties: false } } } },
-  security: [],
+  description: '仅允许同源管理员浏览器会话访问（API 密钥拒绝）。响应 Cache-Control: no-store。', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: {}, additionalProperties: false } } } },
   responses: {
     200: {
       description: '凭据遮罩状态，不含原值',

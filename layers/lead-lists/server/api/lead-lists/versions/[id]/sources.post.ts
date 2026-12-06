@@ -2,8 +2,8 @@ import { appendInput, leadListId } from '../../../../../lib/contracts'
 import { appendPostgresLeadSources, usePostgresLeadWriteDb } from '../../../../utils/postgres-versions'
 
 defineRouteMeta({ openAPI: {
-  tags: ['线索名单'], summary: '按实收日期追加名单原件与行', security: [{ bearerAuth: [] }, {}],
-  description: 'Bearer Token 或 X-Lead-List-Browser: 1 同源页面。每件必填 acquiredOn，整批最多 5000 行。',
+  tags: ['线索名单'], summary: '按实收日期追加名单原件与行',
+  description: '需要管理员会话或具备 business:write 权限的 REST API 密钥。每件必填 acquiredOn，整批最多 5000 行。',
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['sources'],
     properties: { sources: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object',
       required: ['fileId', 'acquiredOn', 'rows'], properties: {

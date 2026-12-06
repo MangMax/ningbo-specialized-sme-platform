@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest'
-import { matchRestRouteAuthPolicy } from '../../../layers/core/server/utils/rest-auth-policy'
+import {
+  extendRestAuthOpenApi,
+  matchRestRouteAuthPolicy,
+  REST_ADMIN_SECURITY,
+  REST_SESSION_SECURITY,
+} from '../../../layers/core/server/utils/rest-auth-policy'
 import {
   injectNestedStructuredActor,
   injectStructuredActor,
@@ -172,4 +177,38 @@ it('overrides spoofed client actor with trusted session or API key actor before 
     actor: 'admin:u-alice:key:k-123',
     basis: 'b',
   })
+})
+
+it('aligns #950 OpenAPI security declarations from the REST auth policy without touching other owners', () => {
+  type Op = { security?: Array<Record<string, string[]>> }
+  const document: { paths: Record<string, Record<string, Op>> } = {
+    paths: {
+      '/api/health': { get: { security: [] } },
+      '/api/core/enterprises/{id}/details': { post: { security: [{ bearerAuth: [] }, {}] } },
+      '/api/lead-lists/versions/{id}/sources': { post: { security: [{ bearerAuth: [] }, {}] } },
+      '/api/lead-lists/versions/{id}/supplement': { post: { security: [{ bearerAuth: [] }, {}] } },
+      '/api/core/enterprises': { get: {} },
+      '/api/settings/credentials': { get: { security: [] }, patch: { security: [] } },
+      '/api/settings/credentials/{key}/reveal': { post: { security: [] } },
+      '/api/roster/difference-snapshots': { post: { security: [{ bearerAuth: [] }] } },
+      '/api/jobs': { post: { security: [{ bearerAuth: [] }] } },
+      '/api/logs': { get: { security: [{ bearerAuth: [] }] } },
+      '/mcp': { post: {} },
+    },
+  }
+
+  extendRestAuthOpenApi(document)
+
+  expect(document.paths['/api/health']!.get!.security).toEqual([])
+  expect(document.paths['/api/core/enterprises/{id}/details']!.post!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/lead-lists/versions/{id}/sources']!.post!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/lead-lists/versions/{id}/supplement']!.post!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/core/enterprises']!.get!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/settings/credentials']!.get!.security).toEqual(REST_SESSION_SECURITY)
+  expect(document.paths['/api/settings/credentials']!.patch!.security).toEqual(REST_SESSION_SECURITY)
+  expect(document.paths['/api/settings/credentials/{key}/reveal']!.post!.security).toEqual(REST_SESSION_SECURITY)
+  expect(document.paths['/api/roster/difference-snapshots']!.post!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/jobs']!.post!.security).toEqual([{ bearerAuth: [] }])
+  expect(document.paths['/api/logs']!.get!.security).toEqual([{ bearerAuth: [] }])
+  expect(document.paths['/mcp']!.post).toEqual({})
 })

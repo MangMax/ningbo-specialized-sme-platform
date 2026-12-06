@@ -8,6 +8,7 @@ export const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
 export const SYNTHETIC_ADMIN_PASSWORD = 'FixtureAdminPass#2026'
 const SYNTHETIC_KEY_ID = 'fixture-admin-k1'
 export const fixtureKeyActor = { type: 'agent', id: `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}` } as const
+export const fixtureSessionActor = { type: 'user', id: `admin:${SYNTHETIC_ADMIN_ID}` } as const
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
   const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)

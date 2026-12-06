@@ -5,8 +5,8 @@ import { getEventAuthPrincipal } from '#core/server/utils/auth-principal'
 import { leadListId } from '../../../../../lib/contracts'
 
 defineRouteMeta({ openAPI: {
-  tags: ['线索名单'], summary: '将已核对的名单行补充到企业基础库', security: [{ bearerAuth: [] }, {}],
-  description: '同源页面通过 X-Lead-List-Browser: 1 提交 decisions。自动化调用使用 Bearer token，同时传入 actor 和 basis。关联已有企业时，fields 中明确提供的资料将同步保存。',
+  tags: ['线索名单'], summary: '将已核对的名单行补充到企业基础库',
+  description: '需要管理员会话或具备 business:write 权限的 REST API 密钥；服务端按当前主体记录操作人。管理员会话可直接提交 decisions，API 密钥调用需传入 basis。关联已有企业时，fields 中明确提供的资料将同步保存。',
   requestBody: { required: true, content: { 'application/json': { schema: {
     type: 'object', required: ['decisions'], properties: {
       actor: { type: 'object', required: ['type', 'id'], properties: { type: { type: 'string', enum: ['user', 'agent'] }, id: { type: 'string' } } },
