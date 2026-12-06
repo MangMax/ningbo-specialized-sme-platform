@@ -120,8 +120,8 @@ export default defineHandler(async (event) => {
     return jsonResponse(200, { status: Boolean(revoked.response?.status) }, responseCookies)
   }
 
-  if (routeKey === 'POST /sign-out' || routeKey === 'POST /revoke-sessions') {
-    // Capture the current actor before Better Auth removes the session.
+  if (routeKey === 'POST /change-password' || routeKey === 'POST /sign-out' || routeKey === 'POST /revoke-sessions') {
+    // Capture the current actor before validating the body or changing the session.
     const current = await auth.api.getSession({ headers: request.headers, query: { disableRefresh: true } }).catch(() => null)
     if (current?.user.role === 'admin' && !current.user.banned) {
       setRequestLogMetadata(event, { actor: { type: 'admin', id: current.user.id, via: 'session' } })

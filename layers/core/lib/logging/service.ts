@@ -229,6 +229,10 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     try { return await call<T>(action, data) }
     catch (error) { fault(error instanceof LogServiceError ? error.code : 'storage_unavailable'); throw error }
   }
+  function managementAudit(operation: 'logging.policy' | 'logging.clear', context?: Pick<LogEvent, 'actor' | 'requestId' | 'traceId'>) {
+    return safeLogEvent({ actor: context?.actor, requestId: context?.requestId, traceId: context?.traceId,
+      origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation, outcome: 'success' })
+  }
   return {
     emit, flush, status,
     async list(input: LogFilter = {}) {
@@ -242,16 +246,14 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     },
     async policy() { return { ...await guarded<PolicyView>('policy'), catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES }, status: status() } },
     async setPolicy(input: LogPolicyPatch, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
-      const result = await guarded<PolicyView | { transitionPending: true }>('policy', validatePolicy(input))
+      const result = await guarded<PolicyView | { transitionPending: true }>('policy', { patch: validatePolicy(input), audit: managementAudit('logging.policy', auditContext) })
       if ('transitionPending' in result) throw new LogServiceError('policy_capacity_pending', 409)
-      emit({ ...auditContext, origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation: 'logging.policy', outcome: 'success' })
       return { ...result, catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES } }
     },
     async clear(input: LogFilter & { confirm: boolean }, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
       const f = validateLogFilter(input)
       if (input.confirm !== true || !f.from || !f.to) return invalid()
-      const result = await guarded<{ deleted: number; hasMore: boolean }>('clear', f)
-      emit({ ...auditContext, origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation: 'logging.clear', outcome: 'success', counts: { done: result.deleted } })
+      const result = await guarded<{ deleted: number; hasMore: boolean }>('clear', { filter: f, audit: managementAudit('logging.clear', auditContext) })
       return result
     },
     async close() {
