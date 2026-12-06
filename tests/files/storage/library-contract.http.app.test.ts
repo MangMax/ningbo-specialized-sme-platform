@@ -3,6 +3,7 @@ import pg from 'pg'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { nativeAppAdapter } from '../../support/native-app'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
@@ -50,6 +51,7 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
     runtime = await postgresRuntimeFixture({ dir, bin: pgBin })
     const db = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
     try {
+      await registerFixtureAdmin(db, token)
       await db.query(`INSERT INTO stored_file (id, rel_path, display_name, filename, ext, bytes, sha256, created_at)
         VALUES (41, $1, '历史附件', '原始.TXT', 'txt', $2, $3, '2026-01-01T00:00:00.000Z')`,
       [historicalPath, original.length, sha256])
@@ -201,7 +203,7 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
     const head = await app.request('/api/files/41', { method: 'HEAD' })
     expect(head.headers.get('content-length')).toBe(String(original.length))
     expect(await head.text()).toBe('')
-    const partial = await app.request('/api/files/' + encodeURI(historicalPath), { headers: { Range: 'bytes=0-2' } })
+    const partial = await app.request('/api/files/' + encodeURI(historicalPath), { headers: { ...app.headers, Range: 'bytes=0-2' } })
     expect(partial.status).toBe(206)
     expect(Buffer.from(await partial.arrayBuffer())).toEqual(original.subarray(0, 3))
     writeFileSync(join(root, historicalPath), Buffer.alloc(original.length, 0x61))
@@ -263,12 +265,12 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
   it('registers a landed upload once and preserves identity through maintenance and recovery', async () => {
     const filename = '新附件.txt'
     const create = await app.request('/api/uploads', { method: 'POST', headers: {
-      'Tus-Resumable': '1.0.0', 'Upload-Length': String(original.length),
+      authorization: app.headers.authorization, 'Tus-Resumable': '1.0.0', 'Upload-Length': String(original.length),
       'Upload-Metadata': `filename ${Buffer.from(filename).toString('base64')},fileCategory Y29yZQ==`,
     } })
     expect(create.status).toBe(201)
     const upload = await fetch(new URL(create.headers.get('location')!, app.url('/')), { method: 'PATCH', headers: {
-      'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
+      authorization: app.headers.authorization, 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
     }, body: new Uint8Array(original) })
     expect(upload.status).toBe(204)
     const relPath = decodeURIComponent(upload.headers.get('x-upload-path')!)
@@ -419,11 +421,11 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
     const metadata = Object.entries({ filename: 'notice.txt', source: declared.source, kind: declared.kind, year: declared.year, batch: declared.batch })
       .map(([key, value]) => `${key} ${Buffer.from(String(value)).toString('base64')}`).join(',')
     const upload = await app.request('/api/uploads', { method: 'POST', headers: {
-      'Tus-Resumable': '1.0.0', 'Upload-Length': String(original.length), 'Upload-Metadata': metadata,
+      authorization: app.headers.authorization, 'Tus-Resumable': '1.0.0', 'Upload-Length': String(original.length), 'Upload-Metadata': metadata,
     } })
     expect(upload.status, await upload.text()).toBe(201)
     const landed = await fetch(new URL(upload.headers.get('location')!, app.url('/')), { method: 'PATCH', headers: {
-      'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
+      authorization: app.headers.authorization, 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0', 'Content-Type': 'application/offset+octet-stream',
     }, body: original })
     expect(landed.status, await landed.text()).toBe(204)
     expect(decodeURIComponent(landed.headers.get('x-upload-path')!)).toBe(relPath)

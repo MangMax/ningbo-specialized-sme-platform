@@ -13,7 +13,7 @@ const commit = z.strictObject({ ...businessShape, parseState: businessShape.pars
 
 export function browserFileSegmentsRoute(action: 'read' | 'preflight' | 'commit') {
   return defineEventHandler(async event => {
-    setHeader(event, 'cache-control', 'no-store')
+    setHeader(event, 'cache-control', action === 'read' ? 'private, no-store' : 'no-store')
     const config = useRuntimeConfig()
     const principal = getEventAuthPrincipal(event)
     const actor = principal

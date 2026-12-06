@@ -56,6 +56,7 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'private, no-store')
   const q = getQuery(event)
   const pg = usePostgresFileDb()
   return listPostgresFiles(pg, { ...q, includeRemoved: false, ...fileListQuery(q) }, { categories: serverFileCategories })

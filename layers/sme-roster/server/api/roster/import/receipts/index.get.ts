@@ -6,7 +6,7 @@ defineRouteMeta({
       "导入回执"
     ],
     "summary": "精确读取导入批次回执（只读）",
-    "description": "batchId、idempotencyKey 或历史 receiptId 三选一。只读、不提交、不消费 key；不返回请求原文或全部逐项结果。preflight=仅预检；processing=提交尚无终态（不推断成功）；failed=失败；committed=已提交。需独立 API token。",
+    "description": "batchId、idempotencyKey 或历史 receiptId 三选一。只读、不提交、不消费 key；不返回请求原文或全部逐项结果。preflight=仅预检；processing=提交尚无终态（不推断成功）；failed=失败；committed=已提交。需要管理员会话或具备业务读取权限的 REST API 密钥。",
     "security": [
       {
         "bearerAuth": []
@@ -128,7 +128,10 @@ defineRouteMeta({
         "description": "invalid_query：选择器不合法"
       },
       "401": {
-        "description": "unauthorized：API token 缺失、不匹配或未配置"
+        "description": "管理员会话或 API 密钥无效"
+      },
+      "403": {
+        "description": "API 密钥缺少 REST 或业务读取权限"
       },
       "404": {
         "description": "not_found 或 not_retained；不创建目标"

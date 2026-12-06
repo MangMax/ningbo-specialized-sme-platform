@@ -256,12 +256,12 @@ export function matchRestRouteAuthPolicy(rawMethod: string, rawPathname: string)
   if (pathname !== '/api' && !pathname.startsWith('/api/')) {
     return { kind: 'passthrough', owner: 'non-rest' }
   }
-  if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+  if (pathname === '/api/health' && method === 'GET') {
     return { kind: 'public' }
   }
 
   for (const rule of REST_AUTH_RULES) {
-    if (!rule.methods.includes(method)) continue
+    if (!rule.methods.includes(method) && !(method === 'HEAD' && rule.methods.includes('GET'))) continue
     if (!matchPathPattern(rule.pattern, pathname)) continue
     if (rule.passthroughOwner) {
       return { kind: 'passthrough', owner: rule.passthroughOwner }

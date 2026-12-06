@@ -9,7 +9,7 @@ import type { AdminPrincipal } from '../../../layers/core/server/utils/auth-cont
 
 it('classifies public health, unmatched API paths, and #948/#951/#952/#953 passthrough boundaries', () => {
   expect(matchRestRouteAuthPolicy('GET', '/api/health')).toEqual({ kind: 'public' })
-  expect(matchRestRouteAuthPolicy('HEAD', '/api/health')).toEqual({ kind: 'public' })
+  expect(matchRestRouteAuthPolicy('HEAD', '/api/health')).toEqual({ kind: 'unmatched' })
   expect(matchRestRouteAuthPolicy('POST', '/api/health')).toEqual({ kind: 'unmatched' })
 
   expect(matchRestRouteAuthPolicy('GET', '/api/does-not-exist')).toEqual({ kind: 'unmatched' })
@@ -30,6 +30,7 @@ it('classifies public health, unmatched API paths, and #948/#951/#952/#953 passt
 })
 
 it('maps #950 REST routes to exact surface, action permissions, session-only, CSRF, and deferred branches', () => {
+  expect(matchRestRouteAuthPolicy('HEAD', '/api/file-library')).toEqual(matchRestRouteAuthPolicy('GET', '/api/file-library'))
   expect(matchRestRouteAuthPolicy('GET', '/api/core/enterprises')).toEqual({
     kind: 'protected',
     requirement: { surface: 'rest', permission: 'business:read' },

@@ -13,9 +13,12 @@ import { enterprise, enterpriseAlias, enterpriseAliasAudit } from '../../../db/p
 import { record as ledgerRecord, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import { sourceDocument } from '../../../db/postgresql/official-evidence-tables'
 import { rosterLegacyMember } from '../../../db/postgresql/roster-selection-tables'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild, spawnCompiledApp } from '../../support/owned-process.mjs'
 
+const apiKey = 'test-alias-token'
+const restHeaders = { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey }
 const dir = mkdtempSync(join(tmpdir(), 'alias-maintenance-99-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let db: ReturnType<typeof usePostgresDirectoryDb>
@@ -32,6 +35,7 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', postgres.url)
   vi.stubEnv('NUXT_DB_READONLY', '0')
   db = usePostgresDirectoryDb()
+  await registerFixtureAdmin(db.$client, apiKey)
   ent = (await db.insert(enterprise).values({ name: '宁波别名维护企业', nameNorm: '宁波别名维护企业', usccNorm: '91330211255994457P' }).returning())[0]!
   await db.insert(rosterLegacyMember).values({ enterpriseId: ent.id })
   const native = await seedPostgresPlatformQuery(db, { interface: 'business_list', queryKey: ent.usccNorm!, rdjb: '2', queriedAt: '2026-10-19T00:00:00Z', status: 'success', rawResponse: 'SECRET_RAW_QUERY', relations: [{ sequenceNo: 1, enterpriseId: ent.id, usccRaw: ent.usccNorm, nameRaw: '宁波别名维护旧名', rawFields: { secret: 'SECRET_RAW_RELATION' } }] })
@@ -41,7 +45,7 @@ beforeAll(async () => {
 
   const port = await reserveLoopbackPort()
   const cwd = resolve(import.meta.dirname, '../../..')
-  const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_API_TOKEN: 'test-alias-token', NUXT_MCP_TOKEN: 'test-alias-token' } })
+  const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_MCP_TOKEN: apiKey } })
   let logs = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { logs = (logs + data).slice(-8000) })
   url = `http://127.0.0.1:${port}`
@@ -54,8 +58,8 @@ beforeAll(async () => {
 }, 180_000)
 afterAll(async () => { await stop?.(); await closePostgresDirectoryDb(); postgres?.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }) })
 const base = () => `/api/roster/enterprises/${ent.id}/aliases`
-async function read(route: string) { const res = await fetch(url + route); expect(res.status).toBe(200); if (route.includes('/aliases')) expect(res.headers.get('cache-control')).toContain('no-store'); return res.json() }
-async function mutate(id: number, body: Record<string, unknown>) { return fetch(`${url}${base()}/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer test-alias-token' }, body: JSON.stringify(body) }) }
+async function read(route: string) { const res = await fetch(url + route, { headers: restHeaders }); expect(res.status).toBe(200); if (route.includes('/aliases')) expect(res.headers.get('cache-control')).toContain('no-store'); return res.json() }
+async function mutate(id: number, body: Record<string, unknown>) { return fetch(`${url}${base()}/${id}`, { method: 'PATCH', headers: restHeaders, body: JSON.stringify(body) }) }
 const decision = (action: string, expectedVersion: number, idempotencyKey: string, extra = {}) => ({ action, expectedVersion, idempotencyKey, actor: 'test-agent', basis: '人工核实平台原行', ...extra })
 
 it('lists pending aliases by stable enterprise and alias IDs then confirms with version and exact bounded history', async () => {
@@ -65,7 +69,7 @@ it('lists pending aliases by stable enterprise and alias IDs then confirms with 
   expect(confirmed.status).toBe(200)
   expect(await confirmed.json()).toMatchObject({ alias: { id: alias.id, version: 2, verificationStatus: 'confirmed', originalName: alias.name }, replayed: false })
   expect(await read(`${base()}/${alias.id}`)).toMatchObject({ id: alias.id, version: 2 })
-  expect(await read(`${base()}/${alias.id}/history?pageSize=1`)).toMatchObject({ total: 1, rows: [{ action: 'confirm', actor: 'test-agent', basis: '人工核实平台原行', before: { verificationStatus: 'pending' }, after: { version: 2 } }] })
+  expect(await read(`${base()}/${alias.id}/history?pageSize=1`)).toMatchObject({ total: 1, rows: [{ action: 'confirm', actor: 'admin:fixture-admin-u1:key:fixture-admin-k1', basis: '人工核实平台原行', before: { verificationStatus: 'pending' }, after: { version: 2 } }] })
 })
 
 it('corrects and withdraws without changing original facts then explicitly restores the same stable alias', async () => {
@@ -143,14 +147,14 @@ it('rejects invalid evidence and subject conflicts without changing version or h
   expect(await read(`${base()}/${row.id}/history`)).toMatchObject({ total: 0, rows: [] })
   const manual = (await db.insert(enterpriseAlias).values({ createdAt: '2026-10-19T00:00:00Z', enterpriseId: ent.id, name: other.name, nameNorm: other.nameNorm, sourceKind: 'manual' }).returning())[0]!
   expect((await mutate(manual.id, decision('confirm', 1, 'subject-conflict'))).status).toBe(409)
-  const wrongEnterprise = await fetch(`${url}/api/roster/enterprises/${other.id}/aliases/${row.id}`)
+  const wrongEnterprise = await fetch(`${url}/api/roster/enterprises/${other.id}/aliases/${row.id}`, { headers: restHeaders })
   expect(wrongEnterprise.status).toBe(404)
   for (const body of [decision('confirm', 1, 'extra', { enterpriseId: other.id }), decision('confirm', 1, 'blank', { basis: ' ' }), decision('correct', 1, 'empty', { changes: {} }), decision('correct', 1, 'protected', { changes: { enterpriseId: other.id } }), decision('correct', 1, 'null-name', { changes: { name: null } }), decision('confirm', 1, 'no-version', { expectedVersion: undefined }), decision('confirm', 1, 'extra-changes', { changes: { note: 'x' } })]) {
     expect((await mutate(manual.id, body)).status).toBe(400)
   }
-  for (const suffix of ['?pageSize=51', '?page=0', '?status=unknown', '?includeRaw=true']) expect((await fetch(url + base() + suffix)).status).toBe(400)
-  expect((await fetch(`${url}${base()}/${row.id}/history?pageSize=51`)).status).toBe(400)
-  expect((await fetch(`${url}${base()}/999999`)).status).toBe(404)
+  for (const suffix of ['?pageSize=51', '?page=0', '?status=unknown', '?includeRaw=true']) expect((await fetch(url + base() + suffix, { headers: restHeaders })).status).toBe(400)
+  expect((await fetch(`${url}${base()}/${row.id}/history?pageSize=51`, { headers: restHeaders })).status).toBe(400)
+  expect((await fetch(`${url}${base()}/999999`, { headers: restHeaders })).status).toBe(404)
 })
 
 it('serializes competing versions and replays the exact decision while rolling back audit failures', async () => {
@@ -178,20 +182,20 @@ it('serializes competing versions and replays the exact decision while rolling b
     CREATE FUNCTION business.alias_test_audit_failure() RETURNS trigger LANGUAGE plpgsql AS $fixture$
     BEGIN RAISE EXCEPTION 'synthetic audit failure'; END $fixture$;
     CREATE TRIGGER alias_test_audit_failure BEFORE INSERT ON business.enterprise_alias_audit
-    FOR EACH ROW WHEN (NEW.actor = 'fail-audit') EXECUTE FUNCTION business.alias_test_audit_failure()
+    FOR EACH ROW WHEN (NEW.basis = 'fail-audit') EXECUTE FUNCTION business.alias_test_audit_failure()
   `)
   try {
-    expect((await mutate(rollback.id, decision('confirm', 1, 'rollback', { actor: 'fail-audit' }))).status).toBe(500)
+    expect((await mutate(rollback.id, decision('confirm', 1, 'rollback', { basis: 'fail-audit' }))).status).toBe(500)
     expect(await read(`${base()}/${rollback.id}`)).toMatchObject({ version: 1, verificationStatus: 'pending' })
     expect(await read(`${base()}/${rollback.id}/history`)).toMatchObject({ total: 0, rows: [] })
   } finally { await db.execute(sql`DROP TRIGGER alias_test_audit_failure ON business.enterprise_alias_audit`) }
-  expect((await mutate(rollback.id, decision('confirm', 1, 'rollback', { actor: 'fail-audit' }))).status).toBe(200)
+  expect((await mutate(rollback.id, decision('confirm', 1, 'rollback', { basis: 'fail-audit' }))).status).toBe(200)
 })
 
 it('maintains imported aliases explicitly and same-key reimport preserves withdrawal until versioned restore', async () => {
   const item = { enterpriseName: ent.name, uscc: ent.usccNorm, name: '公开导入维护旧名', sourceKind: 'manual', sourceRefId: 0, verificationStatus: 'pending' }
   const imported = async (key: string) => {
-    const response = await fetch(`${url}/api/roster/import/commit`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer test-alias-token' }, body: JSON.stringify({ idempotencyKey: key, sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/99', payload: { aliases: [item] } }) })
+    const response = await fetch(`${url}/api/roster/import/commit`, { method: 'POST', headers: restHeaders, body: JSON.stringify({ idempotencyKey: key, sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/99', payload: { aliases: [item] } }) })
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ status: 'committed' })
   }
@@ -213,7 +217,7 @@ it('withdrawal excludes aliases from the public identity matching plan while ret
   const record = (await db.insert(ledgerRecord).values({ enterpriseId: target.id, titleCode: 'specialized_sme', source: 'jxj', nameRaw: name }).returning())[0]!
   await db.insert(recordEvent).values({ recordId: record.id, eventType: 'award', year: 2026 })
   const plan = async () => {
-    const response = await fetch(`${url}/api/roster/uscc-research`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enterpriseIds: [target.id] }) })
+    const response = await fetch(`${url}/api/roster/uscc-research`, { method: 'POST', headers: restHeaders, body: JSON.stringify({ enterpriseIds: [target.id] }) })
     expect(response.status).toBe(200)
     const body = await response.json()
     expect(body.plan.outcomes).toHaveLength(1)
@@ -273,7 +277,7 @@ it('keeps fixed pages and exact history unchanged as unrelated aliases, audit ro
     let historyBytes = 0
     for (let sample = 0; sample < 5; sample++) {
       const start = performance.now()
-      const response = await fetch(url + `${base()}?page=2&pageSize=2`)
+      const response = await fetch(url + `${base()}?page=2&pageSize=2`, { headers: restHeaders })
       expect(response.status).toBe(200)
       const raw = await response.text()
       listBytes = Buffer.byteLength(raw)
@@ -294,7 +298,7 @@ it('keeps fixed pages and exact history unchanged as unrelated aliases, audit ro
 async function mergeRequest(fromId: number, key: string, extraPayload = {}) {
   const request = { idempotencyKey: key, sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/99-merge', payload: { ...extraPayload, merges: [{ fromEnterpriseId: fromId, intoUscc: ent.usccNorm, sourceKind: 'manual' }] } }
   const send = async (action: string) => {
-    const response = await fetch(`${url}/api/roster/import/${action}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer test-alias-token' }, body: JSON.stringify(request) })
+    const response = await fetch(`${url}/api/roster/import/${action}`, { method: 'POST', headers: restHeaders, body: JSON.stringify(request) })
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -302,7 +306,7 @@ async function mergeRequest(fromId: number, key: string, extraPayload = {}) {
 }
 async function sourceEnterprise(name: string) { return (await db.insert(enterprise).values({ name, nameNorm: name }).returning())[0]! }
 async function sourceDecision(owner: number, id: number, body: Record<string, unknown>) {
-  const response = await fetch(`${url}/api/roster/enterprises/${owner}/aliases/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer test-alias-token' }, body: JSON.stringify(body) })
+  const response = await fetch(`${url}/api/roster/enterprises/${owner}/aliases/${id}`, { method: 'PATCH', headers: restHeaders, body: JSON.stringify(body) })
   expect(response.status).toBe(200)
   return response.json()
 }
@@ -320,7 +324,7 @@ it('moves audited aliases without a clash and folds clash histories without losi
   // Retained enterprise IDs resolve through the native enterprise_merge identity chain.
   expect(await read(`/api/roster/enterprises/${source.id}/aliases/${moved.id}/history`)).toEqual(oldHistory)
   const unrelated = await sourceEnterprise('不可读取他企审计的独立主体')
-  expect((await fetch(`${url}/api/roster/enterprises/${unrelated.id}/aliases/${moved.id}/history`)).status).toBe(404)
+  expect((await fetch(`${url}/api/roster/enterprises/${unrelated.id}/aliases/${moved.id}/history`, { headers: restHeaders })).status).toBe(404)
   expect(await (await mutate(moved.id, originalDecision)).json()).toEqual({ ...originalResult, replayed: true })
   expect(await merge.commit()).toEqual(result)
 
@@ -340,7 +344,7 @@ it('moves audited aliases without a clash and folds clash histories without losi
   expect(history.total).toBe(2)
   expect(history.rows).toEqual([...priorTarget.rows, ...priorSource.rows.map((r: Record<string, unknown>) => ({ ...r, aliasId: survivor.id }))].sort((a, b) => a.id - b.id))
   expect(history.rows.find((r: { id: number }) => r.id === priorSource.rows[0].id)).toMatchObject({ enterpriseId: foldedSource.id, before: { id: folded.id, enterpriseId: foldedSource.id }, after: { id: folded.id, enterpriseId: foldedSource.id } })
-  expect((await fetch(`${url}${base()}/${folded.id}/history`)).status).toBe(404)
+  expect((await fetch(`${url}${base()}/${folded.id}/history`, { headers: restHeaders })).status).toBe(404)
   expect(await (await mutate(survivor.id, foldedDecision)).json()).toEqual({ ...foldedResult, replayed: true })
   expect(await foldMerge.commit()).toEqual(foldResult)
   expect(await read(`${base()}/${survivor.id}/history`)).toEqual(history)
@@ -393,7 +397,7 @@ it('rejects oversized alias and history pages explicitly so callers can fetch ev
   const owner = await sourceEnterprise('大备注分页边界企业')
   await db.insert(enterpriseAlias).values(Array.from({ length: 25 }, (_, index) => ({ createdAt: '2026-10-19T00:00:00Z', enterpriseId: owner.id, name: `大备注${index}`, nameNorm: `大备注${index}`, sourceKind: 'manual' as const, note: '证'.repeat(4000) })))
   const route = `/api/roster/enterprises/${owner.id}/aliases`
-  const tooLarge = await fetch(`${url}${route}?pageSize=50`)
+  const tooLarge = await fetch(`${url}${route}?pageSize=50`, { headers: restHeaders })
   expect(tooLarge.status).toBe(413)
   expect((await tooLarge.json()).data.code).toBe('alias_page_response_too_large')
   const page = await read(`${route}?pageSize=1`)
@@ -401,7 +405,7 @@ it('rejects oversized alias and history pages explicitly so callers can fetch ev
   expect(page.rows).toHaveLength(1)
   const row = page.rows[0]
   for (let version = 1; version <= 15; version++) await sourceDecision(owner.id, row.id, decision('correct', version, `large-history-${version}`, { changes: { note: (version % 2 ? '据' : '证').repeat(4000) } }))
-  expect((await fetch(`${url}${route}/${row.id}/history?pageSize=50`)).status).toBe(413)
+  expect((await fetch(`${url}${route}/${row.id}/history?pageSize=50`, { headers: restHeaders })).status).toBe(413)
   const exact = await read(`${route}/${row.id}/history?pageSize=1&page=15`)
   expect(exact).toMatchObject({ total: 15, rows: [{ after: { version: 16, note: '据'.repeat(4000) } }] })
 })

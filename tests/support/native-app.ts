@@ -1,16 +1,9 @@
 import { join, resolve } from 'node:path'
-import { defaultKeyHasher } from '@better-auth/api-key'
-import { hashPassword } from 'better-auth/crypto'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import { AUTH_API_KEY_PRESETS } from '../../layers/core/server/utils/auth-contract'
+import { registerFixtureAdmin, SYNTHETIC_ADMIN_EMAIL, SYNTHETIC_ADMIN_PASSWORD } from './admin-auth'
 import { postgresRuntimeFixture } from './postgres-fixture.mjs'
 import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from './owned-process.mjs'
-
-const SYNTHETIC_ADMIN_ID = 'fixture-admin-u1'
-const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
-const SYNTHETIC_ADMIN_PASSWORD = 'FixtureAdminPass#2026'
-const SYNTHETIC_KEY_ID = 'fixture-admin-k1'
 
 type Launch = (context: { cwd: string; port: number }) => {
   args: string[]
@@ -45,33 +38,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
     postgresUrl = connection.href
     pool = new pg.Pool({ connectionString: postgresUrl, options: '-c search_path=business,public' })
     db = drizzle(pool)
-    if (token) {
-      const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)
-      const keyHash = await defaultKeyHasher(token)
-      const permissions = JSON.stringify(AUTH_API_KEY_PRESETS.rest_automation.permissions)
-      await pool.query(
-        `INSERT INTO business.auth_user (id, name, email, email_verified, created_at, updated_at, role, banned)
-         VALUES ($1, 'Fixture Admin', $2, true, now(), now(), 'admin', false)
-         ON CONFLICT (id) DO NOTHING`,
-        [SYNTHETIC_ADMIN_ID, SYNTHETIC_ADMIN_EMAIL],
-      )
-      await pool.query(
-        `INSERT INTO business.auth_account (id, account_id, provider_id, user_id, password, created_at, updated_at)
-         VALUES ('fixture-admin-a1', $1, 'credential', $1, $2, now(), now())
-         ON CONFLICT (id) DO NOTHING`,
-        [SYNTHETIC_ADMIN_ID, passwordHash],
-      )
-      await pool.query(
-        `INSERT INTO business.auth_api_key (
-           id, config_id, name, start, reference_id, prefix, key,
-           enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
-           created_at, updated_at, permissions
-         )
-         VALUES ($1, 'default', 'fixture-rest-automation', $2, $3, 'nbrest_', $4, true, false, 60000, 60000, 0, now(), now(), $5)
-         ON CONFLICT (id) DO UPDATE SET key = EXCLUDED.key, enabled = true, permissions = EXCLUDED.permissions`,
-        [SYNTHETIC_KEY_ID, token.slice(0, 6), SYNTHETIC_ADMIN_ID, keyHash, permissions],
-      )
-    }
+    if (token) await registerFixtureAdmin(pool, token)
   }
 
   async function stopRuntime(keepTemplate = false) {

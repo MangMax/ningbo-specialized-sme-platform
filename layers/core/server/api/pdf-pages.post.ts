@@ -1,4 +1,5 @@
 import { verifyHttpFileRead } from '../utils/file-content-http'
+import { requirePostgresFileWrite } from '../utils/file-store-postgres'
 import { requestLogContext } from '../../lib/logging'
 import { stat } from 'node:fs/promises'
 import { isPdfPath, normalizeDpi } from '#core/lib/pdf-page'
@@ -47,11 +48,13 @@ defineRouteMeta({
       409: { description: 'file_content_conflict: 不以替换后的源字节渲染旧文件身份。' },
       415: { description: '不是 PDF。' },
       422: { description: '渲染失败(加密 / 损坏),消息带原因。' },
+      503: { description: '文件库处于只读模式。' },
     },
   },
 })
 
 export default defineEventHandler(async (event) => {
+  requirePostgresFileWrite()
   const root = useRuntimeConfig().filesDir
   const body = (await readBody(event).catch(() => null)) as
     | { file?: unknown; dpi?: unknown; force?: unknown }
