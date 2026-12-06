@@ -647,3 +647,35 @@ it('restricts log clearing to sessions and records the actor through the tool an
     expect(audit).toMatchObject({ source: 'log', counts: { done: 0 }, actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
   }
 })
+
+it('keeps policy and clear audits when the new log threshold excludes ordinary info events', async () => {
+  const current = await call('/api/logs/policy', { headers: logsReadHeaders })
+  const patch = (collection: unknown) => call('/api/logs/policy', { method: 'PATCH', headers: sessionHeaders,
+    body: JSON.stringify({ retentionDays: current.body.retentionDays, maxBytes: current.body.maxBytes, collection }) })
+  try {
+    const change = await patch({ sources: { log: { enabled: true, minLevel: 'warn' } } })
+    expect(change.status).toBe(200)
+    const clear = await call('/api/logs/clear', { method: 'POST', headers: sessionHeaders,
+      body: JSON.stringify({ from: '2000-01-01', to: '2000-01-02', confirm: true }) })
+    expect(clear.status).toBe(200)
+    for (const [request, operation] of [[change, 'logging.policy'], [clear, 'logging.clear']] as const) {
+      const rows = await logs(new URLSearchParams({ requestId: request.requestId, source: 'log' }).toString())
+      expect(rows).toMatchObject([{ operation, level: 'info', outcome: 'success', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } }])
+    }
+  } finally {
+    expect((await patch(current.body.collection)).status).toBe(200)
+  }
+})
+
+it('attributes a denied password change to the authenticated session', async () => {
+  const currentPassword = 'incorrect-fixture-secret'
+  const newPassword = 'replacement-fixture-secret'
+  const denial = await call('/api/auth/change-password', { method: 'POST', headers: sessionHeaders,
+    body: JSON.stringify({ currentPassword, newPassword }) })
+  expect(denial.status).toBe(400)
+  const [audit] = await waitOperation(denial.requestId, 'auth.password.change')
+  expect(audit).toMatchObject({ source: 'auth', outcome: 'denied', actor: { type: 'admin', id: 'fixture-admin-u1', via: 'session' } })
+  const raw = storedLogRows(runtime)
+  expect(raw).not.toContain(currentPassword)
+  expect(raw).not.toContain(newPassword)
+})

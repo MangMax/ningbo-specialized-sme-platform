@@ -86,7 +86,7 @@ it('merges concurrent management writes and filters old queues and new batches s
   peer.emit({source:'task',operation:'queue.new',outcome:'failure',level:'error'})
   await peer.flush()
   expect((await service.list({source:'task'})).rows).toEqual([])
-  expect(peer.status()).toMatchObject({filtered:3,dropped:0,overflow:0}) // two tasks plus its info-level policy metadata
+  expect(peer.status()).toMatchObject({filtered:2,dropped:0,overflow:0})
   expect(await service.policy()).toMatchObject({revision:2,collection:{sources:{task:{enabled:false,minLevel:'debug'}},integrations:{application:{enabled:true,minLevel:'warn'}}}})
   await service.setPolicy({...base,collection:{sources:{task:{enabled:true,minLevel:'debug'}}}})
   peer.emit({source:'task',operation:'queue.reenabled',outcome:'success'})
@@ -182,17 +182,17 @@ it('distinguishes a rejected insert from unreadable policy without losing later 
   expect(service.status()).toMatchObject({ stored: 1, dropped: 2, writeUnknown: 0, unavailable: false })
 }, 20_000)
 
-it('does not exempt policy and clear metadata from the application integration rule', async () => {
+it('persists management audits while the application integration filters ordinary log events', async () => {
   const {service}= fixture()
   await service.setPolicy({...base,collection:{integrations:{application:{enabled:false,minLevel:'debug'}}}})
   await service.clear({from:'2000-01-01',to:'2100-01-01',operation:'nothing.run',confirm:true})
+  service.emit({ source: 'log', operation: 'ordinary.event', outcome: 'success',
+    origin: { runtime: 'node', integration: 'application', capture: 'manual' } })
   await service.flush()
-  expect((await service.list({source:'system'})).rows).toEqual([])
-  expect(service.status()).toMatchObject({filtered:2,dropped:0})
+  const { rows } = await service.list({ source: 'log' })
+  expect(rows.map(row => row.operation)).toEqual(['logging.clear', 'logging.policy'])
+  expect(service.status()).toMatchObject({filtered:1,dropped:0})
   expect((await service.policy()).collection.integrations.application.enabled).toBe(false)
-  await service.setPolicy({...base,collection:{integrations:{application:{enabled:true,minLevel:'debug'}}}})
-  await service.flush()
-  expect((await service.list({operation:'logging.policy'})).rows).toHaveLength(1)
 }, 20_000)
 
 it('publishes the same closed keys and complete rules in REST OpenAPI metadata', async () => {

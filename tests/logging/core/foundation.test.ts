@@ -114,6 +114,18 @@ it('persists policy changes and confirms only an explicit filtered clear range',
   expect((await next.list({ operation: 'clear.target' })).rows).toHaveLength(0)
 })
 
+it('rolls back management changes when the bounded audit cannot be stored', async () => {
+  const { service, runtime } = fixture()
+  const id = service.emit({ source: 'worker', operation: 'keep.event', outcome: 'success' })!
+  await service.flush()
+  const tiny = open(runtime.url, { maxEventBytes: 20 })
+  const before = await service.policy()
+  await expect(tiny.setPolicy({ retentionDays: 2, maxBytes: 1048576 })).rejects.toThrow()
+  expect(await service.policy()).toMatchObject({ revision: before.revision, retentionDays: before.retentionDays })
+  await expect(tiny.clear({ from: '2000-01-01', to: '2100-01-01', operation: 'keep.event', confirm: true })).rejects.toThrow()
+  expect(await service.detail(id)).toMatchObject({ operation: 'keep.event' })
+})
+
 it('honors a policy changed by another process owner without reviving startup defaults', async () => {
   const { runtime, service } = fixture()
   service.emit({ source: 'worker', operation: 'shared.start', outcome: 'success' }); await service.flush()
