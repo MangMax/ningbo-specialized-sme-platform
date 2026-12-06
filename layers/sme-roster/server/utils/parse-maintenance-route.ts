@@ -6,7 +6,7 @@ import { getPostgresParseState, historyPostgresParse, preflightPostgresParse, sa
 
 export function parseRoute105(action: 'read' | 'replace' | 'status' | 'history' | 'preflight' | 'commit') {
   return defineEventHandler(async event => {
-    setHeader(event, 'cache-control', 'no-store')
+    setHeader(event, 'cache-control', action === 'read' || action === 'history' ? 'private, no-store' : 'no-store')
     const rawId = getRouterParam(event, 'id') ?? ''
     if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(Number(rawId))) throw createError({ statusCode: 400, message: '文件 ID 非法' })
     const fileId = Number(rawId)

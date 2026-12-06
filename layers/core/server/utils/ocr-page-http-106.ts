@@ -7,9 +7,8 @@ import { getOcrResultForFile, ocrExpectedVersionSchema, ocrPageSchema, saveOcrIm
 const writeBody = z.object({ markdown: z.string(), engine: z.string().optional(), model: z.string().nullable().optional(), expectedVersion: ocrExpectedVersionSchema.nonoptional() }).strict()
 const deleteBody = z.object({ expectedVersion: ocrExpectedVersionSchema.nonoptional() }).strict()
 
-/** Authenticated agent HTTP adapter; legacy local UI routes retain their documented policy. */
 export async function ocrPageHttp106(event: H3Event, action: 'get' | 'save' | 'delete') {
-  setHeader(event, 'cache-control', 'no-store')
+  setHeader(event, 'cache-control', action === 'get' ? 'private, no-store' : 'no-store')
   const config = useRuntimeConfig()
   const id = getRouterParam(event, 'id')
   const rawPage = getRouterParam(event, 'page')

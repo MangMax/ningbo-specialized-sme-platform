@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
-import { closeSync, openSync } from 'node:fs'
+import { closeSync, existsSync, openSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { minimalPdf } from '../../support/minimal-pdf'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
@@ -193,6 +194,13 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       INSERT INTO business.event_correction_audit (event_id, batch_id, record_id, enterprise_id, before, after, evidence, source_identity, actor_type, actor_id, basis, corrected_at)
       VALUES (40, 1, 30, 10, '{}', '{}', '[]', 'legacy-src', 'user', 'historical-reviewer', '历史复核', '2025-01-02T00:00:00.000Z');
 
+      INSERT INTO business.import_batch (id, idempotency_key, source_kind, source_identity, created_at)
+      VALUES (701, 'reviewed-receipt', 'announcement', 'fixture/receipt', '2026-01-01T00:00:00Z');
+      INSERT INTO business.import_receipt
+        (id, batch_id, operation, request_hash, status, summary, item_results, created_at, completed_at)
+      VALUES (702, 701, 'commit', repeat('e', 64), 'committed', '{"written":1}',
+        '[{"ok":true,"kind":"record_event","ref":"fixture-row"}]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+
       INSERT INTO business.job (id, kind, params, state, result, created_at)
       VALUES ('01J95000000000000000000001', 'difference-snapshot', '{}', 'done', '{"completeness":"complete"}', '2026-01-01T00:00:00.000Z');
     `)
@@ -212,6 +220,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
     const healthRes = await fetch(`${base}/api/health`)
     expect(healthRes.status).toBe(200)
     expect(await healthRes.json()).toEqual({ ok: true, status: 'ok' })
+    expect((await fetch(`${base}/api/health`, { method: 'HEAD' })).status).toBe(405)
 
     const unmatchedRes = await fetch(`${base}/api/nonexistent-route-950`)
     expect(unmatchedRes.status).toBe(404)
@@ -339,6 +348,26 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       'sec-fetch-site': 'same-origin',
       'content-type': 'application/json',
     })
+
+    for (const headers of [roHeaders, { cookie: sessionCookie }]) {
+      for (const [suffix, expected] of [
+        ['', { batchId: 701, receiptId: 702, idempotencyKey: 'reviewed-receipt', summary: { written: 1 } }],
+        ['/history', { total: 1, rows: [{ receiptId: 702, operation: 'commit', itemCount: 1 }] }],
+        ['/items', { total: 1, rows: [{ index: 0, ok: true, kind: 'record_event', ref: 'fixture-row' }] }],
+      ] as const) {
+        const receipt = await fetch(`${base}/api/roster/import/receipts${suffix}?batchId=701`, { headers })
+        expect(receipt.status).toBe(200)
+        expect(await receipt.json()).toMatchObject(expected)
+      }
+    }
+    for (const path of ['/api/files', '/api/file-library', '/api/sme-roster/files', '/api/files/101/maintenance']) {
+      const metadata = await fetch(base + path, { headers: roHeaders })
+      expect(metadata.status).toBe(200)
+      expect(metadata.headers.get('cache-control')).toBe('private, no-store')
+    }
+    const metadataHead = await fetch(base + '/api/file-library', { method: 'HEAD', headers: roHeaders })
+    expect(metadataHead.status).toBe(200)
+    expect(metadataHead.headers.get('cache-control')).toBe('private, no-store')
 
     // Cross-origin session write -> 403 csrf_rejected
     const csrfBad = await fetch(`${base}/api/settings/credentials`, {
@@ -619,6 +648,12 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
     expect((await fetch(`${roBase}/api/files/101`, { headers: { cookie: roCookie } })).status).toBe(200)
     expect((await fetch(`${roBase}/api/pdf-pages?file=${encodeURIComponent(pdfRelPath)}&page=1`, { headers: { cookie: roCookie } })).status).toBe(200)
     expect((await fetch(`${roBase}/api/settings/credentials`, { headers: { cookie: roCookie } })).status).toBe(200)
+    await writeFile(join(filesDir, 'readonly-render.pdf'), minimalPdf({ pages: 1 }))
+    const render = await fetch(`${roBase}/api/pdf-pages`, {
+      method: 'POST', headers: roSessionWrite, body: JSON.stringify({ file: 'readonly-render.pdf', dpi: 72 }),
+    })
+    expect(render.status).toBe(503)
+    expect(existsSync(join(filesDir, '.readonly-render.pdf.pages'))).toBe(false)
     expect((await fetch(`${roBase}/api/roster/difference-snapshots`, {
       method: 'POST',
       headers: roSessionWrite,

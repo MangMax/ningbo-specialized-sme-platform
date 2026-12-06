@@ -1,3 +1,4 @@
+import { assertMethod } from 'h3'
 import { record } from '../../db/postgresql/ledger-tables'
 import { title } from '../../db/postgresql/title-table'
 import { usePostgresDirectoryDb } from '../../db/postgresql/client'
@@ -16,7 +17,8 @@ defineRouteMeta({
   },
 })
 
-export default defineEventHandler(async () => {
+export default defineEventHandler(async event => {
+  assertMethod(event, 'GET')
   try {
     const postgres = usePostgresDirectoryDb()
     await postgres.transaction(async tx => {

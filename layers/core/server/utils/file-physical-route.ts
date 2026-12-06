@@ -6,7 +6,7 @@ import { createError, defineEventHandler, getQuery, getRouterParam, readBody, se
 
 export function physicalRecoveryRoute(action: 'read' | 'recover') {
   return defineEventHandler(async event => {
-    setHeader(event, 'cache-control', 'no-store')
+    setHeader(event, 'cache-control', action === 'read' ? 'private, no-store' : 'no-store')
     const id = Number(getRouterParam(event, 'id'))
     if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })
     try {
