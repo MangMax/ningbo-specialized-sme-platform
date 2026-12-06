@@ -282,3 +282,51 @@ export function matchRestRouteAuthPolicy(rawMethod: string, rawPathname: string)
 
   return { kind: 'unmatched' }
 }
+
+export const REST_SESSION_SECURITY: readonly Readonly<Record<string, readonly string[]>>[] = [
+  { adminSession: [] },
+  { localAdminSession: [] },
+]
+
+export const REST_ADMIN_SECURITY: readonly Readonly<Record<string, readonly string[]>>[] = [
+  { adminSession: [] },
+  { localAdminSession: [] },
+  { bearerAuth: [] },
+  { apiKeyHeader: [] },
+]
+
+export interface RestAuthOpenApiDocument {
+  paths?: Record<string, Record<string, { security?: Array<Record<string, string[]>> } | undefined> | undefined>
+}
+
+const OPENAPI_HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options'])
+
+function cloneSecurity(entries: readonly Readonly<Record<string, readonly string[]>>[]): Array<Record<string, string[]>> {
+  return entries.map(entry => Object.fromEntries(Object.entries(entry).map(([key, scopes]) => [key, [...scopes]])))
+}
+
+/**
+ * Aligns OpenAPI `security` declarations for `#950`-owned REST operations with
+ * `matchRestRouteAuthPolicy`, reusing the global security schemes without
+ * modifying `#948`/`#951`/`#952`/`#953` or public routes.
+ */
+export function extendRestAuthOpenApi(document: RestAuthOpenApiDocument): void {
+  const paths = document.paths
+  if (!paths) return
+  for (const [openApiPath, pathItem] of Object.entries(paths)) {
+    if (!pathItem) continue
+    const samplePath = openApiPath
+      .replace(/\{\*[^}]+\}/g, 'a/b')
+      .replace(/\{[^}]+\}/g, '1')
+    for (const [rawMethod, operation] of Object.entries(pathItem)) {
+      if (!operation || typeof operation !== 'object') continue
+      if (!OPENAPI_HTTP_METHODS.has(rawMethod.toLowerCase())) continue
+      const policy = matchRestRouteAuthPolicy(rawMethod, samplePath)
+      if (policy.kind === 'protected') {
+        operation.security = cloneSecurity(policy.requirement.requireSession ? REST_SESSION_SECURITY : REST_ADMIN_SECURITY)
+      } else if (policy.kind === 'deferred_to_route') {
+        operation.security = cloneSecurity(REST_ADMIN_SECURITY)
+      }
+    }
+  }
+}

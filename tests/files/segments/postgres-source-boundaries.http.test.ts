@@ -4,7 +4,10 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { createApp, createRouter, defineEventHandler, getQuery, getRouterParam, setHeader, toNodeListener } from 'h3'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
+import { fixtureSessionActor } from '../../support/admin-auth'
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
 
@@ -22,6 +25,7 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
   let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
   let server: ReturnType<typeof createServer>
   let base: string
+  let cookie: string
 
   beforeAll(async () => {
     dir = mkdtempSync('/tmp/file-segments-pg-')
@@ -52,6 +56,8 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
     vi.stubGlobal('setHeader', setHeader)
     vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: token, filesDir: dir }))
 
+    const auth = await fixtureRestSession(token)
+    cookie = auth.cookie
     const router = createRouter()
       .get('/api/sme-roster/files', (await import('../../../layers/sme-roster/server/api/sme-roster/files.get')).default)
       .get('/api/files/:id/parse-result/history', (await import('../../../layers/sme-roster/server/api/files/[id]/parse-result/history.get')).default)
@@ -60,7 +66,7 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
       .post('/api/files/:id/segments/commit', (await import('../../../layers/sme-roster/server/api/files/[id]/segments/commit.post')).default)
       .post('/api/files/:id/event-sync/browser-preflight', (await import('../../../layers/sme-roster/server/api/files/[id]/event-sync/browser-preflight.post')).default)
       .post('/api/files/:id/event-sync/browser-commit', (await import('../../../layers/sme-roster/server/api/files/[id]/event-sync/browser-commit.post')).default)
-    server = createServer(toNodeListener(createApp({ debug: false }).use(router)))
+    server = createServer(toNodeListener(createApp({ debug: false }).use(auth.middleware).use(router)))
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   }, 60_000)
@@ -68,6 +74,7 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
   afterAll(async () => {
     try {
       if (server) await new Promise<void>(resolve => server.close(() => resolve()))
+      await closePostgresAuthDb()
       await closePostgresDirectoryDb()
     } finally {
       vi.unstubAllGlobals()
@@ -77,16 +84,20 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
     }
   })
 
-  async function request(action = '', body?: unknown, origin = base, id = fileId, endpoint = 'segments') {
-    const response = await fetch(`${base}/api/files/${id}/${endpoint}${action}`, body === undefined ? undefined : {
-      method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
+  async function request(action = '', body?: unknown, origin = base, id = fileId, endpoint = 'segments', auth = true) {
+    const authHeaders: Record<string, string> = auth ? { cookie } : {}
+    const response = await fetch(`${base}/api/files/${id}/${endpoint}${action}`, body === undefined
+      ? { headers: authHeaders }
+      : {
+          method: 'POST',
+          headers: { ...authHeaders, origin, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
     return { status: response.status, body: await response.json() }
   }
 
   it('reads source facts, verifies PDF ranges, and persists same-origin segment changes with replay', async () => {
+    expect((await request('', undefined, base, fileId, 'segments', false)).status).toBe(401)
     const initial = await request()
     const coordinate = { titleCode: 'specialized_sme', eventKind: 'award', year: 2022, batch: 1, attachment: '附件1' }
     expect(initial).toMatchObject({ status: 200, body: { writeEnabled: true,
@@ -127,26 +138,26 @@ describe.runIf(Boolean(bin))('PostgreSQL browser file segments', () => {
     })
     const firstReceipt = saved.body.receiptId
     const history = `${base}/api/files/${fileId}/parse-result/history`
-    const summary = await fetch(history + '?limit=1')
+    const summary = await fetch(history + '?limit=1', { headers: { cookie } })
     expect(summary.status).toBe(200)
-    expect(await summary.json()).toMatchObject({ nextAfterId: firstReceipt, rows: [{ receiptId: firstReceipt, idempotencyKey: 'declare' }] })
-    const detail = await fetch(history + '?receiptId=' + firstReceipt)
+    expect(await summary.json()).toMatchObject({ nextAfterId: firstReceipt, rows: [{ receiptId: firstReceipt, idempotencyKey: 'declare', actor: fixtureSessionActor }] })
+    const detail = await fetch(history + '?receiptId=' + firstReceipt, { headers: { cookie } })
     expect(detail.status).toBe(200)
     expect(await detail.json()).toMatchObject({
-      id: firstReceipt, before: initial.body.state, after: saved.body.state, inputLineage: saved.body.state.inputLineage,
+      id: firstReceipt, actor: fixtureSessionActor, before: initial.body.state, after: saved.body.state, inputLineage: saved.body.state.inputLineage,
     })
     expect(readFileSync(join(dir, filename))).toEqual(source)
   })
 
   it('filters the roster file list by source and parse state while keeping per-file parts', async () => {
-    const response = await fetch(`${base}/api/sme-roster/files?source=jxj&parseState=failed&pageSize=1`)
+    const response = await fetch(`${base}/api/sme-roster/files?source=jxj&parseState=failed&pageSize=1`, { headers: { cookie } })
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
       total: 1, rows: [{ id: fileId, source: 'jxj', parseState: 'failed', referenceCount: 1,
         parts: [{ titleCode: 'specialized_sme', year: 2022, batch: 1, origin: 'derived' }],
       }],
     })
-    const other = await fetch(`${base}/api/sme-roster/files?source=miit&parseState=failed&pageSize=1`)
+    const other = await fetch(`${base}/api/sme-roster/files?source=miit&parseState=failed&pageSize=1`, { headers: { cookie } })
     expect(other.status).toBe(200)
     expect(await other.json()).toMatchObject({ total: 0, rows: [] })
   })
