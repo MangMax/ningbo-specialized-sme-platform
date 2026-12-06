@@ -221,6 +221,8 @@ it('allows already-queued jobs to complete after revoking a single API key, but 
     await runner.wake()
     const blockedRow = (await getJob(db, bannedJobId))!.row
     expect(blockedRow.state).toBe('failed')
+    expect(blockedRow.startedAt).toBeNull()
+    expect(blockedRow.result).toBeNull()
     expect(blockedRow.error).toContain('停用')
     expect(executed.map(e => e.id)).not.toContain(bannedJobId)
 
@@ -266,6 +268,7 @@ it('blocks historical NULL-initiator rows during both recovery and claim without
     const queuedAfter = (await getJob(db, histQueuedId))!.row
     expect(runningAfter.state).toBe('failed')
     expect(queuedAfter.state).toBe('failed')
+    expect(queuedAfter.startedAt).toBeNull()
     expect(executed).toEqual([])
 
     await applicationLogs().flush()

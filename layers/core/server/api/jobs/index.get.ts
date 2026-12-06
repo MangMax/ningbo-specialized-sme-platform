@@ -10,9 +10,6 @@ import { registerJobSpecs } from '../../../../../server/utils/job-specs'
 /**
  * 列出任务。`GET /api/jobs?kind=&state=&limit=`
  *
- * 只读,**不鉴权**(与 `/api/records` 等一致):看得到任务不等于能改库,
- * 而「我刚才提交的那个跑哪去了」是排查的基本动作,不该还要一把钥匙。
- *
  * `kind` / `state` 都接受逗号分隔的多值(`state=queued,running`),与
  * `/api/records`、`/api/files` 的多值口径一致。**新的在前**(排序见 `listJobs`)。
  */
@@ -20,7 +17,7 @@ defineRouteMeta({
   openAPI: {
     tags: ['任务'],
     summary: '列出任务',
-    description: '按 kind / state 过滤,新的在前。不需要 token。默认 full 保留完整 params/result（凭据与宿主路径脱敏）；' +
+    description: '按 kind / state 过滤,新的在前。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥。默认 full 保留完整 params/result（凭据与宿主路径脱敏）；' +
       'view=summary 只读取摘要列，正文按 detailUrl 获取。首次读取仍承担原有 runner 重启对账职责。',
     parameters: [
       {
@@ -97,7 +94,7 @@ defineRouteMeta({
               detailUrl: { type: 'string', description: 'GET 原有完整详情；无 view 或 view=full，正文不截断。' },
               capabilities: {
                 type: 'object', required: ['cancel'],
-                properties: { cancel: { type: 'boolean', description: 'queued/running 时可请求取消；仍需原有写 token，运行中尽力而为。没有通用 retry 能力。' } },
+                properties: { cancel: { type: 'boolean', description: 'queued/running 时可请求取消；需要管理员会话或具备 jobs:write 权限的 REST API 密钥，运行中尽力而为。没有通用 retry 能力。' } },
               },
             },
           },

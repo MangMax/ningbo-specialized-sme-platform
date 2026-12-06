@@ -15,8 +15,6 @@ import { registerJobSpecs } from '../../../../../server/utils/job-specs'
  *
  * **不报 handler**:那是个函数,不进 JSON,也不该让调用方依赖内部实现。
  *
- * 只读,不鉴权 —— 与 `GET /api/jobs` 同理。
- *
  * 静态段优先于 `[id]`:Nitro 的路由表里静态路由排在动态参数之前,所以
  * `/api/jobs/kinds` 不会被 `server/api/jobs/[id].get.ts` 抢走。这条不是猜测 ——
  * 验收里实测过它返回的是种类表而不是 400「任务 id 非法」。
@@ -25,7 +23,8 @@ defineRouteMeta({
   openAPI: {
     tags: ['任务'],
     summary: '列出任务种类(能力发现)',
-    description: '代理用它查「现在能提交哪些 kind、参数怎么拼」。只读,不需要 token。',
+    description: '代理用它查「现在能提交哪些 kind、参数怎么拼」。只读，需要管理员会话或带 `jobs:read` 权限的 REST API 密钥。',
+    security: [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }],
     responses: {
       200: {
         description: '已登记的任务种类。',
@@ -52,6 +51,8 @@ defineRouteMeta({
           },
         },
       },
+      401: { description: '需要管理员登录或有效 API 密钥。' },
+      403: { description: '缺少 jobs:read 权限。' },
     },
   },
 })

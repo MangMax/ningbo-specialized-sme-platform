@@ -237,14 +237,55 @@ export async function queuedPostgresJobIds(db: Executor, ids: string[]) {
   return queued
 }
 
-export function claimNextPostgresJob(db: Executor, kinds: string[]) {
-  if (!kinds.length) return Promise.resolve(null)
-  const candidate = db.$with('candidate').as(db.select({ id: job.id }).from(job)
-    .where(and(eq(job.state, 'queued'), isNotNull(job.claimToken), inArray(job.kind, kinds)))
-    .orderBy(asc(job.createdAt), asc(job.id)).limit(1).for('update', { skipLocked: true }))
-  return readJob(db.with(candidate).update(job).set({
-    state: 'running', startedAt: new Date().toISOString(), claimToken: sql`gen_random_uuid()`,
-  }).where(inArray(job.id, db.select({ id: candidate.id }).from(candidate))).returning(jobColumns))
+export type ClaimAuthorizedJobResult<Authorized> =
+  | { status: 'empty' }
+  | { status: 'claimed'; job: PostgresJobSnapshot; principal: Authorized }
+  | { status: 'denied'; job: PostgresJobSnapshot; errorCode: string }
+
+export async function claimNextPostgresJob<Authorized>(
+  db: NodePgDatabase,
+  kinds: string[],
+  authorize: (tx: Executor, row: JobRow) => Promise<
+    | { ok: true; principal: Authorized }
+    | { ok: false; errorCode: string; message: string }
+  >,
+): Promise<ClaimAuthorizedJobResult<Authorized>> {
+  if (!kinds.length) return { status: 'empty' }
+  return db.transaction(async tx => {
+    const candidate = await readJob(
+      tx.select(jobColumns).from(job)
+        .where(and(eq(job.state, 'queued'), isNotNull(job.claimToken), inArray(job.kind, kinds)))
+        .orderBy(asc(job.createdAt), asc(job.id)).limit(1).for('update', { skipLocked: true }),
+    )
+    if (!candidate) return { status: 'empty' as const }
+
+    const decision = await authorize(tx, candidate.row)
+    if (!decision.ok) {
+      const denied = await readJob(
+        tx.update(job).set({
+          state: 'failed',
+          error: decision.message,
+          finishedAt: new Date().toISOString(),
+        }).where(compareJob(candidate.row.id, { state: 'queued', claimToken: candidate.claimToken })).returning(jobColumns),
+      )
+      if (!denied) throw new Error('已锁定的任务无法标记为授权失败')
+      return {
+        status: 'denied' as const,
+        job: denied,
+        errorCode: decision.errorCode,
+      }
+    }
+
+    const claimed = await readJob(
+      tx.update(job).set({
+        state: 'running',
+        startedAt: new Date().toISOString(),
+        claimToken: sql`gen_random_uuid()`,
+      }).where(compareJob(candidate.row.id, { state: 'queued', claimToken: candidate.claimToken })).returning(jobColumns),
+    )
+    if (!claimed) return { status: 'empty' as const }
+    return { status: 'claimed' as const, job: claimed, principal: decision.principal }
+  })
 }
 
 const interrupted = '服务重启,任务未完成(进行中的任务不跨进程恢复,请重新提交)'

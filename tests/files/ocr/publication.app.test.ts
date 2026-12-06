@@ -528,7 +528,7 @@ it("terminal source claim metadata survives stale checkpoints, finishes, reconci
   const stale = { state: 'running', claimToken: terminal.claimToken } as const
   expect(await setPostgresJobResult(db, parent, stale, { publication: 'stale whole result' })).toBe(false)
   expect(await setPostgresJobProgress(db, parent, stale, { done: 0, total: 99 })).toBe(false)
-  expect(await claimNextPostgresJob(db, ['ocr'])).toBe(null)
+  expect(await claimNextPostgresJob(db, ['ocr'], async () => { throw new Error('terminal job selected') })).toEqual({ status: 'empty' })
   expect(await completePostgresJob(db, terminal, { state: 'done', result: { stale: true } })).toBe(null)
   expect(await recoverPostgresJobs(db)).toEqual([])
   expect(await status(parent)).toEqual(before)

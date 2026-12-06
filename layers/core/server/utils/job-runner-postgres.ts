@@ -118,17 +118,17 @@ function isAdminVia(value: string | null): value is JobAdminVia {
   return value === 'session' || value === 'api_key'
 }
 
-async function isActiveAdmin(connection: NodePgDatabase, userId: string): Promise<boolean> {
+async function isActiveAdmin(connection: Pick<NodePgDatabase, 'select'>, userId: string): Promise<boolean> {
   const [owner] = await connection
     .select({ role: authUser.role, banned: authUser.banned })
     .from(authUser)
     .where(eq(authUser.id, userId))
-    .limit(1)
+    .limit(1).for('share')
   return Boolean(owner && owner.role === 'admin' && !owner.banned)
 }
 
 async function verifyJobExecutionAuthorization(
-  connection: NodePgDatabase,
+  connection: Pick<NodePgDatabase, 'select'>,
   row: JobRow,
 ): Promise<ExecutionAuthorizationResult> {
   if (row.lastReopenedById && isAdminVia(row.lastReopenedVia)) {
@@ -193,7 +193,12 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
   let admissionSequence = 0
   const admitted = new Map<string, { context: Readonly<LogContext>; committedAt?: number }>()
 
-  async function runJob(connection: NodePgDatabase, job: PostgresJobSnapshot, signal: AbortSignal) {
+  async function runJob(
+    connection: NodePgDatabase,
+    job: PostgresJobSnapshot,
+    executionPrincipal: Readonly<JobExecutionPrincipal>,
+    signal: AbortSignal,
+  ) {
     const { row, claimToken } = job
     if (!claimToken) throw new Error('缺少 PostgreSQL 任务领取令牌')
     const { id, kind, params } = row
@@ -211,20 +216,10 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
       }, logContext)
     }
 
-    const authorization = await verifyJobExecutionAuthorization(connection, row)
-    if (!authorization.ok) {
-      appLog({
-        source: 'task', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
-        taskId: id, errorCode: authorization.errorCode,
-      }, logContext)
-      await finish({ state: 'failed', error: authorization.message }, authorization.errorCode)
-      return
-    }
-
     let lastProgress = -Infinity
     const ctx: PostgresJobContext = {
       db: connection, jobId: id, filesDir, signal, logContext,
-      executionPrincipal: authorization.principal,
+      executionPrincipal,
       trackSubmissions: run => trackSubmission(run, logContext),
       async progress(done, total) {
         if (!await setPostgresJobProgress(connection, id, expected, { done, total })) throw new Error('任务领取已失效')
@@ -285,8 +280,12 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
       while (!stopping && !abort.signal.aborted) {
         const kinds = jobSpecs().filter(spec => postgresJobHandler(spec.kind)).map(spec => spec.kind)
         const visibleAdmissions = admissionSequence
-        const job = await claimNextPostgresJob(connection, kinds)
-        if (!job) {
+        const claimed = await claimNextPostgresJob(
+          connection,
+          kinds,
+          verifyJobExecutionAuthorization,
+        )
+        if (claimed.status === 'empty') {
           // SKIP LOCKED can miss a queued row. A snapshot read distinguishes
           // those rows from jobs cancelled or already handled by another instance.
           const visibleIds = [...admitted].filter(([, entry]) =>
@@ -295,7 +294,24 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
           for (const id of visibleIds) if (!queued.has(id)) admitted.delete(id)
           return
         }
-        await runJob(connection, job, abort.signal)
+        if (claimed.status === 'denied') {
+          const { row } = claimed.job
+          const admission = admitted.get(row.id)
+          admitted.delete(row.id)
+          const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(row.kind), taskId: row.id })
+          appLog({
+            source: 'task', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
+            taskId: row.id, errorCode: claimed.errorCode,
+          }, logContext)
+          appLog({
+            source: 'task', operation: 'task.finished', taskId: row.id,
+            outcome: 'failure',
+            counts: row.progress,
+            errorCode: claimed.errorCode,
+          }, logContext)
+          continue
+        }
+        await runJob(connection, claimed.job, claimed.principal, abort.signal)
       }
     } finally {
       if (locked && !abort.signal.aborted) {

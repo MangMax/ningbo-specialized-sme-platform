@@ -1,4 +1,6 @@
+import pg from 'pg'
 import { listAllMcpTools } from '../../support/mcp-tools'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -58,6 +60,8 @@ function prefixRequest(base: string, authorized: boolean, prefix = '', observed?
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir: root })
   boundaryRuntime = await postgresRuntimeFixture({ dir: root })
+  const pool = new pg.Pool({ connectionString: runtime.url })
+  try { await registerFixtureAdmin(pool, token) } finally { await pool.end() }
   beforeDbHash = businessDigest(runtime)
   for (const name of ['files', 'incoming']) mkdirSync(join(root, name))
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); baseUrl = `http://127.0.0.1:${port}`
@@ -161,7 +165,7 @@ for (const field of LOG_FIELD_PROFILES[0].fields) it(`real request hook omits ${
   // Existing stdout is intentionally limited to ten lines/second. Reserve a fresh
   // window before the specific request whose projection is compared with storage.
   await new Promise(resolve => setTimeout(resolve, 1050))
-  const kinds = await call('/api/jobs/kinds?private=' + PRIVATE); expect(kinds.status).toBe(200)
+  const kinds = await call('/api/jobs/kinds?private=' + PRIVATE, { headers: api }); expect(kinds.status).toBe(200)
   const event = (await logFor(kinds.requestId)).find(e => e.operation === 'http.request')
   expect(event).toMatchObject({ source: 'http', outcome: 'success', level: 'info', requestId: kinds.requestId, fieldCapture: { profile: 'http', revision: saved.body.revision, disabled: [field.key] } })
   expect(event).not.toHaveProperty(field.key)
@@ -306,7 +310,9 @@ it('uses policy argument budget rather than the JSONRPC envelope and preserves p
   const previous = (await getPolicy()).body.fieldControls
   const result = await rpc('set_runtime_log_policy', policyBase, true, ' '.repeat(5000)); expect(result.status).toBe(200); expect(rpcBody(result).fieldControls).toEqual(previous)
   for (const path of ['/_openapi.json', '/_scalar', '/_swagger']) expect((await call(path)).status).toBe(404)
-  for (const path of ['/api/health', '/api/jobs/kinds']) expect((await call(path)).status).toBe(200)
+  expect((await call('/api/health')).status).toBe(200)
+  expect((await call('/api/jobs/kinds')).status).toBe(401)
+  expect((await call('/api/jobs/kinds', { headers: api })).status).toBe(200)
   expect(output + boundaryOutput).not.toContain(PRIVATE)
   expect(storedLogRows(runtime)).not.toContain(PRIVATE)
   expect(businessDigest(runtime)).toBe(beforeDbHash)

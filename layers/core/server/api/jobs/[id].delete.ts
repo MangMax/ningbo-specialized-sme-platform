@@ -22,8 +22,6 @@ import { registerJobSpecs } from '../../../../../server/utils/job-specs'
  * 为什么不做「强杀」:正在跑的 `render-pages` 手里有 PDFium 的文档句柄和 sharp 的
  * 中间态,强杀会留下 `.tmp` 与不一致的页图目录 —— 那比多跑几秒坏得多。急不得。
  *
- * **需要 token**:取消是改库(把一个任务从「跑着」变成「不跑了」),
- * 与提交同一档风险。
  */
 defineRouteMeta({
   openAPI: {
@@ -31,14 +29,14 @@ defineRouteMeta({
     summary: '取消任务(尽力而为)',
     description:
       '排队中的任务会被真正取消;运行中的任务只能请求取消 —— handler 在下一个检查点停止,' +
-      '正在执行的单步会先跑完。需要 token(`Authorization: Bearer <NUXT_API_TOKEN>`)。',
+      '正在执行的单步会先跑完。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
     // 引用的安全方案在 `POST /api/jobs` 的 `$global` 里声明(它进 spec 的全局段)。
     security: [{ bearerAuth: [] }],
     responses: {
       200: { description: '已取消(排队中)或任务已结束(取消不生效,如实回报状态)。' },
       202: { description: '运行中,已请求取消;稍后 GET 本任务看最终状态。' },
       400: { description: 'id 不是 26 位 ULID。' },
-      401: { description: '未带 token 或 token 不匹配。' },
+      401: { description: '管理员身份缺失或无效。' },
       404: { description: '没有这个任务。' },
     },
   },

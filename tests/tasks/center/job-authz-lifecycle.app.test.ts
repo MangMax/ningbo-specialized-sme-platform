@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { newJobId } from '../../../layers/core/lib/job'
 import { AUTH_API_KEY_PRESETS } from '../../../layers/core/server/utils/auth-contract'
 import { defaultKeyHasher } from '@better-auth/api-key'
+import { hashPassword } from 'better-auth/crypto'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
@@ -29,7 +30,7 @@ const mcpKey = 'nbmcp_only_952_test_key_0000000003'
 const logsReadKey = 'nblogs_read_952_test_key_0000000004'
 const revocableKey = 'nbrest_revoke_952_test_key_000005'
 
-async function insertApiKey(id: string, rawKey: string, preset: keyof typeof AUTH_API_KEY_PRESETS) {
+async function insertApiKey(id: string, rawKey: string, preset: keyof typeof AUTH_API_KEY_PRESETS, ownerId = 'fixture-admin-u1') {
   const hash = await defaultKeyHasher(rawKey)
   await pool.query(
     `INSERT INTO business.auth_api_key (
@@ -37,13 +38,14 @@ async function insertApiKey(id: string, rawKey: string, preset: keyof typeof AUT
        enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
        created_at, updated_at, permissions
      )
-     VALUES ($1, 'default', $1, $2, 'fixture-admin-u1', $3, $4, true, false, 60000, 60000, 0, now(), now(), $5)`,
+     VALUES ($1, 'default', $1, $2, $6, $3, $4, true, false, 60000, 60000, 0, now(), now(), $5)`,
     [
       id,
       rawKey.slice(0, 8),
       AUTH_API_KEY_PRESETS[preset].prefix,
       hash,
       JSON.stringify(AUTH_API_KEY_PRESETS[preset].permissions),
+      ownerId,
     ],
   )
 }
@@ -364,4 +366,53 @@ it('enforces #952 REST authz, SSE revocation, real artifact bytes, schedule name
   expect(afterRoCount).toBe(beforeRoCount)
   const snapRowAfter = (await pool.query('SELECT state, last_reopened_by_id FROM business.job WHERE id = $1', [seededSnapId])).rows[0]
   expect(snapRowAfter).toEqual({ state: 'done', last_reopened_by_id: null })
+
+  // 10. Generic POST /api/jobs rejects reserved schedule: clientRequestId before kind parser drops fields
+  for (const payload of [
+    { kind: 'render-pages', params: { files: ['synthetic.pdf'], clientRequestId: 'schedule:spoofed' } },
+    { kind: 'render-pages', clientRequestId: 'schedule:top-level', params: { files: ['synthetic.pdf'] } },
+  ]) {
+    const res = await fetch(`${rwBase}/api/jobs`, {
+      method: 'POST',
+      headers: autoHeaders,
+      body: JSON.stringify(payload),
+    })
+    expect(res.status).toBe(400)
+  }
+  expect(Number((await pool.query('SELECT COUNT(*) FROM business.job')).rows[0].count)).toBe(afterRoCount)
+
+  // 11. Normal user (role='user') is rejected on read & write endpoints with zero job side effects
+  const userToken = 'nbrest_normal_user_key_952'
+  const userPasswordHash = await hashPassword('NormalUserPass#2026')
+  await pool.query(
+    `INSERT INTO business.auth_user (id, name, email, email_verified, created_at, updated_at, role, banned)
+     VALUES ('user-normal-952', 'Normal User', 'normal-user-952@example.com', true, now(), now(), 'user', false)
+     ON CONFLICT (id) DO NOTHING`,
+  )
+  await pool.query(
+    `INSERT INTO business.auth_account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+     VALUES ('acct-normal-952', 'user-normal-952', 'credential', 'user-normal-952', $1, now(), now())
+     ON CONFLICT (id) DO NOTHING`,
+    [userPasswordHash],
+  )
+  await insertApiKey('key-normal-952', userToken, 'rest_automation', 'user-normal-952')
+  const userKeyHeaders = { authorization: `Bearer ${userToken}`, 'content-type': 'application/json' }
+  expect((await fetch(`${rwBase}/api/jobs/kinds`, { headers: userKeyHeaders })).status).toBe(401)
+  expect((await fetch(`${rwBase}/api/roster/exports/current/capabilities`, { headers: userKeyHeaders })).status).toBe(401)
+  expect((await fetch(`${rwBase}/api/jobs`, {
+    method: 'POST',
+    headers: userKeyHeaders,
+    body: JSON.stringify({ kind: 'render-pages', params: { files: ['synthetic.pdf'] } }),
+  })).status).toBe(401)
+  expect((await fetch(`${rwBase}/api/jobs/${seededSnapId}`, { method: 'DELETE', headers: userKeyHeaders })).status).toBe(401)
+
+  // Normal user cannot sign in for an admin browser session either
+  const userSignIn = await fetch(`${rwBase}/api/auth/sign-in/email`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: rwBase },
+    body: JSON.stringify({ email: 'normal-user-952@example.com', password: 'NormalUserPass#2026' }),
+  })
+  expect(userSignIn.status).toBe(401)
+  expect(Number((await pool.query('SELECT COUNT(*) FROM business.job')).rows[0].count)).toBe(afterRoCount)
+  expect((await pool.query('SELECT state FROM business.job WHERE id = $1', [seededSnapId])).rows[0]).toEqual({ state: 'done' })
 }, 120_000)

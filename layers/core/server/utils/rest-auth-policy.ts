@@ -308,9 +308,9 @@ function cloneSecurity(entries: readonly Readonly<Record<string, readonly string
 }
 
 /**
- * Aligns OpenAPI `security` declarations for `#950`-owned REST operations with
- * `matchRestRouteAuthPolicy`, reusing the global security schemes without
- * modifying `#948`/`#951`/`#952`/`#953` or public routes.
+ * Aligns OpenAPI `security` declarations for protected `#950`/`#952` REST
+ * operations with `matchRestRouteAuthPolicy`, reusing the global security
+ * schemes without modifying `#948`/`#951`/`#953` or public routes.
  */
 export function extendRestAuthOpenApi(document: RestAuthOpenApiDocument): void {
   const paths = document.paths

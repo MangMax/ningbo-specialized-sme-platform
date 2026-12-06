@@ -179,7 +179,7 @@ it('overrides spoofed client actor with trusted session or API key actor before 
   })
 })
 
-it('aligns #950 OpenAPI security declarations from the REST auth policy without touching other owners', () => {
+it('aligns #950 and #952 OpenAPI security declarations from the REST auth policy without touching other owners', () => {
   type Op = { security?: Array<Record<string, string[]>> }
   const document: { paths: Record<string, Record<string, Op>> } = {
     paths: {
@@ -191,7 +191,9 @@ it('aligns #950 OpenAPI security declarations from the REST auth policy without 
       '/api/settings/credentials': { get: { security: [] }, patch: { security: [] } },
       '/api/settings/credentials/{key}/reveal': { post: { security: [] } },
       '/api/roster/difference-snapshots': { post: { security: [{ bearerAuth: [] }] } },
-      '/api/jobs': { post: { security: [{ bearerAuth: [] }] } },
+      '/api/jobs': { get: {}, post: { security: [{ bearerAuth: [] }] } },
+      '/api/jobs/kinds': { get: {} },
+      '/api/roster/exports/current/capabilities': { get: {} },
       '/api/logs': { get: { security: [{ bearerAuth: [] }] } },
       '/mcp': { post: {} },
     },
@@ -208,7 +210,10 @@ it('aligns #950 OpenAPI security declarations from the REST auth policy without 
   expect(document.paths['/api/settings/credentials']!.patch!.security).toEqual(REST_SESSION_SECURITY)
   expect(document.paths['/api/settings/credentials/{key}/reveal']!.post!.security).toEqual(REST_SESSION_SECURITY)
   expect(document.paths['/api/roster/difference-snapshots']!.post!.security).toEqual(REST_ADMIN_SECURITY)
-  expect(document.paths['/api/jobs']!.post!.security).toEqual([{ bearerAuth: [] }])
+  expect(document.paths['/api/jobs']!.get!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/jobs']!.post!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/jobs/kinds']!.get!.security).toEqual(REST_ADMIN_SECURITY)
+  expect(document.paths['/api/roster/exports/current/capabilities']!.get!.security).toEqual(REST_ADMIN_SECURITY)
   expect(document.paths['/api/logs']!.get!.security).toEqual([{ bearerAuth: [] }])
   expect(document.paths['/mcp']!.post).toEqual({})
 })

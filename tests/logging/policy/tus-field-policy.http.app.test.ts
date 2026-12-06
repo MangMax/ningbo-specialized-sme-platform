@@ -1,4 +1,6 @@
+import pg from 'pg'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -45,7 +47,10 @@ async function fileEvent(requestId: string) {
 }
 beforeAll(async () => {
   expect(existsSync('.output/server/index.mjs')).toBe(true)
-  runtime = await postgresRuntimeFixture({ dir: root }); beforeHash = businessDigest(runtime)
+  runtime = await postgresRuntimeFixture({ dir: root })
+  const pool = new pg.Pool({ connectionString: runtime.url })
+  try { await registerFixtureAdmin(pool, token) } finally { await pool.end() }
+  beforeHash = businessDigest(runtime)
   mkdirSync(files); mkdirSync(incoming)
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); url = `http://127.0.0.1:${port}`
   child = spawnCompiledApp(port, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: incoming, NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } })
@@ -156,7 +161,8 @@ it('real TUS policy keeps HTTP profile MCP transport and legacy PATCH independen
   const health = await call('/api/health')
   expect(health.status).toBe(200)
   expect(health.body).toEqual(initialHealth)
-  const kinds = await call('/api/jobs/kinds')
+  expect((await call('/api/jobs/kinds')).status).toBe(401)
+  const kinds = await call('/api/jobs/kinds', { headers: api })
   expect(kinds.status).toBe(200)
   let http: any
   await expect.poll(async () => {
