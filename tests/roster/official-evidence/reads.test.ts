@@ -429,7 +429,7 @@ it('rejects a revoked key for both default and official evidence reads', async (
   await f.commit(f.announcement([f.record('Canonical', 2021)]), 'legacy')
   expect(await f.query('UPDATE business.auth_api_key SET enabled = false WHERE enabled RETURNING id')).toHaveLength(1)
   const observer = observeDriver()
-  for (const path of ['/api/roster/evidence/1?official=latest', '/api/roster/evidence/1?legacyIgnored=1']) {
+  for (const path of ['/api/roster/evidence/1?official=latest', '/api/roster/evidence/1?legacyIgnored=1', '/api/roster/events/1?official=latest']) {
     expect((await f.http(path)).status).toBe(401)
   }
   observer.restore()

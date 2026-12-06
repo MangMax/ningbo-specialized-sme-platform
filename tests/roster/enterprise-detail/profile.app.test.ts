@@ -1,3 +1,6 @@
+import { fixtureKeyActor } from '../../support/admin-auth'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
@@ -42,13 +45,12 @@ beforeAll(async () => {
   db = usePostgresDirectoryDb()
   vi.stubGlobal('defineEventHandler', defineEventHandler)
   for (const [key, value] of Object.entries({ getQuery, getRouterParam, setHeader, createError })) vi.stubGlobal(key, value)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-api-96' }))
   const get = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id]/profile.get')).default
   const update = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id].patch')).default
   const audit = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id]/profile-history.get')).default
   const list = (await import('../../../layers/sme-roster/server/api/roster/enterprises.get')).default
   const detail = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id].get')).default
-  server = createServer(toNodeListener(createApp({ debug: false }).use(createRouter()
+  server = createServer(toNodeListener(createApp({ debug: false }).use(await fixtureRestAuth('synthetic-api-96')).use(createRouter()
     .get('/api/roster/enterprises/:id/profile', get)
     .get('/api/roster/enterprises/:id/profile-history', audit)
     .get('/api/roster/enterprises', list)
@@ -69,7 +71,7 @@ it('PATCH refuses ambiguous old-name retention across enterprises without partia
 })
 afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  await closePostgresDirectoryDb(); postgres?.close(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true })
+  await closePostgresAuthDb(); await closePostgresDirectoryDb(); postgres?.close(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true })
 })
 
 it('PATCH updates whitelisted profile fields and retains explicitly confirmed old name atomically', async () => {
@@ -84,7 +86,7 @@ it('PATCH updates whitelisted profile fields and retains explicitly confirmed ol
   expect(result.body.retainedAlias).toMatchObject({ name: owner.name, created: true })
   expect(result.body.version).not.toBe(before.version)
   expect(await profile(owner.id)).toMatchObject({ profile: result.body.profile, version: result.body.version })
-  expect(await history(owner.id)).toMatchObject({ total: 1, rows: [{ actor: input.actor, basis: input.basis, before: before.profile, after: result.body.profile, retainedAliasId: result.body.retainedAlias.id }] })
+  expect(await history(owner.id)).toMatchObject({ total: 1, rows: [{ actor: fixtureKeyActor, basis: input.basis, before: before.profile, after: result.body.profile, retainedAliasId: result.body.retainedAlias.id }] })
 })
 
 it('PATCH replay returns the original receipt after later edits and rejects same-key different requests', async () => {
@@ -210,17 +212,16 @@ it('profile history is scoped, bounded, ordered and omits stored request hashes 
   for (const query of ['?pageSize=101', '?page=0', '?page=1.5', '?page=10001', '?includeRaw=true']) expect((await request(`/api/roster/enterprises/${owner.id}/profile-history${query}`)).status).toBe(400)
 })
 
-it('PATCH requires authentication, explicit actor and basis, and a real stable enterprise ID', async () => {
+it('PATCH requires authentication, a basis and a stable enterprise ID and records the signed-in actor', async () => {
   const owner = await seed(), before = await profile(owner.id), input = command(before.version, { city: null })
   expect((await patch(owner.id, input, false)).status).toBe(401)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: '' }))
-  try { expect((await patch(owner.id, input)).status).toBe(401) }
-  finally { vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-api-96' })) }
-  for (const invalid of [{ ...input, actor: undefined }, { ...input, basis: '' }]) expect((await patch(owner.id, invalid)).status).toBe(400)
+  expect((await patch(owner.id, { ...input, basis: '' })).status).toBe(400)
   expect((await patch(999999999, input)).status).toBe(404)
   for (const id of ['0', '-1', '1.2', '1e2', '9007199254740993']) expect((await request(`/api/roster/enterprises/${id}/profile`)).status).toBe(400)
   expect(await profile(owner.id)).toEqual(before)
   expect(await history(owner.id)).toMatchObject({ total: 0 })
+  expect((await patch(owner.id, { ...input, actor: undefined })).status).toBe(200)
+  expect(await history(owner.id)).toMatchObject({ total: 1, rows: [{ actor: fixtureKeyActor }] })
 })
 
 it.each([

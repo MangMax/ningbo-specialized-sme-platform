@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -20,6 +21,7 @@ const root = join(dir, 'files')
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let pool: pg.Pool
 let db: ReturnType<typeof drizzle<Record<string, never>>>
+const readHeaders = { authorization: 'Bearer synthetic-api-token' }
 let service: { baseUrl: string; stop(): Promise<void>; crash(): Promise<void> }
 let serverOutput = ''
 let seq = 0
@@ -73,6 +75,7 @@ beforeAll(async () => {
   discovery = await readDevelopmentDiscovery()
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle<Record<string, never>>(pool)
   await startService()
 }, 120_000)
@@ -120,7 +123,7 @@ describe("recoverable physical command", () => {
     expect((await rest(`${f.id}/physical-recovery`, 'POST', { intentId: deleted.body.intent.id, ...recovery })).body).toEqual(restored.value)
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', controls)).body).toEqual(deleted.body)
     expect(existsSync(join(root, f.relPath))).toBe(true)
-    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`)).text()).toBe('original synthetic file bytes')
+    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: readHeaders })).text()).toBe('original synthetic file bytes')
     expect((await rpc('get_file_physical_intent', { fileId: f.id })).value).toEqual((await rest(`${f.id}/physical-recovery`)).body)
   })
   it('retains original bytes after quarantine rename and DB failure and explicitly recovers pending intent', async () => {
@@ -225,13 +228,13 @@ describe("recoverable physical command", () => {
     const [eventRow] = await db.insert(recordEvent).values({ recordId: recordRow.id, eventType: 'award', year: 2024 }).returning()
     ok(eventRow, 'Record event fixture insert did not return a row')
     await db.insert(recordEvidence).values({ recordEventId: eventRow.id, sourceFile: f.relPath, attachment: '附件1', listNo: 1, page: 1 })
-    const sourceBefore = await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`)).json()
+    const sourceBefore = await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`, { headers: readHeaders })).json()
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', await modernControls(f.id))).status).toBe(409)
     expect((await rest(`${f.id}/physical-recovery`)).status).toBe(404)
     expect((await rest(`${f.id}`, 'DELETE')).body).toEqual({ removed: true, diskDeleted: false, referenceCount: 1 })
     expect((await modernRest(`${f.id}/restore`, 'POST')).status).toBe(200)
-    expect(await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`)).json()).toEqual(sourceBefore)
-    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`)).text()).toBe('original synthetic file bytes')
+    expect(await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`, { headers: readHeaders })).json()).toEqual(sourceBefore)
+    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: readHeaders })).text()).toBe('original synthetic file bytes')
   })
   it.each(['relpath', 'symlink', 'parent-symlink'] as const)(
     'rejects physical quarantine when %s escapes the file root',

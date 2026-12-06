@@ -261,7 +261,7 @@ it('上级继承仍受主体与事实时点边界约束并优先自身期间', a
   expect(job.result.counts).toEqual({ eligible: 2, pending: 0, excluded: 4 })
   expect(job.result.total).toBe(6)
   for (const [state, sheet] of [['effective','有效企业'], ['expired','已到期'], ['terminated','已注销（吊销）'], ['moved_out','已迁出'], ['unrecognized','未认定']]) {
-    const response = await fetch(url(`/api/roster/current-enterprises?titleCode=innovative_sme&status=${state}`))
+    const response = await app.request(`/api/roster/current-enterprises?titleCode=innovative_sme&status=${state}`)
     expect(response.status).toBe(200)
     const body = await response.json()
     expect(body.total).toBe(expected[state!]!.length)

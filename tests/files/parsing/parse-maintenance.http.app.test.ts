@@ -1,3 +1,4 @@
+import { fixtureKeyActor, registerFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { assertEnterpriseDetailSnapshotEqual } from '../../roster/assertions/enterprise-detail-snapshot'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -22,6 +23,7 @@ let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let database: ReturnType<typeof postgresFixturePool> | undefined
 let db: ReturnType<typeof drizzle>
 const token = 'synthetic-105-token'
+const readHeaders = { authorization: 'Bearer ' + token }
 let service: { baseUrl: string; stop: () => Promise<void> }
 let serial = 0
 async function seedFile(relPath: string, ext: string, bytes: number, sha256: string) {
@@ -103,6 +105,7 @@ beforeAll(async () => {
   await readDevelopmentDiscovery()
   runtime = await postgresRuntimeFixture({ dir })
   database = postgresFixturePool({ connectionString: runtime.url })
+  await registerFixtureAdmin(database.pool, token)
   db = drizzle({ client: database.pool })
   await startService()
 }, 90000)
@@ -144,7 +147,7 @@ it('state-only PATCH preserves segments while empty replacement restores derived
   const fileBefore = await call('get_file', { fileId: f.id })
   const ocrBefore = await call('get_ocr_result', { fileId: f.id })
   const detailUrl = `${service.baseUrl}/api/roster/enterprises/${owner.id}`
-  const enterpriseBeforeResponse = await fetch(detailUrl)
+  const enterpriseBeforeResponse = await fetch(detailUrl, { headers: readHeaders })
   expect(enterpriseBeforeResponse.status).toBe(200)
   const enterpriseBefore = await enterpriseBeforeResponse.json()
   const before = await state(f.id)
@@ -172,7 +175,7 @@ it('state-only PATCH preserves segments while empty replacement restores derived
   expect(await call('get_ocr_result', { fileId: f.id })).toEqual(ocrBefore)
   // Qualification scope carries a per-read execution asOf and its digest; the
   // stored facts around it must be unchanged.
-  assertEnterpriseDetailSnapshotEqual(await (await fetch(detailUrl)).json(), enterpriseBefore)
+  assertEnterpriseDetailSnapshotEqual(await (await fetch(detailUrl, { headers: readHeaders })).json(), enterpriseBefore)
   const reverted = await call('save_parse_result', { fileId: f.id, ...write(cleared.state.version, 'unparsed-again', { parseState: 'unparsed' }) })
   expect(reverted.state.parts).toEqual(cleared.state.parts)
   expect(reverted.state.parseState).toBe('unparsed')
@@ -192,7 +195,7 @@ it('rejects duplicate normalized coordinates and illegal batches atomically thro
     { parts: [part, { ...part, rowCount: -1 }] },
     { parts: [part, { ...part, origin: 'derived' }] },
     { parts: null }, { parts: {} }, { parseState: null }, { parseState: 'verified' }, {},
-    { parts: [part], actor: { ...actor, extra: true } },
+    { parts: [part], unsupportedField: true },
     { parts: [part], expectedVersion: undefined },
     { parts: [part], idempotencyKey: '' },
   ]
@@ -298,7 +301,7 @@ it('pages audit summaries without snapshots and point-reads immutable receipts w
   const exactResponse = await http(f.id, 'GET', undefined, `/history?receiptId=${receipts[0]}`)
   expect(exactResponse.status).toBe(200)
   const exact = await exactResponse.json()
-  expect(exact).toMatchObject({ id: receipts[0], fileId: f.id, operation: 'replace', actor, reason: '纠正解析声明', before: snapshots[0], after: { parseState: 'parsed', parts: [{ rowCount: 0 }] } })
+  expect(exact).toMatchObject({ id: receipts[0], fileId: f.id, operation: 'replace', actor: fixtureKeyActor, reason: '纠正解析声明', before: snapshots[0], after: { parseState: 'parsed', parts: [{ rowCount: 0 }] } })
   expect(exact.after).toEqual(snapshots[1])
   expect(await call('get_file_parse_history', { fileId: f.id, receiptId: receipts[0] })).toEqual(exact)
   const other = await file()
@@ -317,7 +320,7 @@ it('enforces authentication stable IDs and removed-file writes while exposing di
   for (const id of ['1x', '0', '-1', '1e2']) expect((await http(id)).status).toBe(400)
   expect((await http(999999999)).status).toBe(404)
   expect((await http(999999999, 'PUT', write(before.version, 'missing-file', { parts: [] }))).status).toBe(404)
-  const removedResponse = await fetch(`${service.baseUrl}/api/files/${f.id}`, { method: 'DELETE' })
+  const removedResponse = await fetch(`${service.baseUrl}/api/files/${f.id}`, { method: 'DELETE', headers: readHeaders })
   expect(removedResponse.status).toBe(200)
   const removed = await state(f.id)
   expect(removed.removedAt).toBeTruthy()

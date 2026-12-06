@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readPostgresOfficialPlanFacts } from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 import { execFileSync } from 'node:child_process'
@@ -41,6 +42,7 @@ const usedSeedUsccs=new Set<string>()
 beforeAll(async()=>{
   postgres = await postgresRuntimeFixture({ dir })
   pgPool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pgPool, apiToken)
   // Seed the file catalog; roster and evidence data enter through public commands.
   await rows("INSERT INTO stored_file(id,rel_path,filename,ext,bytes,sha256,created_at) VALUES(1,'notice.txt','notice.txt','txt',$1,$2,'synthetic')", Buffer.byteLength(text), sha256)
   await rows("INSERT INTO roster_file_classification(file_id, source, kind, title_code) VALUES (1, 'jxj', 'announcement', 'specialized_sme')")
@@ -159,8 +161,8 @@ it('reads exact fact evidence and event with HTTP and actual MCP JSON-RPC parity
   for(const [path,name,args] of [[`/api/roster/evidence/${s.old.evidenceId}?official=latest`,'get_roster_evidence',{id:s.old.evidenceId,official:'latest'}],[`/api/roster/events/${s.old.eventId}?official=latest`,'get_official_event',{eventId:s.old.eventId,official:'latest'}]] as const) {
     const rest=await http(path);expect(rest.status).toBe(200);expect(rest.body).toMatchObject(name==='get_roster_evidence'?{official:{row:{nameRaw:'2021旧名',path:'notice.txt',sha256,bytes:Buffer.byteLength(text)}}}:{official:{rows:[{nameRaw:'2021旧名'}]}});const mcp=rpcValue(await rpc(name,args));expect(mcp.isError).toBe(false);expect(mcp.body).toEqual(rest.body)
   }
-  expect((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).status).toBe(200)
-  expect(rpcValue(await rpc('get_roster_evidence',{id:s.old.evidenceId},null)).body).toEqual((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).body)
+  expect((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).status).toBe(401)
+  expect(rpcValue(await rpc('get_roster_evidence',{id:s.old.evidenceId})).body).toEqual((await http(`/api/roster/evidence/${s.old.evidenceId}`)).body)
 })
 it('preflights and captures a no-USCC official row for the manually selected same-name enterprise', async () => {
   const name = '同名公布证据企业'

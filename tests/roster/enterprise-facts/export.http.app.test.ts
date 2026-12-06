@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -75,6 +76,7 @@ beforeAll(async () => {
   writeFileSync(join(dir,'clock.mjs'), `const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : ['2026-11-04T12:00:00.000Z'])) } static now() { return 1793793600000 } };`)
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, token)
   db = drizzle(pool)
   for (const name of cases) ids.push((await candidate(name, [{eventType:'award',year:2026,batchSeq:1}])).enterprise.id)
   await startService()

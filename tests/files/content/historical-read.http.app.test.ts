@@ -1,3 +1,4 @@
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { ok } from 'node:assert/strict'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,11 +22,13 @@ let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let pool: pg.Pool
 let db: ReturnType<typeof drizzle<Record<string, never>>>
 let queryId: number
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
 let service: { baseUrl: string; stop(): Promise<void> }
 let output = ''
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'b3-synthetic')
   db = drizzle<Record<string, never>>(pool)
   ;({ queryId } = await seedPostgresPlatformQuery(db, {
     interface: 'business_list', queryKey: 'B3', queriedAt: '2026-11-05T00:00:00Z',
@@ -40,18 +43,23 @@ beforeAll(async () => {
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
   try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) }
   catch (error) { await service.stop(); throw new Error(`${error}\n${output}`) }
+  session = await signInFixtureAdmin(service.baseUrl)
 }, 90000)
 afterAll(async () => { await service?.stop(); await pool?.end(); runtime?.close(); rmSync(dir, { recursive: true, force: true }) })
-const rest = (url: string, init?: RequestInit) => fetch(service.baseUrl + url, init)
+const rest = (url: string, body?: unknown) => fetch(service.baseUrl + url, {
+  method: body === undefined ? 'GET' : 'POST',
+  headers: session.headers,
+  body: JSON.stringify(body),
+})
 async function rpc(name: string, args: unknown) {
-  const res = await rest('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const res = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { result: body.result, value: JSON.parse(body.result.content[0].text) }
 }
 it('historical OCR stays readable and unknown through REST and MCP across replacement and recovery', async () => {
   writeFileSync(join(root, 'history.pdf'), 'abc')
-  const registered = await rest('/api/files/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ relPath: 'history.pdf' }) })
+  const registered = await rest('/api/files/register', { relPath: 'history.pdf' })
   const file = await registered.json()
   await writePostgresOcrResult(db, { fileId: file.id, channel: 'upload', sourceRelPath: 'history.pdf', pages: [{ page: 1, markdown: 'old paid text', raw: { paid: 'retained' } }] })
   const before = await db.select().from(ocrResult)
@@ -76,7 +84,7 @@ it('historical OCR stays readable and unknown through REST and MCP across replac
 it.each(['unreadable', 'missing'] as const)('historical OCR and markdown remain available when the current source is %s', async kind => {
   const relPath = `${kind}-history.pdf`, path = join(root, relPath)
   writeFileSync(path, 'abc')
-  const file = await (await rest('/api/files/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ relPath }) })).json()
+  const file = await (await rest('/api/files/register', { relPath })).json()
   await writePostgresOcrResult(db, { fileId: file.id, channel: 'upload', sourceRelPath: relPath, pages: [{ page: 1, markdown: 'retained unavailable-source text', raw: { paid: 'retained' } }] })
   const before = await db.select().from(ocrResult)
   if (kind === 'unreadable') chmodSync(path, 0)
@@ -105,7 +113,7 @@ it('lazy public parts preserve legacy row IDs and catalog registration never cer
   const relPath = 'jxj/announcement/2024/2/legacy.pdf'
   mkdirSync(join(root, 'jxj/announcement/2024/2'), { recursive: true })
   writeFileSync(join(root, relPath), 'abc')
-  const registered = await rest('/api/files/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ relPath }) })
+  const registered = await rest('/api/files/register', { relPath })
   const file = await registered.json()
   const [enterpriseRow] = await db.insert(enterprise).values({ name: 'B3 fixture', nameNorm: 'B3 fixture' }).returning()
   ok(enterpriseRow, 'Enterprise fixture insert did not return a row')
@@ -134,14 +142,14 @@ it('lazy public parts preserve legacy row IDs and catalog registration never cer
 
 it('known capture and parse inputRef remain distinct from legacy provenance and current file checks', async () => {
   writeFileSync(join(root, 'captured.pdf'), 'abc')
-  const response = await rest('/api/files/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ relPath: 'captured.pdf' }) })
+  const response = await rest('/api/files/register', { relPath: 'captured.pdf' })
   const file = await response.json()
   const input = { taskId: 'synthetic-309', sourceSha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', imageSha256: '1'.repeat(64), variant: 'original', jobId: 'synthetic-paid-receipt', createdAt: '2026-11-05T00:00:00Z' }
   await writePostgresOcrResult(db, { fileId: file.id, channel: 'api', pages: [{ page: 1, markdown: 'captured text', raw: { paid: 'raw' }, capture: input }] })
   const captured = (await rpc('get_ocr_result', { fileId: file.id, includeVersion: true })).value
   expect(captured.results[0].historicalBinding).toEqual({ status: 'captured', input })
   const post = async (path: string, body: unknown) => {
-    const result = await rest(`/api/files/${file.id}/parse-result/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer b3-synthetic' }, body: JSON.stringify(body) })
+    const result = await rest(`/api/files/${file.id}/parse-result/${path}`, body)
     expect(result.status).toBe(200)
     return result.json()
   }

@@ -38,7 +38,7 @@ describe('PostgreSQL first recognition and ledger years', () => {
   })
 
   async function read(path: string) {
-    const response = await fetch(app.url('/api/roster/' + path), { signal: AbortSignal.timeout(5000) })
+    const response = await app.request('/api/roster/' + path, { signal: AbortSignal.timeout(5000) })
     expect(response.status, await response.clone().text()).toBe(200)
     return response.json()
   }

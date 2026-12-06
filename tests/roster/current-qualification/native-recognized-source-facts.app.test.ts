@@ -10,6 +10,7 @@ import type { CurrentQualifiedResult } from '../../../layers/sme-roster/lib/rost
 import { readExportWorkbook } from '../../support/read-workbook'
 const dir = mkdtempSync(join(tmpdir(), 'native-recognized-qualification-'))
 const app = nativeAppAdapter({ dir, token: 'recognized-facts-fixture' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 afterEach(async () => {
  try { await app.close() } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -28,12 +29,13 @@ it('HTTP MCP and parsed XLSX consume a recognized period without a formal award'
   } }],
  })
  await app.start()
+ session = await app.signInAdmin()
  const filter={titleCode:'innovative_sme' as const,validYear:2028}
- const response=await fetch(app.url('/api/roster/current-enterprises?titleCode=innovative_sme&validYear=2028'))
+ const response=await app.request('/api/roster/current-enterprises?titleCode=innovative_sme&validYear=2028')
  expect(response.status).toBe(200)
  const http=await response.json() as CurrentQualifiedResult
  const reply = await fetch(app.url('/mcp'), {
-  method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+  method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: filter } }),
  })
  expect(reply.status).toBe(200)

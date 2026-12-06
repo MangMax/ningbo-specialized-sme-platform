@@ -10,6 +10,7 @@ import { writePostgresCurrentWorkbook } from '../../../layers/sme-roster/lib/ros
 
 const dir = mkdtempSync(join(tmpdir(), 'issue305-cycles-'))
 const app = nativeAppAdapter({ dir, token: 'synthetic-cycle-token' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 let db: typeof app.db
 const titles = ['little_giant', 'specialized_sme', 'innovative_sme'] as const
 type Event = { eventType: 'award' | 'review'; year: number | null; decidedYear: number | null; batchSeq: number | null; reviewOutcome?: 'passed' | 'failed' | null }
@@ -46,13 +47,14 @@ beforeAll(async () => {
     }
   }
   await app.start()
+  session = await app.signInAdmin()
 }, 90000)
 afterAll(async () => {
   try { await app.close() } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 async function mcp(name: string, args: object) {
   const response = await fetch(base('/mcp'), {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
   })
   expect(response.status).toBe(200)
@@ -61,7 +63,7 @@ async function mcp(name: string, args: object) {
   return wire.result.structuredContent ?? JSON.parse(wire.result.content[0].text)
 }
 async function get(path: string) {
-  const response = await fetch(base(path)); expect(response.status, await response.clone().text()).toBe(200); return response.json()
+  const response = await app.request(path); expect(response.status, await response.clone().text()).toBe(200); return response.json()
 }
 
 it('keeps failed-pass, cross-batch and unknown facts out of a definite review plan over HTTP and MCP', async () => {

@@ -12,6 +12,7 @@ import { seedRetiredEvidenceState } from '../fixtures/retired-evidence-state'
 
 const dir = mkdtempSync(join(tmpdir(), 'main-a9bc-qualification-'))
 const app = nativeAppAdapter({ dir, token: 'synthetic-a9bc' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 let pool: pg.Pool
 let base: string
 const headers = { authorization: 'Bearer synthetic-a9bc', 'content-type': 'application/json' }
@@ -21,6 +22,7 @@ const uscc = '91330211255994457P'
 let enterpriseId: number, relationId: number, serial = 0
 beforeAll(async () => {
   await app.start()
+  session = await app.signInAdmin()
   base = app.url('')
   pool = new pg.Pool({ connectionString: app.postgresUrl })
   // All synthetic business facts enter through the public preflight/commit contract.
@@ -51,7 +53,7 @@ afterAll(async () => {
 })
 async function listDifferences() {
   const response = await fetch(base + '/mcp', {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_differences', arguments: { direction: 'extra_in_miit', pageSize: 1 } } }),
   })
   expect(response.status).toBe(200)
@@ -70,11 +72,11 @@ async function post(body: unknown, authorized = true) {
   return { status: response.status, body: await response.json() }
 }
 async function assertAssessments(expectedQualification: typeof qualification | null, validity: string, versionId: number, withdrawn = false) {
-  const detailResponse = await fetch(base + '/api/roster/enterprises/' + enterpriseId)
+  const detailResponse = await app.request('/api/roster/enterprises/' + enterpriseId)
   expect(detailResponse.status).toBe(200)
   const detail = await detailResponse.json()
   const single = detail.titleAssessments.find((a: any) => a.titleCode === 'specialized_sme' && a.direction === 'extra_in_miit')
-  const response = await fetch(base + '/api/roster/differences?direction=extra_in_miit&pageSize=1')
+  const response = await app.request('/api/roster/differences?direction=extra_in_miit&pageSize=1')
   expect(response.status).toBe(200)
   const rest = (await response.json()).rows[0]
   const tool = (await listDifferences()).rows[0]
@@ -101,7 +103,7 @@ it('preserves main qualification and evidence validity across single REST and pa
   await assertAssessments(qualification, 'unknown', accepted.body.versionId)
   await seedRetiredEvidenceState(drizzle(pool), accepted.body.versionId)
   await assertAssessments(qualification, 'valid', accepted.body.versionId)
-  const current = await (await fetch(base + '/api/roster/decision-lifecycle/current?' + new URLSearchParams({ enterpriseId: String(enterpriseId), titleCode: 'specialized_sme', direction: 'extra_in_miit' as const }))).json()
+  const current = await (await app.request('/api/roster/decision-lifecycle/current?' + new URLSearchParams({ enterpriseId: String(enterpriseId), titleCode: 'specialized_sme', direction: 'extra_in_miit' as const }))).json()
   expect(current.current.currentQualification).toEqual(qualification)
   const withdrawn = await post(command('withdraw', accepted.body.versionId)); expect(withdrawn.status).toBe(200)
   await assertAssessments(null, 'not_applicable', withdrawn.body.versionId, true)

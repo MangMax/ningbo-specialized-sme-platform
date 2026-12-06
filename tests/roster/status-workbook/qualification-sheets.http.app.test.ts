@@ -40,7 +40,7 @@ beforeAll(async () => {
 afterAll(()=>f.close())
 it('HTTP selects all five statuses and defaults to effective without turning notes into pending',async()=>{
  for(const title of Object.keys(titles)) for(const state of states){
-  const r=await fetch(f.url(`/api/roster/current-enterprises?titleCode=${title}&status=${state}`)); expect(r.status).toBe(200)
+  const r=await f.request(`/api/roster/current-enterprises?titleCode=${title}&status=${state}`); expect(r.status).toBe(200)
   const b=await r.json(); expect(b.total).toBe(expectedNames[title]![state]!.length); expect(b.rows.map((r:any)=>r.name).sort()).toEqual([...expectedNames[title]![state]!].sort())
   const assessment = b.rows.find((r:any)=>r.name===`${title}-${state}`).qualificationAssessment.titles.find((t:any)=>t.titleCode===title)
   expect(assessment.effectiveQualification.status).toBe(state)
@@ -49,17 +49,17 @@ it('HTTP selects all five statuses and defaults to effective without turning not
   if(state==='expired' && title==='little_giant') expect(assessment.effectiveQualification.presentationBasis).toEqual(['公布名单所载有效期：2021-01-01 至 2023-12-31（含首尾）；正式来源：jxj/announcement/synthetic-118.xlsx；第 1 页'])
   if(state==='effective' && title==='little_giant') expect(assessment.effectiveQualification.presentationBasis).toEqual(['公布名单所载有效期：2026-01-01 至 2028-12-31（含首尾）；正式来源：jxj/announcement/synthetic-118.xlsx；第 1 页'])
  }
- const b=await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme')).then(r=>r.json())
+ const b=await f.request('/api/roster/current-enterprises?titleCode=specialized_sme').then(r=>r.json())
  expect(b.rows.map((r:any)=>r.name)).toEqual(expectedNames.specialized_sme!.effective)
  for(const title of Object.keys(titles)) {
   const pages=[]
   for(let page=1;page<=expectedNames[title]!.effective!.length;page++) {
-   const b=await fetch(f.url(`/api/roster/current-enterprises?titleCode=${title}&pageSize=1&page=${page}`)).then(r=>r.json())
+   const b=await f.request(`/api/roster/current-enterprises?titleCode=${title}&pageSize=1&page=${page}`).then(r=>r.json())
    pages.push(...b.rows.map((r:any)=>r.name))
   }
   expect(pages).toEqual(expectedNames[title]!.effective)
  }
- expect((await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&status=pending'))).status).toBe(400)
+ expect((await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&status=pending')).status).toBe(400)
 },60000)
 it('downloaded three-title workbooks have literal five-state rowsets columns and reconciled counts',async()=>{
  for(const [title,path] of Object.entries(titles)){
@@ -103,6 +103,6 @@ it('downloaded three-title workbooks have literal five-state rowsets columns and
 },60000)
 
 it('public empty invalid and unauthorized outcomes remain distinct',async()=>{
- const empty=await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&status=expired&q=does-not-exist')); expect(empty.status).toBe(200); expect(await empty.json()).toMatchObject({total:0,rows:[]})
+ const empty=await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&status=expired&q=does-not-exist'); expect(empty.status).toBe(200); expect(await empty.json()).toMatchObject({total:0,rows:[]})
  expect((await fetch(f.url('/api/roster/exports/current/specialized-sme'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clientRequestId:'unauthorized479'})})).status).toBe(401)
 })

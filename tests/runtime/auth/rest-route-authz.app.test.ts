@@ -226,7 +226,9 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       '/api/roster/events/40', '/api/roster/events/40?official=latest',
       '/api/roster/evidence/50', '/api/roster/evidence/50?official=latest', '/api/roster/evidence/50?official=history',
     ]) {
-      expect((await fetch(base + path)).status, path).toBe(401)
+      const anonymous = await fetch(base + path)
+      expect(anonymous.status, path).toBe(401)
+      expect(anonymous.headers.get('cache-control')).toBe('no-store')
       expect((await fetch(base + path, { headers: roHeaders })).status, path).toBe(200)
     }
     expect((await fetch(`${base}/api/core/enterprises`, { headers: roHeaders })).status).toBe(200)

@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
@@ -124,6 +125,7 @@ beforeAll(async () => {
   await readDevelopmentDiscovery()
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, token)
   db = drizzle(pool)
   await startService()
 }, 90_000)

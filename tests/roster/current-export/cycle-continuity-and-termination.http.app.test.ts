@@ -60,7 +60,7 @@ it('正式更正失败事实后重新导出恢复资格并保留首次及出处�
   const before=await f.workbook('r3-before-official-correction')
   expect((await exported(before.wb,c.enterprise.id)).map(r=>r.sheet)).toEqual(['已到期'])
   const eventUrl='/api/roster/events/'+failed!.id
-  const readBefore=await (await fetch(f.url(eventUrl))).json()
+  const readBefore=await (await f.request(eventUrl)).json()
   const request={idempotencyKey:'r3-correct-failed-fact',sourceIdentity:'synthetic-r3-official-correction',actor:{type:'agent',id:'r3-test'},basis:'正式附件核实原失败标注错误，原结论为通过',operations:[{eventId:failed!.id,recordId:c.record.id,enterpriseId:c.enterprise.id,expectedRevision:failed!.revision,patch:{reviewOutcome:'passed'}}]}
   const post=(action:string,body:unknown)=>fetch(f.url('/api/roster/events/corrections/'+action),{method:'POST',headers:f.headers,body:JSON.stringify(body)})
   const preflight=await post('preflight',request)
@@ -68,10 +68,10 @@ it('正式更正失败事实后重新导出恢复资格并保留首次及出处�
   expect(preflight.status,JSON.stringify(plan)).toBe(200)
   const committed=await post('commit',{request,planHash:plan.planHash})
   expect(committed.status).toBe(200)
-  const readAfter=await (await fetch(f.url(eventUrl))).json()
+  const readAfter=await (await f.request(eventUrl)).json()
   expect(readAfter.event).toMatchObject({id:failed!.id,revision:2,reviewOutcome:'passed'})
   expect(readAfter.evidence).toEqual(readBefore.evidence)
-  const audit=await (await fetch(f.url(eventUrl+'/audit'))).json()
+  const audit=await (await f.request(eventUrl+'/audit')).json()
   expect(audit).toMatchObject({total:1,rows:[{before:{reviewOutcome:'failed'},after:{reviewOutcome:'passed'},basis:request.basis}]})
   const {wb}=await f.workbook('r3-after-official-correction')
   const actual=await exported(wb,c.enterprise.id)

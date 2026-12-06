@@ -18,6 +18,7 @@ import type { CurrentQualifiedResult } from '../../../layers/sme-roster/lib/rost
 
 const dir = mkdtempSync(join(tmpdir(), 'issue305-inbound-'))
 const app = nativeAppAdapter({ dir, token: 'issue305-synthetic' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 let db: typeof app.db
 let pool: pg.Pool
 const titles = ['little_giant', 'specialized_sme', 'innovative_sme'] as const
@@ -80,14 +81,15 @@ beforeAll(async () => {
     decisions.push({ command, qualification })
   }
   await app.start()
+  session = await app.signInAdmin()
   base = app.url('')
   pool = new pg.Pool({ connectionString: app.postgresUrl, options: '-c search_path=business,public' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp')))
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: session.headers } }))
   for (const { command, qualification } of decisions) {
     const { enterpriseId, titleCode, direction } = command
     const accepted = await post(command)
     await seedRetiredEvidenceState(drizzle(pool), accepted.versionId)
-    const readback = await fetch(base + '/api/roster/decision-lifecycle/current?' + new URLSearchParams({ enterpriseId: String(enterpriseId), titleCode, direction }))
+    const readback = await app.request('/api/roster/decision-lifecycle/current?' + new URLSearchParams({ enterpriseId: String(enterpriseId), titleCode, direction }))
     expect(readback.status).toBe(200)
     const body: { current: { currentQualification: unknown } } = await readback.json()
     expect(body.current.currentQualification).toEqual(qualification)
@@ -124,7 +126,7 @@ function assertFormalQualification(result: CurrentQualifiedResult, title: typeof
   }
 }
 it.each(titles)('uses publication over manual and interface periods with downward inheritance over HTTP for %s', async title => {
-  const response = await fetch(base + '/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: title, pageSize: '200' }))
+  const response = await app.request('/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: title, pageSize: '200' }))
   expect(response.status, await response.clone().text()).toBe(200)
   assertFormalQualification(await response.json(), title)
 }, 30000)
@@ -163,7 +165,7 @@ it.each(titles)('preserves literal five sheet identity partitions and local hist
 it('keeps retained giant awards and failed publication independent of manual and interface periods', async () => {
   for (const c of cases) {
     const id = ids.get(`issue305-inbound-little_giant-${c.id}`)!
-    const response = await fetch(base + `/api/roster/enterprises/${id}`)
+    const response = await app.request(`/api/roster/enterprises/${id}`)
     expect(response.status).toBe(200)
     const detail = await response.json()
     const giant = detail.qualificationAssessment.titles.find((t: any) => t.titleCode === 'little_giant')
@@ -188,13 +190,13 @@ it('keeps retained giant awards and failed publication independent of manual and
 it('incomplete typed fact and legacy termination cannot cancel a retained original giant award', async () => {
  const id = ids.values().next().value!
  const scope = {enterpriseId:id,titleCode:'little_giant',direction:'extra_in_miit'} as const
- const cur = await (await fetch(base+'/api/roster/decision-lifecycle/current?'+new URLSearchParams({...scope,enterpriseId:String(id)}))).json()
+ const cur = await (await app.request('/api/roster/decision-lifecycle/current?'+new URLSearchParams({...scope,enterpriseId:String(id)}))).json()
  const r=await post({...scope,action:'replace',expectedCurrentId:cur.current.id,idempotencyKey:'probe-terminate',actor,basis:'Verified termination',ruleVersion:'probe',effectiveAt:'2024-01-01T00:00:00Z',decision:{status:'confirmed_reason',reasonCode:'deregistered',measureCode:'none',verificationStatus:'confirmed'}})
  await seedRetiredEvidenceState(drizzle(pool), r.versionId)
- const read=async()=> (await (await fetch(base+`/api/roster/enterprises/${id}`)).json()).qualificationAssessment.titles.find((t:any)=>t.titleCode==='little_giant')
+ const read=async()=> (await (await app.request(`/api/roster/enterprises/${id}`)).json()).qualificationAssessment.titles.find((t:any)=>t.titleCode==='little_giant')
  expect(await read()).toMatchObject({group:'eligible',effectiveQualification:{status:'effective'}})
  const factsPath = '/api/roster/enterprises/' + id + '/facts'
- const state = await (await fetch(base + factsPath)).json()
+ const state = await (await app.request(factsPath)).json()
  const request = {action:'assert',expectedVersion:state.version,idempotencyKey:'probe-pending',actor,basis:'Unknown registration observation',fact:{kind:'registration_status',source:{reference:'probe',statement:'Unknown'},observed:{precision:'year',value:'2024'},effective:{precision:'unknown',value:null},city:null}}
  async function postFacts(action: string, body: object) {
    const response = await fetch(base + factsPath + '/' + action, { method: 'POST', headers, body: JSON.stringify(body) })

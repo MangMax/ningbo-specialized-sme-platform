@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { createHash } from 'node:crypto'
@@ -87,6 +88,7 @@ async function evidenceRequest(key: string, evidenceId: number, coordinate: Reco
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle<Record<string, never>>({ client: pool })
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...runtime.env, NUXT_DB_READONLY: '0', NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: filesDir, NUXT_INCOMING_DIR: join(dir, 'incoming') } })
