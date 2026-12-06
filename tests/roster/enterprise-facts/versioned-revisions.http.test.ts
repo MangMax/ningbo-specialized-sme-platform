@@ -1,3 +1,6 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { fixtureKeyActor } from '../../support/admin-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
@@ -29,7 +32,6 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   db = usePostgresDirectoryDb()
   for (const [key, value] of Object.entries(h3)) vi.stubGlobal(key, value)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'facts-token' }))
   vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
   mcp = {}
   for (const name of ['get_enterprise_facts', 'preflight_enterprise_fact', 'commit_enterprise_fact']) mcp[name] = (await import(`../../../layers/sme-roster/server/mcp/tools/${name}.ts`)).default
@@ -37,12 +39,19 @@ beforeAll(async () => {
   const preflight = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id]/facts/preflight.post')).default
   const commit = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id]/facts/commit.post')).default
   const detail = (await import('../../../layers/sme-roster/server/api/roster/enterprises/[id].get')).default
-  server = createServer(toNodeListener(createApp().use(createRouter().get('/:id/detail', detail).get('/:id', get).post('/:id/preflight', preflight).post('/:id/commit', commit))))
+  const path = '/api/roster/enterprises'
+  const router = createRouter()
+    .get(path + '/:id', detail)
+    .get(path + '/:id/facts', get)
+    .post(path + '/:id/facts/preflight', preflight)
+    .post(path + '/:id/facts/commit', commit)
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth('facts-token')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}` + path
 }, 60_000)
 afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
+  await closePostgresAuthDb()
   await closePostgresDirectoryDb()
   postgres?.close()
   rmSync(dir, { recursive: true, force: true })
@@ -50,7 +59,7 @@ afterAll(async () => {
   vi.unstubAllGlobals()
   vi.doUnmock('../../../layers/core/server/utils/define-application-mcp-tool')
 })
-async function http(id: number, action = '', body?: unknown, auth = true) {
+async function http(id: number, action = '/facts', body?: unknown, auth = true) {
   const response = await fetch(`${base}/${id}${action}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(auth ? { authorization: 'Bearer facts-token' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
   return { status: response.status, body: await response.json() }
 }
@@ -66,12 +75,12 @@ async function seed() {
 const fact = { kind: 'moved_out', source: { reference: 'official:notice:17', statement: '迁出，目的地未载明' }, observed: { value: '2026-11-04', precision: 'day' }, effective: { value: '2024', precision: 'year' }, city: null }
 async function command(id: number, changes: object) {
   const read = await http(id)
-  return { expectedVersion: read.body.version, idempotencyKey: `facts-${++seq}`, actor: { type: 'agent', id: 'test' }, basis: '正式通知核对', ...changes }
+  return { expectedVersion: read.body.version, idempotencyKey: `facts-${++seq}`, actor: fixtureKeyActor, basis: '正式通知核对', ...changes }
 }
 async function commit(id: number, request: any) {
-  const preview = await http(id, '/preflight', request)
+  const preview = await http(id, '/facts/preflight', request)
   expect(preview.status).toBe(200)
-  return http(id, '/commit', { request, planHash: preview.body.planHash })
+  return http(id, '/facts/commit', { request, planHash: preview.body.planHash })
 }
 it('HTTP and MCP preserve sourced facts through confirmation replacement withdrawal and replay', async () => {
   const id = await seed()
@@ -91,23 +100,23 @@ it('HTTP and MCP preserve sourced facts through confirmation replacement withdra
   const replacement = read.facts[1].factId
   await commit(id, await command(id, { action: 'withdraw', factId: replacement }))
   expect((await http(id)).body.facts).toMatchObject([{ status: 'replaced' }, { status: 'withdrawn' }])
-  const replayPlan = await http(id, '/preflight', input)
-  expect(await http(id, '/commit', { request: input, planHash: replayPlan.body.planHash })).toEqual(first)
+  const replayPlan = await http(id, '/facts/preflight', input)
+  expect(await http(id, '/facts/commit', { request: input, planHash: replayPlan.body.planHash })).toEqual(first)
   read = (await http(id)).body
   expect(read.history.map((r: any) => r.action)).toEqual(['assert', 'confirm', 'replace', 'replace', 'withdraw'])
-  expect(read.history[0]).toMatchObject({ actor: input.actor, basis: input.basis })
+  expect(read.history[0]).toMatchObject({ actor: fixtureKeyActor, basis: input.basis })
 })
 it('preflight binding CAS auth and illegal transitions leave the same readback', async () => {
   const id = await seed(), input = await command(id, { action: 'assert', fact })
   const before = (await http(id)).body
-  const plan = (await http(id, '/preflight', input)).body
-  expect((await http(id, '/commit', { request: input, planHash: plan.planHash }, false)).status).toBe(401)
-  expect((await http(id, '/commit', { request: { ...input, basis: 'changed' }, planHash: plan.planHash })).status).toBe(409)
+  const plan = (await http(id, '/facts/preflight', input)).body
+  expect((await http(id, '/facts/commit', { request: input, planHash: plan.planHash }, false)).status).toBe(401)
+  expect((await http(id, '/facts/commit', { request: { ...input, basis: 'changed' }, planHash: plan.planHash })).status).toBe(409)
   expect((await http(id)).body).toEqual(before)
   await commit(id, input)
-  expect((await http(id, '/preflight', { ...input, idempotencyKey: 'stale' })).status).toBe(409)
+  expect((await http(id, '/facts/preflight', { ...input, idempotencyKey: 'stale' })).status).toBe(409)
   const current = (await http(id)).body
-  expect((await http(id, '/preflight', await command(id, { action: 'withdraw', factId: 999999 }))).status).toBe(409)
+  expect((await http(id, '/facts/preflight', await command(id, { action: 'withdraw', factId: 999999 }))).status).toBe(409)
   expect((await http(id)).body).toEqual(current)
 })
 it('same-input shadow retains legacy IDs heads aliases and moved-in columns; failed audit append rolls back', async () => {
@@ -124,14 +133,14 @@ it('same-input shadow retains legacy IDs heads aliases and moved-in columns; fai
   const current = (await http(id)).body
   expect(current.facts[0].fact).toMatchObject({ kind: 'moved_in', city: null, effective: { precision: 'unknown', value: null } })
   const request = await command(id, { action: 'replace', factId: current.facts[0].factId, fact })
-  const plan = (await http(id, '/preflight', request)).body
+  const plan = (await http(id, '/facts/preflight', request)).body
   // Simulate storage failure after revisions, before receipt: entire command must roll back.
   await db.execute(sql`ALTER TABLE enterprise_fact_receipt ADD CONSTRAINT reject_fact_receipt CHECK (false) NOT VALID`)
-  try { expect((await http(id, '/commit', { request, planHash: plan.planHash })).status).toBe(500) }
+  try { expect((await http(id, '/facts/commit', { request, planHash: plan.planHash })).status).toBe(500) }
   finally { await db.execute(sql`ALTER TABLE enterprise_fact_receipt DROP CONSTRAINT reject_fact_receipt`) }
   expect((await http(id)).body).toEqual(current)
   expect(await legacy()).toEqual(before)
-  expect((await http(id, '/commit', { request, planHash: plan.planHash })).status).toBe(200)
+  expect((await http(id, '/facts/commit', { request, planHash: plan.planHash })).status).toBe(200)
 })
 
 it('confirmed past independent facts exclude through the existing qualification reader without changing legacy storage', async () => {
@@ -142,7 +151,7 @@ it('confirmed past independent facts exclude through the existing qualification 
   await commit(id, await command(id, { action: 'confirm', factId: first.body.factId }))
   expect((await read()).region.status).toBe('outside_ningbo')
   expect((await read()).group).toBe('excluded')
-  const detail = await http(id, '/detail')
+  const detail = await http(id, '')
   expect(detail.status).toBe(200)
   expect(detail.body.qualificationAssessment.titles.find((t: any) => t.titleCode === 'specialized_sme').region.status).toBe('outside_ningbo')
 })
@@ -189,7 +198,7 @@ it('difference commands pin multiple owned confirmed revisions and reject cross-
     await commit(id, await command(id, { action: 'confirm', factId: first.body.factId }))
     refs.push({ enterpriseId: id, factId: first.body.factId, revision: 2, kind })
   }
-  const request: any = { enterpriseId: id, titleCode: 'specialized_sme', direction: 'missing_in_miit', action: 'replace', expectedCurrentId: null, idempotencyKey: `decision-${++seq}`, actor: { type: 'agent', id: 'test' }, basis: '核实', ruleVersion: 'test', effectiveAt: '2026-01-01T00:00:00Z', decision: { status: 'confirmed_reason', reasonCode: 'platform_stale', measureCode: 'none', verificationStatus: 'confirmed', factReferences: refs } }
+  const request: any = { enterpriseId: id, titleCode: 'specialized_sme', direction: 'missing_in_miit', action: 'replace', expectedCurrentId: null, idempotencyKey: `decision-${++seq}`, actor: fixtureKeyActor, basis: '核实', ruleVersion: 'test', effectiveAt: '2026-01-01T00:00:00Z', decision: { status: 'confirmed_reason', reasonCode: 'platform_stale', measureCode: 'none', verificationStatus: 'confirmed', factReferences: refs } }
   for (const bad of [{ ...refs[0], enterpriseId: other }, { ...refs[0], revision: 1 }, { ...refs[0], kind: 'moved_in' }]) {
     await expect(savePostgresDecision102(db, internalDecisionCommand102.parse({ ...request, decision: { ...request.decision, factReferences: [bad] } }))).rejects.toThrow()
   }
@@ -214,12 +223,12 @@ it('concurrent HTTP and MCP confirmations replay one committed revision', async 
   const asserted = await commit(enterpriseId, await command(enterpriseId, { action: 'assert', fact }))
   const original = (await http(enterpriseId)).body
   const confirm = await command(enterpriseId, { action: 'confirm', factId: asserted.body.factId })
-  const { body: plan } = await http(enterpriseId, '/preflight', confirm)
+  const { body: plan } = await http(enterpriseId, '/facts/preflight', confirm)
   const submitted = { request: confirm, planHash: plan.planHash }
-  expect((await http(enterpriseId, '/commit', submitted, false)).status).toBe(401)
+  expect((await http(enterpriseId, '/facts/commit', submitted, false)).status).toBe(401)
   const [mcpResult, httpResult] = await Promise.all([
     mcp.commit_enterprise_fact.handler({ enterpriseId, request: submitted }),
-    http(enterpriseId, '/commit', submitted),
+    http(enterpriseId, '/facts/commit', submitted),
   ])
   expect(httpResult.status).toBe(200)
   expect(mcpResult).toEqual(httpResult.body)

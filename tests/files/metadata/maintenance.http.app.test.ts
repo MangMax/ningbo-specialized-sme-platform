@@ -214,7 +214,8 @@ describe("file maintenance public transports", () => {
     expect((await rest(`${f.id}`, 'PATCH', { year: 2025 }, false)).status).toBe(401)
     expect((await rest(`${f.id}`, 'PATCH', { year: 2025 })).status).toBe(200)
     expect((await rest(`${f.id}`, 'PATCH', { displayName: 'baseline display.txt' })).status).toBe(200)
-    expect((await rest(`${f.id}`, 'PATCH', {}, false)).status).toBe(200)
+    expect((await rest(`${f.id}`, 'PATCH', {}, false)).status).toBe(401)
+    expect((await rest(`${f.id}`, 'PATCH', {})).status).toBe(200)
     const before = (await rest(`${f.id}/maintenance`)).body
     const legacy = await rpc('set_file_category', { fileId: f.id, year: 2026 })
     expect(legacy.value.file.year).toBe(2026)
