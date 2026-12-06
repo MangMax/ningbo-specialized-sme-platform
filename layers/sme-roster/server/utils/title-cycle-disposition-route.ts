@@ -1,6 +1,6 @@
 import { getQuery, readBody, setHeader, setResponseStatus } from 'h3'
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
-import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
+import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { runtimeDispositionOperation, dispositionFailure, type DispositionAction } from './title-cycle-disposition-protocol'
 export function dispositionRoute(action: DispositionAction) {
  return semanticRouteHandler(`maintenance.disposition.${action}`, async event => {
@@ -15,7 +15,7 @@ export function dispositionRoute(action: DispositionAction) {
     const principal = getEventAuthPrincipal(event)
     body = action === 'preflight'
       ? injectStructuredActor(body, principal)
-      : injectNestedRequestStructuredActor(body, principal)
+      : injectNestedStructuredActor(body, 'request', principal)
    }
    return await runtimeDispositionOperation(action,body)
   } catch(error) { const failure = dispositionFailure(error); setResponseStatus(event,failure.status); return failure.body }

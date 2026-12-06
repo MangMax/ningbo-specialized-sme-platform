@@ -7,6 +7,7 @@ const SYNTHETIC_ADMIN_ID = 'fixture-admin-u1'
 export const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
 export const SYNTHETIC_ADMIN_PASSWORD = 'FixtureAdminPass#2026'
 const SYNTHETIC_KEY_ID = 'fixture-admin-k1'
+export const fixtureKeyActor = { type: 'agent', id: `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}` } as const
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
   const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)
@@ -42,7 +43,10 @@ export async function signInFixtureAdmin(baseUrl: string) {
     headers: { 'content-type': 'application/json', origin: baseUrl },
     body: JSON.stringify({ email: SYNTHETIC_ADMIN_EMAIL, password: SYNTHETIC_ADMIN_PASSWORD }),
   })
-  if (!response.ok) throw new Error(`Fixture admin sign-in failed: HTTP ${response.status}`)
+  if (response.status !== 200) throw new Error(`Fixture admin sign-in failed: HTTP ${response.status}`)
   const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+  if (!/(?:^|; )(?:__Secure-)?better-auth\.session_token=[^;]+/.test(cookie)) {
+    throw new Error('Fixture admin sign-in returned no session cookie')
+  }
   return { cookie, headers: { cookie, origin: baseUrl, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }
 }

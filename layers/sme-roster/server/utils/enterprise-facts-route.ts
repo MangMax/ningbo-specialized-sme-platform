@@ -1,7 +1,7 @@
 import { readRuntimeEnterpriseFacts, preflightRuntimeEnterpriseFact, commitRuntimeEnterpriseFact } from './enterprise-facts-runtime'
 import { getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
-import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
+import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { EnterpriseProfileError } from './enterprise-profile-model'
 
 export function enterpriseFactsRoute(action: 'get' | 'preflight' | 'commit') {
@@ -16,7 +16,7 @@ export function enterpriseFactsRoute(action: 'get' | 'preflight' | 'commit') {
       const principal = getEventAuthPrincipal(event)
       return action === 'preflight'
         ? await preflightRuntimeEnterpriseFact(id, injectStructuredActor(body, principal))
-        : await commitRuntimeEnterpriseFact(id, injectNestedRequestStructuredActor(body, principal))
+        : await commitRuntimeEnterpriseFact(id, injectNestedStructuredActor(body, 'request', principal))
     } catch (error) {
       if (error instanceof EnterpriseProfileError) { setResponseStatus(event, error.statusCode); return { error: { code: error.code, message: error.message } } }
       throw error

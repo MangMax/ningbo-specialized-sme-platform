@@ -1,7 +1,7 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
 import { getQuery, getRouterParam, readBody, setHeader, setResponseStatus, type H3Event } from 'h3'
 import { z } from 'zod'
-import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
+import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { decisionHistory102, decisionCommand102, decisionScope102, DecisionError102, parse102 } from './decision-lifecycle/contract'
 import { currentPostgresDecisions102, historyPostgresDecision102, readPostgresDecision102 } from './decision-lifecycle/postgres-reads'
 import { savePostgresDecision102, preflightPostgresQualification102, commitPostgresQualification102 } from './decision-lifecycle/postgres-writes'
@@ -37,7 +37,7 @@ export function decisionRoute102(action: 'commands' | 'get' | 'current' | 'histo
         const postgres = usePostgresRosterDb(action !== 'qualification-preflight')
         const output = await postgresDecisionOutput102(postgres)
         if (action === 'qualification-preflight') return output(await preflightPostgresQualification102(postgres, injectStructuredActor(body, principal)))
-        if (action === 'qualification-commit') return output(await commitPostgresQualification102(postgres, injectNestedRequestStructuredActor(body, principal)))
+        if (action === 'qualification-commit') return output(await commitPostgresQualification102(postgres, injectNestedStructuredActor(body, 'command', principal)))
         return output(await savePostgresDecision102(postgres, parse102(decisionCommand102, injectStructuredActor(body, principal))))
       }
     } catch (error) {

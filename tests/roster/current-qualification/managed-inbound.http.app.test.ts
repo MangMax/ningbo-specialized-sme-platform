@@ -1,3 +1,4 @@
+import { fixtureKeyActor } from '../../support/admin-auth'
 import { readPostgresCurrentDetailBatch } from '../../../layers/sme-roster/lib/roster/current-qualification-postgres'
 import { syntheticRecognizedQuery } from '../fixtures/recognized-source'
 import { createRosterImportClient } from '../../../layers/sme-roster/lib/roster-import-client'
@@ -36,7 +37,7 @@ it('public source-bound own qualification reaches query detail filters and downl
    const id = item.ref.split(':')[1]
    const [relationId] = item.detail?.relations as number[]
    const path = '/api/platform/queries?queryId=' + id
-   const evidence = await fetch(f.url(path))
+   const evidence = await f.request(path)
    expect(evidence.status, await evidence.clone().text()).toBe(200)
    const history = await evidence.json()
    expect(history.rows[0].relations[0]).toMatchObject({
@@ -44,7 +45,7 @@ it('public source-bound own qualification reaches query detail filters and downl
    })
  }
  const current = async () => {
-  const response = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme'))
+  const response = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme')
   expect(response.status, await response.clone().text()).toBe(200)
   return response.json()
  }
@@ -61,12 +62,13 @@ it('public source-bound own qualification reaches query detail filters and downl
  const command = { enterpriseId:enterprise.id,titleCode:'specialized_sme',direction:'extra_in_miit',action:'replace',expectedCurrentId:null,idempotencyKey:'synthetic-inbound',actor:{type:'agent',id:'synthetic'},basis:'合成核实',ruleVersion:'manual',effectiveAt:'2025-07-22T00:00:00Z',decision:{status:'confirmed_reason',reasonCode:'moved_in',measureCode:'record_moved_in',verificationStatus:'confirmed',evidenceQueryId:source.queryId,evidenceRelationId:source.relationIds[0],movedIn:{city:'南通'},currentQualification:qualification} }
  const post = async (path:string, body:unknown) => { const r = await fetch(f.url(path),{method:'POST',headers:f.headers,body:JSON.stringify(body)});expect(r.status,await r.clone().text()).toBe(200);return r.json() }
  const plan = await post('/api/roster/decision-lifecycle/qualification-preflight',command)
+ expect(plan.command.actor).toEqual(fixtureKeyActor)
  const saved = await post('/api/roster/decision-lifecycle/qualification-commit',{command,planHash:plan.planHash})
  expect(await post('/api/roster/decision-lifecycle/qualification-commit',{command,planHash:plan.planHash})).toEqual(saved)
- const readback = await fetch(f.url(`/api/roster/decision-lifecycle/current?enterpriseId=${enterprise.id}&titleCode=specialized_sme&direction=extra_in_miit`)).then(r=>r.json())
- expect(readback.current).toMatchObject({id:saved.versionId,currentQualification:qualification,movedInCity:'南通'})
+ const readback = await f.request(`/api/roster/decision-lifecycle/current?enterpriseId=${enterprise.id}&titleCode=specialized_sme&direction=extra_in_miit`).then(r=>r.json())
+ expect(readback.current).toMatchObject({id:saved.versionId,actor:fixtureKeyActor,currentQualification:qualification,movedInCity:'南通'})
  for (const suffix of ['', '&district=余姚市']) {
-  const r = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme'+suffix));expect(r.status).toBe(200)
+  const r = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme'+suffix);expect(r.status).toBe(200)
   const body = await r.json()
   expect(body.total).toBe(1)
   expect(body.rows.map((r:any)=>r.uscc)).toEqual(['91330211255994457P'])
@@ -75,7 +77,7 @@ it('public source-bound own qualification reaches query detail filters and downl
   expect(own.effectiveQualification).toMatchObject({status:'effective',source:{source:'recognized_list',uscc:'91330211255994457P',period:{from:{value:'2025-07-22'},until:{value:'2028-07-22'}}}})
   expect(own.evidence).toEqual([])
  }
- const detail = await fetch(f.url(`/api/roster/enterprises/${enterprise.id}`)).then(r=>r.json())
+ const detail = await f.request(`/api/roster/enterprises/${enterprise.id}`).then(r=>r.json())
  expect(detail.qualificationAssessment.titles.find((t:any)=>t.titleCode==='specialized_sme').effectiveQualification.status).toBe('effective')
  const {bytes} = await f.workbook('synthetic-managed-inbound')
  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(bytes as any)
@@ -87,12 +89,12 @@ it('public source-bound own qualification reaches query detail filters and downl
  expect(JSON.stringify(cells)).toContain('2025-07-22至2028-07-22')
  expect(JSON.stringify(cells)).not.toContain('合成独立资格来源')
  await post('/api/roster/decision-lifecycle/commands',{...command,action:'withdraw',decision:undefined,expectedCurrentId:saved.versionId,idempotencyKey:'synthetic-withdraw'})
- const after = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme')).then(r=>r.json())
+ const after = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme').then(r=>r.json())
  expect(after.rows.map((r:any)=>r.uscc)).toEqual(['91330211255994457P'])
- const dated = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&recognitionFrom=2025-01-01&recognitionTo=2025-12-31')).then(r=>r.json())
+ const dated = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&recognitionFrom=2025-01-01&recognitionTo=2025-12-31').then(r=>r.json())
  // The public filter exposes recognition YEAR, not a fabricated publication.
  expect(dated).toMatchObject({total:1,uncertainTotal:0,rows:[{enterpriseId:enterprise.id,firstYear:null,recognition:{precision:'year',year:2025},qualificationWitnesses:[{awardEventId:null}]}]})
- const partial = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&recognitionFrom=2025-07-22&recognitionTo=2025-07-22')).then(r=>r.json())
+ const partial = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&recognitionFrom=2025-07-22&recognitionTo=2025-07-22').then(r=>r.json())
  expect(partial).toMatchObject({total:0,uncertainTotal:1,rows:[]})
  // Current content versions and source locality control qualification, not the withdrawn receipt.
  await facts({szsmc:'南通市'})

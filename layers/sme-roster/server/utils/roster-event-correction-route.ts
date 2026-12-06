@@ -1,6 +1,6 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
 import { getHeader, getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
-import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
+import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { handlePostgresOfficialEvidenceRead } from './official-evidence-read-postgres'
 import { usePostgresRosterDb } from './postgres-roster-db'
 import { handlePostgresEventCorrectionWrite } from './roster-event-correction-write-postgres'
@@ -20,7 +20,7 @@ export function eventCorrectionRoute(action: EventCorrectionAction) {
     const injectedBody = action === 'preflight'
       ? injectStructuredActor(body, principal)
       : action === 'commit'
-        ? injectNestedRequestStructuredActor(body, principal)
+        ? injectNestedStructuredActor(body, 'request', principal)
         : body
     const input = { action, method: getMethod(event), id: getRouterParam(event, 'id'), query, body: injectedBody, headers }
     const output = action === 'preflight' || action === 'commit'

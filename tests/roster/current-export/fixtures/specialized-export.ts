@@ -35,7 +35,7 @@ export function specializedExportFixture({ preserveSyntheticUscc = false } = {})
   const dir = mkdtempSync(join(process.env.CURRENT_CANDIDATE_READER_EVIDENCE_DIR ?? tmpdir(), 'export-118-'))
   const token = 'synthetic-export-118-token'
   const app = nativeAppAdapter({ dir, token })
-  const { headers, url, terminal, prepare } = app
+  const { headers, url, request, signInAdmin, terminal, prepare } = app
   let starting: Promise<void> | undefined
   function start() { return starting ??= app.start() }
   async function resetBusiness() {
@@ -129,7 +129,7 @@ export function specializedExportFixture({ preserveSyntheticUscc = false } = {})
       return result
     } finally { await client.end() }
   }
-  return { dir, get processId() { return app.processId }, get exportsDir() { return app.exportsDir }, get postgresUrl() { return app.postgresUrl }, get db() { return app.db }, headers, token, url, json, submit, start, prepare, terminal, download, workbook, candidate, addRecord, decision, resetBusiness, businessDigest, runtimeQuery, runtimeBusinessRows,
+  return { dir, get processId() { return app.processId }, get exportsDir() { return app.exportsDir }, get postgresUrl() { return app.postgresUrl }, get db() { return app.db }, headers, token, url, request, signInAdmin, json, submit, start, prepare, terminal, download, workbook, candidate, addRecord, decision, resetBusiness, businessDigest, runtimeQuery, runtimeBusinessRows,
     async close() {
       try { await starting?.catch(() => {}); await app.close() }
       finally { if (!process.env.CURRENT_CANDIDATE_READER_EVIDENCE_DIR) rmSync(dir,{recursive:true,force:true}) }

@@ -330,17 +330,10 @@ export function injectStructuredActor<T>(body: T, principal: AdminPrincipal | un
   return { ...(body as Record<string, unknown>), actor: formatStructuredAuditActor(principal) } as T
 }
 
-export function injectNestedRequestStructuredActor<T>(body: T, principal: AdminPrincipal | undefined): T {
-  if (!principal || !body || typeof body !== 'object' || Array.isArray(body)) return body
+export function injectNestedStructuredActor<T>(body: T, field: 'request' | 'command', principal: AdminPrincipal | undefined): T {
+  if (!principal || !body || typeof body !== 'object' || !(field in body)) return body
   const record = body as Record<string, unknown>
-  if (!record.request || typeof record.request !== 'object' || Array.isArray(record.request)) return body
-  return {
-    ...record,
-    request: {
-      ...(record.request as Record<string, unknown>),
-      actor: formatStructuredAuditActor(principal),
-    },
-  } as T
+  return { ...record, [field]: injectStructuredActor(record[field], principal) } as T
 }
 
 export function injectTextActor<T>(body: T, principal: AdminPrincipal | undefined): T {

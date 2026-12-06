@@ -4,14 +4,14 @@ defineRouteMeta({
   openAPI: {
     tags: ['差异决定'],
     summary: '追加替代或撤回差异决定',
-    description: '需要 API token；每次操作追加版本，保留旧原因。expectedCurrentId 是当前版本（包括撤回标记）的 ID，首次为 null。replace 必须给完整 decision；withdraw 必须省略 decision。历史复核请求仅支持匹配既有回执的重放。effectiveAt 是显式业务时点。',
+    description: '需要管理员会话或有业务写权限的 REST API 密钥，操作人由服务端记录；每次操作追加版本，保留旧原因。expectedCurrentId 是当前版本（包括撤回标记）的 ID，首次为 null。replace 必须给完整 decision；withdraw 必须省略 decision。历史复核请求仅支持匹配既有回执的重放。effectiveAt 是显式业务时点。',
     requestBody: {
       required: true,
       content: {
         'application/json': {
           schema: {
             type: 'object', additionalProperties: false,
-            required: ['enterpriseId','titleCode','direction','action','expectedCurrentId','idempotencyKey','actor','basis','ruleVersion','effectiveAt'],
+            required: ['enterpriseId','titleCode','direction','action','expectedCurrentId','idempotencyKey','basis','ruleVersion','effectiveAt'],
             properties: {
               enterpriseId: { type: 'integer', minimum: 1 },
               titleCode: { type: 'string', enum: ['little_giant','specialized_sme','innovative_sme'] },
@@ -59,7 +59,7 @@ defineRouteMeta({
     responses: {
       200: { description: '回执：versionId/currentId/previousId/action/recordedAt；相同幂等请求返回原回执（currentId 为当次结果）' },
       400: { description: '非法字段、缺元数据或状态组合错误' },
-      401: { description: '未配置 token、缺 token 或 token 不匹配' },
+      401: { description: '缺少有效的管理员会话或 REST API 密钥' },
       404: { description: '企业不存在' },
       409: { description: 'stale_version / idempotency_conflict / no_current_decision / stale_evidence' },
       422: { description: '证据不存在、归属/称号不符或旧登记时间需核对' },

@@ -1,8 +1,8 @@
 import { decisionRoute102 } from '../../../utils/decision-lifecycle-route'
 
-defineRouteMeta({ openAPI: { tags: ['差异决定'], summary: '提交来源版本绑定迁入资格', description: '仅 replace 且必须提供 currentQualification；需要 API token。预检绑定命令、规则、head、来源身份/内容/归属和事实修订；提交在 immediate 事务内重验。原 commands 保持历史语义。', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['command','planHash'], properties: { command: {
+defineRouteMeta({ openAPI: { tags: ['差异决定'], summary: '提交来源版本绑定迁入资格', description: '仅 replace 且必须提供 currentQualification；需要管理员会话或有业务写权限的 REST API 密钥，操作人由服务端记录。预检绑定命令、规则、head、来源身份/内容/归属和事实修订；提交在 immediate 事务内重验。原 commands 保持历史语义。', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['command','planHash'], properties: { command: {
             type: 'object', additionalProperties: false,
-            required: ['enterpriseId','titleCode','direction','action','expectedCurrentId','idempotencyKey','actor','basis','ruleVersion','effectiveAt','decision'],
+            required: ['enterpriseId','titleCode','direction','action','expectedCurrentId','idempotencyKey','basis','ruleVersion','effectiveAt','decision'],
             properties: {
               enterpriseId: { type: 'integer', minimum: 1 },
               titleCode: { type: 'string', enum: ['little_giant','specialized_sme','innovative_sme'] },

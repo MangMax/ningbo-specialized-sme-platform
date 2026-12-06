@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { matchRestRouteAuthPolicy } from '../../../layers/core/server/utils/rest-auth-policy'
 import {
-  injectNestedRequestStructuredActor,
+  injectNestedStructuredActor,
   injectStructuredActor,
   injectTextActor,
 } from '../../../layers/core/server/utils/auth-principal'
@@ -130,9 +130,9 @@ it('overrides spoofed client actor with trusted session or API key actor before 
     actor: { type: 'user', id: 'admin:u-alice' },
     basis: 'b',
   })
-  expect(injectNestedRequestStructuredActor(
+  expect(injectNestedStructuredActor(
     { request: { actor: { type: 'agent', id: 'spoofed' }, basis: 'b' }, planHash: 'abc' },
-    keyPrincipal,
+    'request', keyPrincipal,
   )).toEqual({
     request: { actor: { type: 'agent', id: 'admin:u-alice:key:k-123' }, basis: 'b' },
     planHash: 'abc',
