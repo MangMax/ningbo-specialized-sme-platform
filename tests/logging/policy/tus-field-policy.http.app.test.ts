@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, expect, it } from 'vitest'
 import pg from 'pg'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -165,7 +165,8 @@ it('real TUS policy keeps HTTP profile MCP transport and legacy PATCH independen
   const health = await call('/api/health')
   expect(health.status).toBe(200)
   expect(health.body).toEqual(initialHealth)
-  const kinds = await call('/api/jobs/kinds')
+  expect((await call('/api/jobs/kinds')).status).toBe(401)
+  const kinds = await call('/api/jobs/kinds', { headers: api })
   expect(kinds.status).toBe(200)
   let http: any
   await expect.poll(async () => {

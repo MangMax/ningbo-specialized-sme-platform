@@ -26,10 +26,7 @@ let sequence = 0
 const taskRequests = new Map<string, string>()
 const observations: Array<{ filter: string; rows: unknown[] }> = []
 async function call(path: string, method = 'GET', body?: unknown, authorized = true) {
-  const isLegacyJobMutation = path.startsWith('/api/jobs') && method !== 'GET'
-  const authHeaders = authorized
-    ? (isLegacyJobMutation ? { authorization: 'Bearer PRIVATE186_API_TOKEN' } : sessionHeaders)
-    : {}
+  const authHeaders = authorized ? sessionHeaders : {}
   const response = await fetch(origin + path, { method, headers: { ...authHeaders, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const text = await response.text()
   let value: any

@@ -56,7 +56,7 @@ async function waitLogs(filter: Record<string, string>, check: (events: any[]) =
 async function terminal(id: string, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    const response = await fetch(url('/api/jobs/' + id)); expect(response.status).toBe(200)
+    const response = await fetch(url('/api/jobs/' + id), { headers }); expect(response.status).toBe(200)
     const job = await json(response)
     if (['done', 'failed', 'cancelled'].includes(job.state)) return job
     await new Promise(resolve => setTimeout(resolve, 30))
@@ -196,10 +196,10 @@ it('distinguishes denied invalid missing and expired artifacts without publishin
     const response = await fetch(url(path), { headers: { authorization } })
     expect(response.status).toBe(401)
     const events = await waitLogs({ requestId: response.headers.get('x-request-id')! }, events => {
-      expect(events.filter(row => row.operation === 'export.artifact.download')).toHaveLength(1)
+      expect(events.filter(row => row.operation === 'http.request')).toHaveLength(1)
     })
-    const denied = events.find(row => row.operation === 'export.artifact.download')!
-    expect(denied).toMatchObject({ outcome: 'denied', errorCode: 'artifact_access_denied', statusCode: 401 })
+    const denied = events.find(row => row.operation === 'http.request')!
+    expect(denied).toMatchObject({ statusCode: 401 })
     expect(denied).not.toHaveProperty('taskId')
   }
   const invalid = await fetch(url('/api/job-artifacts/PRIVATE_EXPORT188_INVALID'), { headers })
@@ -226,8 +226,15 @@ it('distinguishes denied invalid missing and expired artifacts without publishin
 }, 45000)
 
 it('preserves rejected export requests and records semantic denials without query or body text', async () => {
+  const unauthSubmit = await fetch(url(endpoint), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientRequestId: privateText }) })
+  expect(unauthSubmit.status).toBe(401)
+  expect(unauthSubmit.headers.get('content-disposition')).toBeNull()
+  await waitLogs({ requestId: unauthSubmit.headers.get('x-request-id')! }, events => {
+    expect(events.filter(row => row.operation === 'http.request')).toContainEqual(expect.objectContaining({ statusCode: 401 }))
+    expect(JSON.stringify(events)).not.toContain(privateText)
+    expect(events.some(row => row.operation.endsWith('.publish'))).toBe(false)
+  })
   for (const [path, init, operation, status] of [
-    [endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientRequestId: privateText }) }, 'export.current.submission', 401],
     [endpoint, { method: 'POST', headers, body: JSON.stringify({ clientRequestId: privateText, titleCode: privateText }) }, 'export.current.submission', 400],
     ['/api/export?mode=comparison&q=' + privateText, { headers }, 'export.legacy.records.summary', 400],
     ['/api/roster/export?title=' + privateText, { headers }, 'export.legacy.enterprises.summary', 400],
@@ -275,7 +282,7 @@ it('cancels a running export through HTTP and removes its unpublished artifact',
   const { accepted } = await submit('188-running-cancel')
   // Submission starts the job immediately; the subprocess has a real startup
   // boundary before work can finish. Observe running before requesting cancel.
-  await expect.poll(async () => (await json(await fetch(url('/api/jobs/' + accepted.jobId)))).state).toBe('running')
+  await expect.poll(async () => (await json(await fetch(url('/api/jobs/' + accepted.jobId), { headers }))).state).toBe('running')
   const cancel = await fetch(url('/api/jobs/' + accepted.jobId), { method: 'DELETE', headers })
   expect(cancel.status).toBe(202)
   const job = await terminal(accepted.jobId); expect(job.state).toBe('cancelled')
