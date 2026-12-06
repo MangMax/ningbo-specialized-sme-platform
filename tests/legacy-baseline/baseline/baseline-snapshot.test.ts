@@ -1,10 +1,13 @@
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildBaselineSummary,
   evaluateLegacyExportRows,
   type FrozenLegacySnapshot,
 } from '../../../tools/legacy-baseline/baseline.ts'
-import { assertReadOnlySql } from '../../../tools/legacy-baseline/dbx-client.ts'
+import { assertReadOnlySql, DbxReadOnlyClient } from '../../../tools/legacy-baseline/dbx-client.ts'
 import { assertOffGitOutputPath } from '../../../tools/legacy-baseline/privacy-guard.ts'
 import { parseLegacyExportSql } from '../../../tools/legacy-baseline/sql-contract.ts'
 
@@ -146,5 +149,88 @@ describe('legacy baseline SQL contract and snapshot reproducibility', () => {
 
     expect(() => assertOffGitOutputPath('/repo/out/raw.json', '/repo')).toThrow()
     expect(() => assertOffGitOutputPath('/tmp/artifacts/raw.json', '/repo')).not.toThrow()
+  })
+
+  it('rejects ..reports prefix, symlinks into a git worktree, and other git worktrees', () => {
+    const tempBase = mkdtempSync(join(tmpdir(), 'legacy-guard-test-'))
+    try {
+      const repoDir = join(tempBase, 'repo')
+      const otherWorktree = join(tempBase, 'other-worktree')
+      const safeOutDir = join(tempBase, 'safe-out')
+      mkdirSync(join(repoDir, '.git'), { recursive: true })
+      mkdirSync(otherWorktree, { recursive: true })
+      // Linked git worktrees have a .git file pointing to the gitdir
+      writeFileSync(join(otherWorktree, '.git'), 'gitdir: /tmp/fake-gitdir\n', 'utf8')
+      mkdirSync(safeOutDir, { recursive: true })
+
+      const linkIntoRepo = join(safeOutDir, 'repo-link')
+      symlinkSync(repoDir, linkIntoRepo)
+
+      // 1. ..reports inside repo must be rejected
+      expect(() => assertOffGitOutputPath(join(repoDir, '..reports', 'raw.json'), repoDir)).toThrow()
+      // 2. symlink outside repo pointing into repo must be rejected
+      expect(() => assertOffGitOutputPath(join(linkIntoRepo, 'raw.json'), repoDir)).toThrow()
+      // 3. another git worktree must be rejected even though it is outside repoDir
+      expect(() => assertOffGitOutputPath(join(otherWorktree, 'raw.json'), repoDir)).toThrow()
+      // 4. genuinely off-git path must succeed
+      expect(() => assertOffGitOutputPath(join(safeOutDir, 'ok.json'), repoDir)).not.toThrow()
+    } finally {
+      rmSync(tempBase, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves multibyte UTF-8 characters split across stdout buffer chunks in DbxReadOnlyClient', async () => {
+    const tempBase = mkdtempSync(join(tmpdir(), 'legacy-dbx-utf8-'))
+    try {
+      const fakeBin = join(tempBase, 'fake-dbx.mjs')
+      // Emit a JSON-RPC response whose Chinese string is intentionally split mid-UTF-8-sequence across writes
+      writeFileSync(fakeBin, `#!/usr/bin/env node
+import readline from 'node:readline'
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const req = JSON.parse(line)
+  if (req.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: '2024-11-05' } }) + '\\n')
+    return
+  }
+  const text = '宁波市专精特新中小企业培育库测试字符串—研发费用（区间）'
+  const payload = Buffer.from(JSON.stringify({
+    jsonrpc: '2.0',
+    id: req.id,
+    result: {
+      structuredContent: {
+        result: {
+          columns: ['id', 'enterprise_name'],
+          column_types: ['int', 'varchar'],
+          rows: [[1, text]],
+          truncated: false,
+          has_more: false,
+        },
+      },
+    },
+  }) + '\\n', 'utf8')
+  // Split every 2 bytes to guarantee cutting 3-byte UTF-8 CJK characters across chunks
+  let offset = 0
+  const pump = () => {
+    if (offset >= payload.length) return
+    process.stdout.write(payload.subarray(offset, offset + 2))
+    offset += 2
+    setImmediate(pump)
+  }
+  pump()
+})
+`, { mode: 0o755 })
+
+      const client = new DbxReadOnlyClient({ binPath: fakeBin, connectionName: 'local', database: 'nb_zjtx' })
+      try {
+        const rows = await client.queryObjects<{ id: number, enterprise_name: string }>('SELECT 1')
+        expect(rows).toEqual([{ id: 1, enterprise_name: '宁波市专精特新中小企业培育库测试字符串—研发费用（区间）' }])
+        expect(rows[0]!.enterprise_name).not.toContain('\uFFFD')
+      } finally {
+        await client.close()
+      }
+    } finally {
+      rmSync(tempBase, { recursive: true, force: true })
+    }
   })
 })

@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 
 export interface DbxQueryResult {
   columns: string[]
@@ -37,6 +38,7 @@ export class DbxReadOnlyClient {
   private readonly connectionName: string
   private readonly database: string
   private proc: ChildProcessWithoutNullStreams | null = null
+  private stdoutDecoder = new StringDecoder('utf8')
   private buffer = ''
   private nextId = 1
   private readonly pending = new Map<number, { resolve: (v: any) => void, reject: (e: Error) => void }>()
@@ -47,30 +49,63 @@ export class DbxReadOnlyClient {
     this.database = options.database ?? 'nb_zjtx'
   }
 
+  private drainStdoutBuffer(flush = false): void {
+    if (flush) {
+      this.buffer += this.stdoutDecoder.end()
+    }
+    for (;;) {
+      const idx = this.buffer.indexOf('\n')
+      if (idx < 0) break
+      const line = this.buffer.slice(0, idx).trim()
+      this.buffer = this.buffer.slice(idx + 1)
+      this.handleStdoutLine(line)
+    }
+    if (flush) {
+      const tail = this.buffer.trim()
+      this.buffer = ''
+      if (tail) this.handleStdoutLine(tail)
+    }
+  }
+
+  private handleStdoutLine(line: string): void {
+    if (!line) return
+    let msg: any
+    try {
+      msg = JSON.parse(line)
+    } catch (err) {
+      const parseErr = new Error(`dbx-mcp returned malformed JSON line: ${err instanceof Error ? err.message : String(err)}`)
+      for (const [, entry] of this.pending) {
+        entry.reject(parseErr)
+      }
+      this.pending.clear()
+      return
+    }
+    if (msg.id && this.pending.has(msg.id)) {
+      const entry = this.pending.get(msg.id)!
+      this.pending.delete(msg.id)
+      if (msg.error) entry.reject(new Error(`dbx-mcp error: ${msg.error.message ?? JSON.stringify(msg.error)}`))
+      else entry.resolve(msg.result)
+    }
+  }
+
   async connect(): Promise<void> {
     if (this.proc) return
+    this.stdoutDecoder = new StringDecoder('utf8')
+    this.buffer = ''
     const proc = spawn(this.binPath, [], { stdio: ['pipe', 'pipe', 'pipe'] })
     this.proc = proc
 
     proc.stdout.on('data', (chunk: Buffer) => {
-      this.buffer += chunk.toString('utf8')
-      for (;;) {
-        const idx = this.buffer.indexOf('\n')
-        if (idx < 0) break
-        const line = this.buffer.slice(0, idx).trim()
-        this.buffer = this.buffer.slice(idx + 1)
-        if (!line) continue
-        const msg = JSON.parse(line)
-        if (msg.id && this.pending.has(msg.id)) {
-          const entry = this.pending.get(msg.id)!
-          this.pending.delete(msg.id)
-          if (msg.error) entry.reject(new Error(`dbx-mcp error: ${msg.error.message ?? JSON.stringify(msg.error)}`))
-          else entry.resolve(msg.result)
-        }
-      }
+      this.buffer += this.stdoutDecoder.write(chunk)
+      this.drainStdoutBuffer(false)
+    })
+
+    proc.stdout.on('end', () => {
+      this.drainStdoutBuffer(true)
     })
 
     proc.on('exit', (code) => {
+      this.drainStdoutBuffer(true)
       for (const [, entry] of this.pending) {
         entry.reject(new Error(`dbx-mcp exited unexpectedly with code ${code}`))
       }
