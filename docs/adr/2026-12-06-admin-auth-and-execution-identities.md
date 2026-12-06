@@ -256,7 +256,7 @@
 2. **现有两条重试路径均为原地重开（`reopenJob`），不新建后继任务行**：
    - `platform-query-batch`（`POST /api/task-center/:id/retry`、`POST /api/platform/batches/:batchId/retry`、MCP `retry_platform_batch`）：在事务中以原 `id` 调用 `reopenJob`（`platform-batch-query-postgres.ts:234`），复用原 `batchId`、`itemIds`、`result` 检查点与 `platform_batch_segment` 分段数据，返回原 `batchId`。
    - `difference-snapshot`（`POST /api/roster/difference-snapshots` `action='retry'`、MCP `difference_snapshot(action='retry')`）：校验原 `params.backup` 备份文件 SHA-256 与终态后，以原 `id` 调用 `reopenJob`（`difference-snapshot.ts:216`），复用原任务成功页断点与备份回执，返回原 `jobId`（该种类不实现 `taskCenter.retry`，故 `POST /api/task-center/:id/retry` 继续返回 `409`）。
-   - 因此，**本批不引入无消费者的 `retry_of_job_id` 列**，避免在同一行自指 `retry_of_job_id` 或覆盖首次发起人；改为在 `business.job` 上严格区分「首次发起人（不可变）」与「最近一次原地重试授权人（`last_reopened_by_id` / `last_reopened_via`）」，并在每次原地重试时同步向 `runtime_logs.log_events`（`source='task'`）写入关联原 `taskId`（及 `batchId`）的单次重试审计事件，完整保留每次重试历史。
+   - 因此，**本批不引入无消费者的 `retry_of_job_id` 列**，避免在同一行自指 `retry_of_job_id` 或覆盖首次发起人；改为在 `business.job` 上严格区分「首次发起人（不可变）」与「最近一次原地重试授权人（`last_reopened_by_id` / `last_reopened_via`）」，并在每次原地重试时同步向 `runtime_logs.log_events`（`source='task'`）写入关联原 `taskId`（及 `batchId`）的单次重试审计事件。任务表持久保存首次发起人与最近重试人。中间各次重试的可追溯范围取决于运行日志的过滤、写入和保留策略。
    - **与未来「新建后继任务行」路径的边界**：当前 7 类任务均无新建后继 `business.job` 行的重试实现；若后续批次（如第三批同步任务）确需采用「另建执行行」而非原地 `reopenJob`，须在对应立项中一并设计稳定业务批次号与执行号的映射、读回契约与并发重试去重，并另行提请新增 `retry_of_job_id` 列。
 
 | 触发路径 | `business.job` 归属列写入 | 获准任务来源 | Runner 实际执行主体 (`ctx.executionPrincipal`) | 领取/执行期复核与撤权策略 |

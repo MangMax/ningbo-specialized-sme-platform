@@ -16,6 +16,8 @@
 
 > **路由守卫分工**：`nuxt.config.ts` 的 `routeRules` 显式配置 `'/api/**': { auth: false }` 与 `'/mcp': { auth: false }`，避免 `@nuxtjs/better-auth` 的 `server/middleware/route-access.js` 先于业务守卫误拦 `/api/health`、`POST /api/logs/client` 及 API Key 请求；页面路由由 `app/middleware/auth.global.js` 保护，`/login` 设为 `only: 'guest'`。框架公开静态资产（`/_nuxt/**`、`/_fonts/**`、`/_ipx/**`、`/_scripts/assets/**`、`/api/_nuxt_icon/**`、`/favicon.svg`）保持匿名可读；开发态辅助路径（`/__nuxt_devtools__/**`、`/__better-auth-devtools`、`GET /api/_better-auth/config`、`/__nuxt_vite_node__/**`、`/_openapi.json`、`/_scalar`）仅开发态可用（核查 `nuxt/package/dist/module.mjs:485-520`：`/__better-auth-devtools` 与 `GET /api/_better-auth/config` 仅在 `NODE_ENV !== 'production' && nuxt.options.dev && !clientOnly` 时注册；`/api/_better-auth/{sessions,users,accounts}` 另需 `hasHubDb`，本项目未启用 NuxtHub DB 故均不注册；生产构建中 `/_openapi.json` 与 `/_scalar` 由 `openapi-prod-guard` 返回 `404`）。
 
+浏览器认证响应在服务端按端点投影。登录、改密及会话查询的 JSON 仅返回界面所需的公开字段，排除会话 token，保留上游各条 Set-Cookie 响应头及其属性。#948 直接核验原始 HTTP 响应，并以 Cookie 完成登录后读取、会话续期和改密后的读取，验证旧会话撤销。
+
 | 入口 | 类型 | 身份来源 | 管理员允许动作 | 匿名 / 越权预期 | 定时服务主体 | 落地票 |
 |---|---|---|---|---|---|---|
 | `POST /api/auth/sign-in/email` | Better Auth | 公开（邮箱+密码） | 登录前经 `databaseHooks.session.create.before` 校验 `role='admin' && !banned`，通过后写入 `business.auth_session`（走独立 `usePostgresAuthDb()`，只读部署可登录） | 允许提交凭据；错密/非 admin/封禁拒绝，不签发会话且不泄露账号存在性 | 禁止 | `#948` |
@@ -164,6 +166,8 @@
 ## 3. 后台任务与定时任务执行矩阵（`#952`）
 
 > 通用 HTTP 提交（`POST /api/jobs` 等）禁止 `clientRequestId` 以 `schedule:` 开头（返回 `400`），保留 `schedule:` 命名空间专供 `dispatchScheduledJob()`；`createPostgresJob` 底层入口强制写入不可变的 `initiated_by_*`（同时覆盖 `stageJob` 与 `difference-snapshot.ts:234` 直接调用）；`server/scheduling/scheduled-jobs.ts` 的 `lastScheduledRun` 改为按 `initiated_by_type='service' AND initiated_via='nitro_schedule'` 筛选。现有两条重试路径（`platform-query-batch` 与 `difference-snapshot`）均通过 `reopenJob` **原地重开原任务行**，保持 `initiated_by_*` 不变、更新 `last_reopened_by_{id,via}` 并在 `runtime_logs.log_events`（`source='task'`）记录单次重试动作审计（故本批不增 `retry_of_job_id` 列）。**【用户已确认决策】**：撤销单把 API Key 后立即拒绝其新请求（`401`），已受理排队任务按原计划执行且管理员仍可按需取消；Runner 领前复核有效授权账号（`last_reopened_by_id ?? initiated_by_id`），账号已封禁则阻止执行（`initiator_revoked`）；未获新授权的历史全 `NULL` 行显式拒绝执行（`initiator_unknown`）。Worker 运行日志在 `LogEvent.actor` 中以受控投影 `{ type: 'job_worker', id: 'worker:<kind>', via: 'job_runner', initiatedByType, initiatedById, reopenedById? }` + 顶层 `taskId` 落库。任务取消保留 `initiated_by_*`/`last_reopened_by_*` 不变并另记取消审计。只读部署（`NUXT_DB_READONLY=1`）保留 `access.authorized`/`access.writable` 双判据。
+
+#952 在进程重启时覆盖旧任务先进入 `recoverPostgresJobs` 的路径，检查身份缺失的任务在恢复与后续领取阶段均未执行受保护的业务操作。只读部署以授权身份实际发送差异快照 POST，分别验证 read 可读取既有结果，create 和 retry 被拒绝且任务记录保持原状。
 
 | 任务种类 (`kind`) | 所属模块 | 计划声明 (`schedule`) | 新建 / 原地重试归属 | 定时自动触发归属 | Runner 实际执行主体 (`ctx.executionPrincipal` / 日志投影) | 取消 / 重试 / 产物下载权限 |
 |---|---|---|---|---|---|---|
