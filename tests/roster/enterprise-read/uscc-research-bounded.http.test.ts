@@ -46,7 +46,7 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   observeDriver()
   db = usePostgresDirectoryDb()
-  server = await startPostgresImportHttp(dir, token, postgres.url)
+  server = await startPostgresImportHttp(dir, token)
   const client = createReviewedPostgresImportClient({ baseUrl: server.baseUrl, token }, db)
   const result = await client.commit({ idempotencyKey: 'synthetic-131-targets', sourceKind: 'announcement', sourceIdentity: 'synthetic/131', payload: {
     announcement: { sourceDocument: { source: 'jxj', title: 'Synthetic announcement' }, records: [

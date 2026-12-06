@@ -1,3 +1,4 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { supplementPostgresAnnouncement } from '../../../layers/sme-roster/server/utils/announcement-supplement-postgres'
 import { reviewPostgresFixtureRows } from '../imports/fixtures/reviewed-announcement-postgres'
 import { completeInProcessPostgresIntake } from '../imports/fixtures/in-process-intake-postgres'
@@ -49,8 +50,8 @@ async function fixture() {
     ALTER TABLE source_document ALTER COLUMN id RESTART WITH 2;
     ALTER TABLE stored_file ALTER COLUMN id RESTART WITH 2;
   `)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-r1', filesDir }))
-  const server = createServer(toNodeListener(createApp().use(router)))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir }))
+  const server = createServer(toNodeListener(createApp().use(await fixtureRestAuth('synthetic-r1')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   closes.push(() => new Promise<void>(resolve => server.close(() => resolve())))
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Expected owned TCP listener')

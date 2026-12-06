@@ -15,8 +15,6 @@ import * as schema from '../fixtures/postgres-tables'
  * 以及**出处能不能回到文件 / 附件 / 序号**。业务口径已经在
  * `tests/first-recognition.test.ts`(纯函数)与 `tests/roster-recognitions.test.ts`
  * (读模型)里测过,这一层不重复,只保证 HTTP 面没把参数弄丢、没把口径改掉。
- *
- * 读接口**不鉴权**(与既有分法一致),所以用例里也不带 token。
  */
 
 const dir = mkdtempSync(join(tmpdir(), 'spztx-recognitions-api-'))

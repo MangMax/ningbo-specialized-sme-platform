@@ -7,10 +7,8 @@ import pg from 'pg'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { minimalPdf } from '../../support/minimal-pdf'
-import { registerFixtureAdmin } from '../../support/admin-auth'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
-import { createStandaloneBetterAuth } from '../../../layers/core/server/utils/auth-options'
-import restAuth from '../../../layers/core/server/middleware/00-rest-auth'
 
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
@@ -30,7 +28,6 @@ beforeAll(async () => {
   const client = new pg.Client({ connectionString: postgres.url })
   await client.connect()
   try {
-    await registerFixtureAdmin(client, token)
     await client.query(`
       SET search_path TO business,public;
       INSERT INTO enterprise(id,name,name_norm,district) VALUES
@@ -52,13 +49,11 @@ beforeAll(async () => {
 
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', url)
   vi.stubEnv('NUXT_DB_READONLY', '0')
-  const auth = createStandaloneBetterAuth({ secret: 'synthetic-evidence-pages-signing-secret' })
-  vi.stubGlobal('ensureServerAuth', () => auth)
   vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: folder }))
   const pages = (await import('../../../layers/sme-roster/server/api/roster/evidence/pages.post')).default
   const evidence = (await import('../../../layers/sme-roster/server/api/roster/evidence/[id].get')).default
   const audit = (await import('../../../layers/sme-roster/server/api/roster/evidence/[id]/audit.get')).default
-  request = toWebHandler(createApp().use(restAuth).use(createRouter()
+  request = toWebHandler(createApp().use(await fixtureRestAuth(token)).use(createRouter()
     .post('/api/roster/evidence/pages', pages)
     .get('/api/roster/evidence/:id', evidence)
     .get('/api/roster/evidence/:id/audit', audit)))

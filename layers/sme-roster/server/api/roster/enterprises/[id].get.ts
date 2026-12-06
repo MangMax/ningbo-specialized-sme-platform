@@ -13,8 +13,6 @@ import { readPostgresRosterEnterpriseDetail } from '../../../../lib/roster/enter
  *  - `evidence` —— 出处(文件/附件/序号/**页码**,RL-10 的跳转依据);
  *  - `differences` —— 每项的**当前**解释(旧解释不丢,只是不在这里);
  *  - `platform` —— 平台查询与**全部**关系(一个统代的多条关联一条不折叠)。
- *
- * 读接口不鉴权。
  */
 defineRouteMeta({
   openAPI: {

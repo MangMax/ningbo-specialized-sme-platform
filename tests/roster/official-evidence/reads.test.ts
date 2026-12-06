@@ -1,3 +1,4 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { capturedTool } from '../../support/mcp-definition'
 import { reviewPostgresFixtureRows } from '../imports/fixtures/reviewed-announcement-postgres'
 import { supplementPostgresAnnouncement } from '../../../layers/sme-roster/server/utils/announcement-supplement-postgres'
@@ -69,7 +70,7 @@ async function fixture() {
   }
   current.filesDir = filesDir
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-c-api', mcpToken: 'synthetic-c-mcp', filesDir }))
-  const server = createServer(toNodeListener(createApp().use(router)))
+  const server = createServer(toNodeListener(createApp().use(await fixtureRestAuth('synthetic-c-api')).use(router)))
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0,'127.0.0.1',resolve) })
   closes.push(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())))
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Owned TCP listener absent')
@@ -134,11 +135,11 @@ it('reads 2021 old and 2024 new published names independently through exact publ
   expect(latestSchema.parse(newer.body).official.row).toMatchObject({nameRaw:'2024新名',listNo:2})
   expect(eventSchema.parse((await f.http(`/api/roster/events/${ids[0]!.record_event_id}?official=latest`)).body).official.rows).toMatchObject([{nameRaw:' 2021旧名\u0000🙂 '}])
 })
-it('keeps legacy anonymous reads unchanged and rejects sensitive opt-in before any database read',async()=>{
+it('returns the default view to administrators and rejects anonymous evidence reads before querying business records',async()=>{
   const f=await fixture();await f.commit(f.announcement([f.record('Canonical',2021)]),'legacy');const id=(await f.evidenceIds())[0]!.id
-  const original=await f.http('/api/roster/evidence/'+id,undefined,null);expect(original.status).toBe(200);expect(original.body).not.toHaveProperty('official')
+  const original=await f.http('/api/roster/evidence/'+id);expect(original.status).toBe(200);expect(original.body).not.toHaveProperty('official')
   const observer=observeDriver()
-  for(const path of [`/api/roster/evidence/${id}?official=latest`,`/api/roster/events/1?official=latest`,'/api/roster/import/receipts/items?projection=snapshot&source=private_batch&batchId=1&itemIndex=0&oldRecordId=1']){const r=await f.http(path,undefined,null);expect(r.status).toBe(401);expect(r.body).toMatchObject({error:{code:'unauthorized'}})}
+  for(const path of [`/api/roster/evidence/${id}`,`/api/roster/evidence/${id}?official=latest`,`/api/roster/events/1?official=latest`,'/api/roster/import/receipts/items?projection=snapshot&source=private_batch&batchId=1&itemIndex=0&oldRecordId=1']){const r=await f.http(path,undefined,null);expect(r.status).toBe(401);expect(r.body).toMatchObject({error:{code:'unauthorized'}})}
   observer.restore();expect(observer.results).toEqual([])
   const legacy=await f.http(`/api/roster/evidence/${id}?official=latest`);expect(latestSchema.parse(legacy.body).official).toMatchObject({availability:'unknown_legacy',row:null})
   expect(eventSchema.parse((await f.http('/api/roster/events/1?official=latest')).body).official).toMatchObject({rows:[],uncaptured:'unknown_legacy'})
@@ -404,12 +405,10 @@ it('checks redaction expansion against the final full envelope budget',async()=>
   await f.editBatch(s.batchId, items => { items[s.index].detail.lineage.recordsFolded[0].fromRecordSnapshot.nameRaw = 'x' })
   const url='/api/roster/import/receipts/items?projection=snapshot&'+s.selector
   const baseline=await f.http(url),required=Buffer.byteLength(JSON.stringify(baseline.body))
-  vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'x',mcpToken:'synthetic-c-mcp',filesDir:current.filesDir}))
-  try {
-    const observer=observeDriver(),r=await f.http(url+'&maxBytes='+required,undefined,'x');observer.restore()
-    expect(observer.results.filter(mergeProjection)[0]!.result).toMatchObject({octet_length:required,availability:'available',case:expect.any(String)})
-    expect(r.status).toBe(413);expect(r.body).toMatchObject({error:{code:'response_limit',requiredBytes:required+9}})
-  } finally {vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'synthetic-c-api',mcpToken:'synthetic-c-mcp',filesDir:current.filesDir}))}
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: current.filesDir, ocrToken: 'x' }))
+  const observer=observeDriver(),r=await f.http(url+'&maxBytes='+required);observer.restore()
+  expect(observer.results.filter(mergeProjection)[0]!.result).toMatchObject({octet_length:required,availability:'available',case:expect.any(String)})
+  expect(r.status).toBe(413);expect(r.body).toMatchObject({error:{code:'response_limit',requiredBytes:required+9}})
 })
 
 it('validates raw MCP opt-in arguments before SDK stripping and retains old anonymous exact reads',async()=>{
@@ -425,15 +424,16 @@ it('validates raw MCP opt-in arguments before SDK stripping and retains old anon
   expect(officialEvidenceRpcError(body('list_roster_import_items',{projection:'eventIds',source:'private_batch',batchId:1,itemIndex:0,oldRecordId:1,cursor:'not-base64'}),true)).toBeNull()
   // Shape validation precedes SQL; the exact bound cursor is checked by the domain reader.
 })
-it('closes sensitive HTTP reads when the token is unconfigured without changing legacy public reads',async()=>{
-  const f=await fixture();await f.commit(f.announcement([f.record('Canonical',2021)]),'legacy')
-  vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'',mcpToken:'',filesDir:current.filesDir}))
-  try {
-    const observer=observeDriver()
-    const r=await f.http('/api/roster/evidence/1?official=latest');expect(r.status).toBe(401)
-    observer.restore();expect(observer.results).toEqual([])
-    expect((await f.http('/api/roster/evidence/1?legacyIgnored=1',undefined,null)).status).toBe(200)
-  } finally {vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'synthetic-c-api',mcpToken:'synthetic-c-mcp',filesDir:current.filesDir}))}
+it('rejects a revoked key for both default and official evidence reads', async () => {
+  const f = await fixture()
+  await f.commit(f.announcement([f.record('Canonical', 2021)]), 'legacy')
+  expect(await f.query('UPDATE business.auth_api_key SET enabled = false WHERE enabled RETURNING id')).toHaveLength(1)
+  const observer = observeDriver()
+  for (const path of ['/api/roster/evidence/1?official=latest', '/api/roster/evidence/1?legacyIgnored=1']) {
+    expect((await f.http(path)).status).toBe(401)
+  }
+  observer.restore()
+  expect(observer.results.map(row => row.sql).join(' ')).not.toMatch(/\b(record_evidence|record_event|official_evidence_row_revision)\b/i)
 })
 
 it('returns not retained for a missing event array despite the live moved events remaining available',async()=>{
@@ -456,13 +456,11 @@ it('projects only the fixed eight snapshot fields even when the selected histori
 it('applies the official event redactor once and enforces its final UTF8 envelope budget',async()=>{
   const f=await fixture();await f.commit(f.announcement([f.record('Canonical',2021,f.row('REDACTED'))]),'redaction-once')
   const eventId=(await f.evidenceIds())[0]!.record_event_id,url=`/api/roster/events/${eventId}?official=latest`
-  vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'REDACTED',mcpToken:'synthetic-c-mcp',filesDir:current.filesDir}))
-  try {
-    const first=await f.http(url,undefined,'REDACTED');expect(first.status).toBe(200)
-    const official=z.object({official:z.unknown()}).parse(first.body).official,required=Buffer.byteLength(JSON.stringify(official))
-    const small=await f.http(url+'&maxBytes='+(required-1),undefined,'REDACTED')
-    expect(official).toMatchObject({rows:[{nameRaw:'[REDACTED]'}]});expect(small.status).toBe(413);expect(small.body).toMatchObject({error:{code:'response_limit'}})
-  } finally {vi.stubGlobal('useRuntimeConfig',()=>({apiToken:'synthetic-c-api',mcpToken:'synthetic-c-mcp',filesDir:current.filesDir}))}
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: current.filesDir, ocrToken: 'REDACTED' }))
+  const first=await f.http(url);expect(first.status).toBe(200)
+  const official=z.object({official:z.unknown()}).parse(first.body).official,required=Buffer.byteLength(JSON.stringify(official))
+  const small=await f.http(url+'&maxBytes='+(required-1))
+  expect(official).toMatchObject({rows:[{nameRaw:'[REDACTED]'}]});expect(small.status).toBe(413);expect(small.body).toMatchObject({error:{code:'response_limit'}})
 })
 
 // Compile the route's actual literal metadata with the installed SDK's Ajv 8 provider.

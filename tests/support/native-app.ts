@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import { registerFixtureAdmin, SYNTHETIC_ADMIN_EMAIL, SYNTHETIC_ADMIN_PASSWORD } from './admin-auth'
+import { registerFixtureAdmin, signInFixtureAdmin } from './admin-auth'
 import { postgresRuntimeFixture } from './postgres-fixture.mjs'
 import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from './owned-process.mjs'
 
@@ -115,26 +115,6 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
     return { response, bytes: Buffer.from(await response.arrayBuffer()) }
   }
 
-  async function signInAdmin() {
-    const res = await fetch(url('/api/auth/sign-in/email'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: baseUrl },
-      body: JSON.stringify({ email: SYNTHETIC_ADMIN_EMAIL, password: SYNTHETIC_ADMIN_PASSWORD }),
-    })
-    if (res.status !== 200) throw new Error(`Fixture admin sign-in failed: HTTP ${res.status}`)
-    const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
-    const cookie = setCookies.map(c => c.split(';', 1)[0]!).join('; ')
-    return {
-      cookie,
-      headers: {
-        cookie,
-        origin: baseUrl,
-        'sec-fetch-site': 'same-origin',
-        'content-type': 'application/json',
-      },
-    }
-  }
-
   return {
     get processId() { return processId },
     get output() { return output },
@@ -148,7 +128,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       return postgres.psql(caseDatabase ? ['-d', caseDatabase, ...args] : args)
     },
     get exportsDir() { return exportsDir() },
-    headers, url, request, prepare, start, terminal, download, signInAdmin,
+    headers, url, request, prepare, start, terminal, download, signInAdmin: () => signInFixtureAdmin(baseUrl),
     async resetBusiness() {
       await stopRuntime(true)
       generation++

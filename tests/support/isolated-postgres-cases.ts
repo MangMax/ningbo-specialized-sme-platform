@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, vi } from 'vitest'
 import { closePostgresDirectoryDb } from '../../db/postgresql/client'
+import { closePostgresAuthDb } from '../../db/postgresql/auth-client'
 import { postgresRuntimeFixture } from './postgres-fixture.mjs'
 
 /** Each case gets an independent database cloned from the migrated empty schema. */
@@ -21,7 +22,7 @@ export function useIsolatedPostgresCases() {
   }, 60_000)
   afterEach(async () => {
     try {
-      try { await closePostgresDirectoryDb() }
+      try { await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()]) }
       finally { await pool?.end() }
     } finally {
       try { if (database) server?.psql(['-c', 'DROP DATABASE IF EXISTS ' + database]) }

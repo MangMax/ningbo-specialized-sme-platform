@@ -55,7 +55,7 @@ beforeAll(async () => {
   const [before] = await db.insert(record).values({ enterpriseId: existing, source: 'jxj', titleCode: 'specialized_sme', nameRaw: name }).returning()
   const [award] = await db.insert(recordEvent).values({ recordId: before!.id, eventType: 'award', year: 2022, decidedYear: 2022 }).returning()
   await db.insert(recordEvidence).values({ recordEventId: award!.id, sourceFile: 'synthetic/announcement.pdf', listNo: 74, page: 74 })
-  server = await startPostgresImportHttp(dir, token, postgres.url)
+  server = await startPostgresImportHttp(dir, token)
 }, 60_000)
 
 afterAll(async () => {

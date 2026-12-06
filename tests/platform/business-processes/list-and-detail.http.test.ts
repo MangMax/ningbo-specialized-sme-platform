@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import assert from 'node:assert/strict'
 import { closeApplicationLogging } from '../../../layers/core/lib/logging'
 import { eq, and } from 'drizzle-orm'
@@ -51,7 +53,7 @@ async function post(path: string, body: unknown) {
   return { http: response.status, ...(await response.json() as any) }
 }
 async function get(path: string) {
-  const response = await fetch(base + path)
+  const response = await fetch(base + path, { headers: { authorization: `Bearer ${token}` } })
   return { http: response.status, ...(await response.json() as any) }
 }
 async function addTitleScopes(queryKey: string, queriedAt: string, values: string[]) {
@@ -76,7 +78,7 @@ beforeAll(async () => {
     .post('/api/roster/import/commit', importRoute)
     .get('/api/platform/business-processes', listRoute)
     .get('/api/platform/business-processes/:recordId', detailRoute)
-  server = createServer(toNodeListener(createApp().use(router)))
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(token)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }, 60000)
@@ -84,7 +86,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await stopJobs()
   await closeApplicationLogging()
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()

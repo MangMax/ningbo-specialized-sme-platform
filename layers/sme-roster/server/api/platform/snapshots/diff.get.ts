@@ -7,7 +7,6 @@ import { handlePostgresPlatformSnapshotRequest } from '../../../utils/platform-s
  * `from` = 旧批号,`to` = 新批号;两批必须同称号(拿中小表比创新型表只会全是增删,
  * 没有意义)。每处差异都带源行号 `sourceRowNo`,可回溯到导出的物理行。
  *
- * 这是 §7.7 快照读接口的**增量**补充(契约 §7.7 已收录),只读、不鉴权。
  * 逻辑在 `layers/sme-roster/server/utils/platform-snapshots-http.ts`(不 import h3,可被真实 HTTP 回放测试驱动)。
  */
 defineRouteMeta({

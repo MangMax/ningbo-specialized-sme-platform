@@ -19,7 +19,7 @@ import { parseRosterDifferenceQuery } from '../../utils/roster-read-query'
  * 旧解释不丢,只是不再出现在这里(契约 §1.5)。
  *
  * queryCoverage / currentDecision / explanationValidity / assessment 是独立增量字段，
- * 不再从旧 status 判断实际查询覆盖。读接口不鉴权，no-store。
+ * 不再从旧 status 判断实际查询覆盖。
  */
 defineRouteMeta({
   openAPI: {

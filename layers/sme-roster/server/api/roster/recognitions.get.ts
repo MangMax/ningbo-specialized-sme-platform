@@ -20,8 +20,6 @@ import { withEnterpriseReadSignal } from '../../../../core/server/utils/enterpri
  * 每行带 `firstEventId` 与 `evidence`(文件 / 附件 / 序号 / 页,一条不折叠),
  * 以及 `status` / `pendingReason`:仅当数据库里现存 award 缺有效年份或首次出处时标待确认。
  * 正式历史名单完整入库由独立清理验收负责,本接口不推断未入库事件。
- *
- * 读接口不鉴权(与既有分法一致:读不鉴权,写/任务鉴权)。
  */
 defineRouteMeta({
   openAPI: {

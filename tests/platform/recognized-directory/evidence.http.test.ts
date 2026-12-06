@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { isMcpWriteTool } from '../../../server/mcp-access-policy'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -30,6 +32,8 @@ let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 const USCC = '913300000000000004'
 const time = '2025-02-03T01:02:03.000Z'
 const token = 'synthetic-recognized-import-token'
+const authHeaders = { authorization: `Bearer ${token}` }
+const get = (path: string) => fetch(baseUrl + path, { headers: authHeaders })
 let server: ReturnType<typeof createServer>
 let baseUrl: string
 let client: ReturnType<typeof reviewedClient>
@@ -84,7 +88,7 @@ beforeAll(async () => {
         return { ok: true, status: 200, text: async () => JSON.stringify({ zrarData: { grid: { businessGrid: { page, pageSize: 1, maxCount: count, maxPage: count, pageSet } } } }) }
       } },
     })))
-  server = createServer(h3.toNodeListener(h3.createApp().use(routes)))
+  server = createServer(h3.toNodeListener(h3.createApp().use(await fixtureRestAuth(token)).use(routes)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
   client = reviewedClient()
@@ -94,7 +98,7 @@ afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   await stopJobs()
   await closeApplicationLogging()
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -143,11 +147,11 @@ it('authenticated archive import preserves three-title pages, every same-code ro
   expect(unauthorized.status).toBe(401)
   const preflight = await client.preflight(req as never)
   expect(preflight.preflight.conflicts).toEqual([])
-  expect((await fetch(`${baseUrl}/api/platform/queries`)).ok).toBe(true)
-  expect((await (await fetch(`${baseUrl}/api/platform/queries`)).json()).total).toBe(0)
+  expect((await get(`/api/platform/queries`)).ok).toBe(true)
+  expect((await (await get(`/api/platform/queries`)).json()).total).toBe(0)
   const saved = await client.commit(req as never)
   expect(saved.status).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&queryKey=${USCC}`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&queryKey=${USCC}`)).json()
   expect(read.total).toBe(1)
   expect(read.rows[0].query).toMatchObject({ interface: 'recognized_list', queriedAt: time, relationCount: 4, collectionEvidence: coverage(archive()) })
   expect(read.rows[0].relations.map((r: any) => [r.sequenceNo, r.sourceRdjb, r.sourcePage])).toEqual([[1, '1', 1], [2, '1', 2], [3, '2', 1], [4, '3', 1]])
@@ -179,7 +183,7 @@ it('rejects missing provenance, false complete/zero claims, wrong source, row ma
     const committed = await client.commit(req as never)
     expect(committed.status).toBe('failed')
   }
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list`)).json()
   expect(read.total).toBe(1)
 })
 
@@ -207,11 +211,11 @@ it('archives complete zero, partial, login failure and not queried separately, w
     expect((await client.preflight(req)).preflight.conflicts).toEqual([])
     expect((await client.commit(req)).status).toBe('committed')
   }
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&titleCode=little_giant&uscc=${USCC}&pageSize=2`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&titleCode=little_giant&uscc=${USCC}&pageSize=2`)).json()
   expect(read.total).toBe(5)
   expect(read.rows).toHaveLength(2)
   expect(read.counts).toEqual({ success: 1, no_record: 1, partial: 1, failed: 1, not_queried: 1 })
-  const zeroRead = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&status=no_record`)).json()
+  const zeroRead = await (await get(`/api/platform/queries?interface=recognized_list&status=no_record`)).json()
   expect(zeroRead.rows[0].query.collectionEvidence).toEqual(coverage(zero))
   expect(zeroRead.rows[0].relations).toEqual([])
   const bad = request(structuredClone(partial), 'partial-as-zero')
@@ -232,7 +236,7 @@ it('same natural identity replays idempotently, conflicting archive cannot mutat
     }] },
   }
   expect((await client.commit(reference)).status).toBe('committed')
-  const before = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list`)).json()
+  const before = await (await get(`/api/platform/queries?interface=recognized_list`)).json()
   const conflicting = request(archive(), 'changed-archive')
   conflicting.payload.platformQueries[0]!.collectionEvidence.effectiveConditions.whpc = '3'
   expect((await client.preflight(conflicting as never)).preflight.conflicts.length).toBeGreaterThan(0)
@@ -245,7 +249,7 @@ it('same natural identity replays idempotently, conflicting archive cannot mutat
       FOR EACH ROW EXECUTE FUNCTION business.reject_synthetic_observation()`)
   try { expect((await client.commit(request(failed, 'rollback') as never)).status).toBe('failed') }
   finally { await db.execute(sql`DROP TRIGGER synthetic_import_failure ON business.platform_business_observation`) }
-  const after = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list`)).json()
+  const after = await (await get(`/api/platform/queries?interface=recognized_list`)).json()
   expect(after).toEqual(before)
 })
 
@@ -256,7 +260,7 @@ it('keeps capture history separate from current enterprise evidence across REST 
   } } })
   expect(seed.status, JSON.stringify(seed)).toBe('committed')
   const enterpriseId = seed.items.find(i => i.kind === 'record_event')!.detail!.enterpriseId as number
-  const before = await (await fetch(baseUrl + '/api/roster/enterprises/' + enterpriseId)).json()
+  const before = await (await get('/api/roster/enterprises/' + enterpriseId)).json()
   const evidence = archive(); evidence.queriedAt = '2025-07-01T00:00:00Z'; evidence.completedAt = '2025-07-01T00:01:00Z'
   const req = { ...request(evidence, 'mcp-archive'), payload: { platformQueries: [recognizedResultToImport(evidence)] } }
   const save = (await import('../../../layers/sme-roster/server/mcp/tools/save_roster_batch')).default as any
@@ -267,12 +271,12 @@ it('keeps capture history separate from current enterprise evidence across REST 
   expect(committed.status).toBe('committed')
   const history = (await import('../../../layers/sme-roster/server/mcp/tools/list_platform_queries')).default as any
   const input = { interface: 'recognized_list', uscc: USCC, titleCode: 'little_giant', page: 1, pageSize: 10 }
-  const rest = await (await fetch(`${baseUrl}/api/platform/queries?${new URLSearchParams(Object.entries(input).map(([k,v]) => [k,String(v)]))}`)).json()
+  const rest = await (await get(`/api/platform/queries?${new URLSearchParams(Object.entries(input).map(([k,v]) => [k,String(v)]))}`)).json()
   expect(await history.handler(input)).toEqual(rest)
   const detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_enterprise_detail')).default as any
   const after = JSON.parse(await detailTool.handler({ enterpriseId }))
   expect(after.platform.queries.find((q: any) => q.queriedAt === evidence.queriedAt).collectionEvidence).toEqual(coverage(evidence))
-  const allHistory = await (await fetch(`${baseUrl}/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
+  const allHistory = await (await get(`/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
   const archivedIds = allHistory.rows.flatMap((q: any) => q.relations.map((r: any) => r.id))
   const currentIds = after.platform.relations.map((r: any) => r.id)
   expect(currentIds.sort((a: number, b: number) => a - b)).toEqual(archivedIds.sort((a: number, b: number) => a - b))
@@ -294,7 +298,7 @@ it('keeps capture history separate from current enterprise evidence across REST 
   const legacy = { ...request(evidence, 'legacy-same-id'), payload: { platformQueries: [{ interface: 'business_list' as const, queryKey: USCC, rdjb: '1', queriedAt: evidence.queriedAt, status: 'success' as const, rawResponse: JSON.stringify(evidence.rows), relations: [{ sequenceNo: 1, relationKey: evidence.rows[0]!.id, usccRaw: USCC, nameRaw: '合成企业', rawFields: evidence.rows[0]! }] }] } }
   const legacySaved = await client.commit(legacy)
   expect(legacySaved.status, JSON.stringify(legacySaved)).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?enterpriseId=${enterpriseId}`)).json()
+  const read = await (await get(`/api/platform/queries?enterpriseId=${enterpriseId}`)).json()
   expect(read.rows.flatMap((q: any) => q.relations).filter((r: any) => r.relationKey === 'same-1')).toHaveLength(3)
   expect(new Set(read.rows.map((q: any) => q.query.interface))).toEqual(new Set(['business_list', 'recognized_list']))
 }, 20_000)
@@ -309,7 +313,7 @@ it('explicit same-batch difference references resolve real query and row IDs whi
   expect((await client.preflight(req)).preflight.conflicts).toEqual([])
   const commit = await client.commit(req)
   expect(commit.status).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&queryKey=${USCC}&pageSize=50`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&queryKey=${USCC}&pageSize=50`)).json()
   const row = read.rows.find((r: any) => r.query.queriedAt === evidence.queriedAt)
   const decision = commit.items.find(i => i.kind === 'difference')!.detail!
   expect(decision).toMatchObject({ evidenceQueryId: row.query.id, evidenceRelationId: row.relations[3].id })
@@ -324,7 +328,7 @@ it('explicit same-batch difference references resolve real query and row IDs whi
 }, 20_000)
 
 it('synthetic paginated public live result transfers explicitly to PostgreSQL without a second upstream query', async () => {
-  const liveResponse = await fetch(`${baseUrl}/api/platform/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'queryBusList', uscc: USCC, pageSize: 1 }) })
+  const liveResponse = await fetch(`${baseUrl}/api/platform/query`, { method: 'POST', headers: { ...authHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ source: 'queryBusList', uscc: USCC, pageSize: 1 }) })
   const result = await liveResponse.json() as PlatformLiveQueryResult
   expect(result).toMatchObject({ status: 'success', completeness: 'complete', fetchedCount: 4, declaredTotal: 4 })
   expect(result.pages.map(p => [p.rdjb, p.page, p.maxPage])).toEqual([['1', 1, 2], ['1', 2, 2], ['2', 1, 1], ['3', 1, 1]])
@@ -332,7 +336,7 @@ it('synthetic paginated public live result transfers explicitly to PostgreSQL wi
   const req = { ...request(result, 'live-transfer'), payload: { platformQueries: [recognizedResultToImport(result)] } }
   expect((await client.preflight(req)).preflight.conflicts).toEqual([])
   expect((await client.commit(req)).status).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&pageSize=1`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&pageSize=1`)).json()
   expect(read.rows[0].query.collectionEvidence).toEqual(coverage(result))
   expect(read.rows[0].relations).toHaveLength(4)
   expect(new Set(read.rows[0].relations.map((r: any) => r.relationKey))).toEqual(new Set(['shared-live-id']))
@@ -348,11 +352,11 @@ it('single-title name candidates remain unmatched and a completed continuation s
   const req = { ...request(candidate, 'single-name-candidate'), payload: { platformQueries: [recognizedResultToImport(candidate)] } }
   expect((await client.preflight(req)).preflight.conflicts).toEqual([])
   expect((await client.commit(req)).status).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&titleCode=specialized_sme&queryKey=${encodeURIComponent('name:合成主档')}`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&titleCode=specialized_sme&queryKey=${encodeURIComponent('name:合成主档')}`)).json()
   expect(read.total).toBe(1)
   expect(read.rows[0].query).toMatchObject({ titleCode: 'specialized_sme', rdjb: '2' })
   expect(read.rows[0].relations[0]).toMatchObject({ enterpriseId: null, matchBasis: 'none', verificationStatus: 'pending' })
-  expect((await (await fetch(`${baseUrl}/api/platform/queries?queryKey=${encodeURIComponent('name:合成主档')}&titleCode=little_giant`)).json()).total).toBe(0)
+  expect((await (await get(`/api/platform/queries?queryKey=${encodeURIComponent('name:合成主档')}&titleCode=little_giant`)).json()).total).toBe(0)
   const continuation = archive()
   continuation.queriedAt = '2025-09-02T00:00:00Z'; continuation.completedAt = '2025-09-02T00:01:00Z'
   continuation.titleScope.rdjb = ['1']; continuation.rows = [continuation.rows[0]!]; continuation.fetchedCount = 1; continuation.declaredTotal = 2; continuation.fullRange = false
@@ -360,7 +364,7 @@ it('single-title name candidates remain unmatched and a completed continuation s
   const next = { ...request(continuation, 'continuation'), payload: { platformQueries: [recognizedResultToImport(continuation)] } }
   expect(next.payload.platformQueries[0]!.status).toBe('partial')
   expect((await client.commit(next)).status).toBe('committed')
-  const history = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&status=partial`)).json()
+  const history = await (await get(`/api/platform/queries?interface=recognized_list&status=partial`)).json()
   expect(history.rows.find((r: any) => r.query.queriedAt === continuation.queriedAt).query.collectionEvidence).toEqual(coverage(continuation))
 })
 
@@ -378,7 +382,7 @@ it.each(['query-ref', 'row-ref', 'query-id', 'row-id'] as const)('rejects contra
   let refs: Record<string, unknown> = kind === 'query-ref' ? { evidenceQueryRef: ref } : { evidenceRelationRef: { ...ref, sequenceNo: 4 } }
   if (kind.endsWith('-id')) {
     expect((await client.commit({ ...request(evidence, `subject-archive-${kind}`), payload: { platformQueries: [query] } })).status).toBe('committed')
-    const history = await (await fetch(`${baseUrl}/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
+    const history = await (await get(`/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
     const stored = history.rows.find((row: any) => row.query.queriedAt === evidence.queriedAt)
     refs = kind === 'query-id' ? { evidenceQueryId: stored.query.id } : { evidenceRelationId: stored.relations[3].id }
   }
@@ -388,13 +392,13 @@ it.each(['query-ref', 'row-ref', 'query-id', 'row-id'] as const)('rejects contra
   }] } }
   const preflight = (await import('../../../layers/sme-roster/server/mcp/tools/preflight_roster_batch')).default as any
   const save = (await import('../../../layers/sme-roster/server/mcp/tools/save_roster_batch')).default as any
-  const beforeFailure = await (await fetch(`${baseUrl}/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
+  const beforeFailure = await (await get(`/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()
   const restPreflight = await client.preflight(req as never)
   expect(restPreflight.preflight.conflicts).toContainEqual(expect.objectContaining({ error: expect.objectContaining({ code: 'evidence_subject_mismatch' }) }))
   expect(await preflight.handler(req)).toEqual(restPreflight)
   expect((await client.commit(req as never)).status).toBe('failed')
   expect((await save.handler(req)).status).toBe('failed')
-  expect(await (await fetch(`${baseUrl}/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()).toEqual(beforeFailure)
+  expect(await (await get(`/api/platform/queries?queryKey=${USCC}&pageSize=100`)).json()).toEqual(beforeFailure)
   // A missing code is different from a contradictory one: the existing exact-name master may still resolve valid evidence.
   delete (req.payload.differences[0] as any).uscc
   req.idempotencyKey = `valid-name-fallback-${kind}`
@@ -412,7 +416,7 @@ it.each(['uscc', 'name'] as const)('archive-before-master %s query preserves eve
   evidence.rows = evidence.rows.map(row => ({ ...row, id: subject + '-' + row.id, tyshxydm: subject === 'uscc' ? code : '', qymc: name }))
   const imported = await client.commit({ ...request(evidence, `before-master-archive-${subject}`), payload: { platformQueries: [recognizedResultToImport(evidence)] } })
   expect(imported.status).toBe('committed')
-  const readHistory = async () => (await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&queryKey=${encodeURIComponent(queryKey)}`)).json()).rows[0]
+  const readHistory = async () => (await (await get(`/api/platform/queries?interface=recognized_list&queryKey=${encodeURIComponent(queryKey)}`)).json()).rows[0]
   const archived = await readHistory()
   expect(archived.relations).toHaveLength(4)
   for (const row of archived.relations) expect(row).toMatchObject({ enterpriseId: null, matchBasis: 'none', verificationStatus: 'pending' })
@@ -421,7 +425,7 @@ it.each(['uscc', 'name'] as const)('archive-before-master %s query preserves eve
   } } })
   expect(seed.status).toBe('committed')
   const enterpriseId = seed.items.find(i => i.kind === 'record_event')!.detail!.enterpriseId as number
-  const detail = await (await fetch(`${baseUrl}/api/roster/enterprises/${enterpriseId}`)).json()
+  const detail = await (await get(`/api/roster/enterprises/${enterpriseId}`)).json()
   const detailTool = (await import('../../../layers/sme-roster/server/mcp/tools/get_enterprise_detail')).default as any
   assertEnterpriseDetailSnapshotEqual(JSON.parse(await detailTool.handler({ enterpriseId })), detail)
   expect(detail.platform.queries.map((q: any) => q.id)).toEqual([archived.query.id])
@@ -440,7 +444,7 @@ it('imports a complete title-wide recognized archive through public preflight an
   const preflight = await client.preflight(req as never)
   expect(preflight.preflight.conflicts).toEqual([])
   expect((await client.commit(req as never)).status).toBe('committed')
-  const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&queryKey=synthetic-title-wide-archive`)).json()
+  const read = await (await get(`/api/platform/queries?interface=recognized_list&queryKey=synthetic-title-wide-archive`)).json()
   expect(read.total).toBe(1)
   expect(read.rows[0].query.collectionEvidence).toEqual(coverage(evidence))
   expect(read.rows[0].relations[0]).toMatchObject({ sequenceNo: 1, sourceRdjb: '2', sourcePage: 1, relationKey: evidence.rows[0]!.id })
@@ -464,7 +468,7 @@ it('preserves title-wide zero and partial archives through public import', async
     const req = { ...request(evidence, `title-wide-state-${index}`), payload: { platformQueries: [item] } }
     expect((await client.preflight(req)).preflight.conflicts).toEqual([])
     expect((await client.commit(req)).status).toBe('committed')
-    const read = await (await fetch(`${baseUrl}/api/platform/queries?interface=recognized_list&queryKey=${encodeURIComponent(item.queryKey)}`)).json()
+    const read = await (await get(`/api/platform/queries?interface=recognized_list&queryKey=${encodeURIComponent(item.queryKey)}`)).json()
     expect(read.rows.find((row: any) => row.query.queriedAt === evidence.queriedAt).query.collectionEvidence).toEqual(coverage(evidence))
   }
 })

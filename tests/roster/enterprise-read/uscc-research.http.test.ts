@@ -42,7 +42,7 @@ beforeAll(async () => {
   ]).returning({ id: enterprise.id })
   ;[targetId, availableId, holderId] = targets.map(row => row.id) as [number, number, number]
   await db.insert(record).values({ enterpriseId: targetId, source: 'jxj', titleCode: 'specialized_sme', district: '镇海区' })
-  server = await startPostgresImportHttp(dir, TOKEN, postgres.url)
+  server = await startPostgresImportHttp(dir, TOKEN)
   client = createRosterImportClient({ baseUrl: server.baseUrl, token: TOKEN })
 }, 60_000)
 

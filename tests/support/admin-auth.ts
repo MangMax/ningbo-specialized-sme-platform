@@ -35,3 +35,14 @@ export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: 
     [SYNTHETIC_KEY_ID, token.slice(0, 6), SYNTHETIC_ADMIN_ID, keyHash, permissions],
   )
 }
+
+export async function signInFixtureAdmin(baseUrl: string) {
+  const response = await fetch(baseUrl + '/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: baseUrl },
+    body: JSON.stringify({ email: SYNTHETIC_ADMIN_EMAIL, password: SYNTHETIC_ADMIN_PASSWORD }),
+  })
+  if (!response.ok) throw new Error(`Fixture admin sign-in failed: HTTP ${response.status}`)
+  const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+  return { cookie, headers: { cookie, origin: baseUrl, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }
+}

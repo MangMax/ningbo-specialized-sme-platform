@@ -8,7 +8,7 @@ import type { PlatformQueryFilter } from '../../../lib/platform/read'
 /**
  * 平台查询历史保留工信部三个来源的查询记录和提取后的业务事实。
  *
- * 读接口**不鉴权**(与既有分法一致:读不鉴权,写/任务鉴权)。含 partial 的状态原样带出,
+ * 含 partial 的状态原样带出,
  * 由页面各自呈现 —— 读侧不把 `failed` 说成 `no_record`。
  */
 defineRouteMeta({

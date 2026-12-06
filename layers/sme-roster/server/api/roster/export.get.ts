@@ -17,8 +17,6 @@ import { usePostgresRosterDb } from '../../utils/postgres-roster-db'
  * (页面只显示一页,导出的是当前筛选下的全部企业)。多称号企业在「称号」列里用
  * 「、」列出全部称号,不会拆成多行;`首行` 同时给出企业数与「企业 × 称号」数,
  * 免得把前者误读成后者。
- *
- * 读接口不鉴权。
  */
 defineRouteMeta({
   openAPI: {

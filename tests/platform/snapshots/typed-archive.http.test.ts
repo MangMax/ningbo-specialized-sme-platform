@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { extendRosterImportOpenApi, type RosterImportOpenApiDocument } from '../../../layers/sme-roster/server/modules/sme-roster/roster-import-openapi'
 import { createServer } from 'node:http'
 
@@ -70,7 +72,7 @@ beforeAll(async () => {
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
   router.post('/api/platform/batches', createPlatformBatchRoute('submit'))
   router.all('/mcp', fixtureMcpEndpoint(tools, token))
-  server = createServer(toNodeListener(createApp().use(router)))
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(token)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   vi.stubGlobal('fetch', async (url: any, init: any) => {
@@ -83,7 +85,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await stopJobs(); await client?.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.restoreAllMocks()
   vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true })
@@ -313,7 +315,7 @@ it('typed apply_list archive feeds the declaration projection without rewriting 
   expect(saved.status).toBe('committed')
   const stored = await readSaved(saved)
   expect(stored.row.relations[0]).toMatchObject({ relationKey: typedRow.id, nameRaw: typedRow.qymc, sourcePage: 1 })
-  const response = await nativeFetch(`${base}/api/platform/declarations?platformKey=SQ-DECL-TYPED`)
+  const response = await nativeFetch(`${base}/api/platform/declarations?platformKey=SQ-DECL-TYPED`, { headers: { authorization: `Bearer ${token}` } })
   const listed: any = await response.json()
   expect(response.status, JSON.stringify(listed)).toBe(200)
   expect(listed.rows).toHaveLength(1)

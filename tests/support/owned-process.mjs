@@ -67,9 +67,9 @@ export async function reserveLoopbackPort(requestedPort = 0) {
 
 /**
  * @param {string} url
- * @param {{ timeoutMs?: number, child?: import('node:child_process').ChildProcess }} [options]
+ * @param {{ timeoutMs?: number, child?: import('node:child_process').ChildProcess, headers?: HeadersInit }} [options]
  */
-export async function waitForHttp(url, { timeoutMs = 60_000, child } = {}) {
+export async function waitForHttp(url, { timeoutMs = 60_000, child, headers } = {}) {
   const deadline = Date.now() + timeoutMs
   let lastError
   while (Date.now() < deadline) {
@@ -77,7 +77,7 @@ export async function waitForHttp(url, { timeoutMs = 60_000, child } = {}) {
       throw new Error(`Service child exited before ${url} became ready (exit=${child.exitCode}, signal=${child.signalCode})`)
     }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) })
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(2_000) })
       if (response.ok) {
         if (child && !childIsRunning(child)) {
           throw new Error(`Service child exited while confirming ${url}`)
