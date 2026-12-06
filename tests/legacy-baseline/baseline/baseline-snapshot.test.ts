@@ -162,9 +162,38 @@ describe('legacy baseline SQL contract and snapshot reproducibility', () => {
 
     const revMatch = compareSnapshotsForRevisionMatch(snapA, snapA)
     expect(revMatch.consistent).toBe(true)
+    expect(revMatch.schemaDiff.digestMatch).toBe(true)
+    expect(revMatch.schemaDiff.changedColumnCount).toBe(0)
     const revDrift = compareSnapshotsForRevisionMatch(snapA, snapB)
     expect(revDrift.consistent).toBe(false)
     expect(revDrift.tableDiffs.enterprise_zjtx_summary?.changedRows).toBe(1)
+
+    // Schema-only mutation (e.g. county isNullable YES -> NO) MUST fail revision verification (#943)
+    const snapSchemaDrift = structuredClone(snapA)
+    snapSchemaDrift.schemaColumns[1]!.isNullable = 'NO'
+    const revSchemaDrift = compareSnapshotsForRevisionMatch(snapA, snapSchemaDrift)
+    expect(revSchemaDrift.consistent).toBe(false)
+    expect(revSchemaDrift.schemaDiff.digestMatch).toBe(false)
+    expect(revSchemaDrift.schemaDiff.changedColumnCount).toBe(1)
+    expect(revSchemaDrift.schemaDiff.changedColumns).toEqual([
+      {
+        tableName: 'enterprise_zjtx_summary',
+        columnName: 'county',
+        kind: 'changed',
+        changedFields: ['isNullable'],
+      },
+    ])
+
+    // Reordering schemaColumns without semantic change must remain consistent
+    const snapSchemaReordered = structuredClone(snapA)
+    snapSchemaReordered.schemaColumns.reverse()
+    const revSchemaReordered = compareSnapshotsForRevisionMatch(snapA, snapSchemaReordered)
+    expect(revSchemaReordered.consistent).toBe(true)
+    expect(revSchemaReordered.schemaDiff.digestMatch).toBe(true)
+
+    // Evaluating an SQL contract with an arbitrary expression must fail explicitly rather than fabricating nulls
+    const exprContract = parseLegacyExportSql('SELECT 1 AS `复核列`, ezs.county AS `区县` FROM enterprise_zjtx_summary AS ezs')
+    expect(() => evaluateLegacyExportRows(snapA, exprContract, { includeEciExpansion: false })).toThrow(/Unsupported SQL expression/)
   })
 
   it('executes real SQL reference queries with keyset pagination and preserves top-level WHERE clauses', async () => {

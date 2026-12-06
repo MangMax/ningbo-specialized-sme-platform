@@ -136,6 +136,92 @@ export interface ReconcileOptions {
 }
 
 const MISSING_CELL = Symbol('MISSING_CELL')
+const EXACT_JSON_NUMBER_BRAND = Symbol('EXACT_JSON_NUMBER')
+
+export interface ExactJsonNumber {
+  readonly [EXACT_JSON_NUMBER_BRAND]: true
+  readonly raw: string
+  readonly numericValue: number
+}
+
+export function createExactJsonNumber(raw: string, numericValue = Number(raw)): ExactJsonNumber {
+  return {
+    [EXACT_JSON_NUMBER_BRAND]: true,
+    raw,
+    numericValue,
+  }
+}
+
+export function isExactJsonNumber(val: unknown): val is ExactJsonNumber {
+  return typeof val === 'object' && val !== null && EXACT_JSON_NUMBER_BRAND in val
+}
+
+type JsonReviverWithContext = (this: unknown, key: string, value: unknown, context?: { source?: string }) => unknown
+const parseJsonWithSource = JSON.parse as (text: string, reviver?: JsonReviverWithContext) => unknown
+
+function exactNumberReviver(_key: string, value: unknown, context?: { source?: string }): unknown {
+  if (typeof value === 'number') {
+    if (!context || typeof context.source !== 'string') {
+      throw new Error('JSON.parse reviver context.source is unavailable; cannot preserve exact numeric literals')
+    }
+    return createExactJsonNumber(context.source, value)
+  }
+  return value
+}
+
+function unwrapNumericField(val: unknown): number | null | undefined {
+  if (val === undefined || val === null) return val
+  if (isExactJsonNumber(val)) return val.numericValue
+  return typeof val === 'number' ? val : Number(val)
+}
+
+function normalizeParsedDatasetRow(rawRow: unknown): ExportTableDataset['rows'][number] {
+  if (!rawRow || typeof rawRow !== 'object') {
+    throw new Error('Dataset row must be a JSON object')
+  }
+  const row = rawRow as Record<string, unknown>
+  if (typeof row.enterpriseKey !== 'string' || !row.cells || typeof row.cells !== 'object' || Array.isArray(row.cells)) {
+    throw new Error('Dataset row must contain string enterpriseKey and object cells')
+  }
+  const normalized: ExportTableDataset['rows'][number] = {
+    enterpriseKey: row.enterpriseKey,
+    cells: row.cells as Record<string, unknown>,
+  }
+  if (row.rowId !== undefined) normalized.rowId = String(row.rowId)
+  if (row.ezsId !== undefined) {
+    const ezs = unwrapNumericField(row.ezsId)
+    if (ezs !== undefined && ezs !== null) normalized.ezsId = ezs
+  }
+  if (row.eciId !== undefined) {
+    normalized.eciId = unwrapNumericField(row.eciId) ?? null
+  }
+  return normalized
+}
+
+export function parseExportDatasetJson(raw: string, label = 'dataset'): ExportTableDataset {
+  const parsed = parseJsonWithSource(raw, exactNumberReviver) as { headers?: unknown, rows?: unknown }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.headers) || !Array.isArray(parsed.rows)) {
+    throw new Error(`${label} JSON must contain { headers, rows }`)
+  }
+  return {
+    headers: parsed.headers.map(h => String(h)),
+    rows: parsed.rows.map(r => normalizeParsedDatasetRow(r)),
+  }
+}
+
+export function parseExportDatasetNdjson(raw: string, label = 'dataset'): ExportTableDataset {
+  const lines = raw.split(/\r?\n/).filter(l => l.trim().length > 0)
+  if (lines.length === 0) throw new Error(`${label} NDJSON is empty`)
+  const first = JSON.parse(lines[0]!) as { __meta?: boolean, headers?: unknown }
+  if (!first.__meta || !Array.isArray(first.headers)) {
+    throw new Error(`${label} NDJSON missing header metadata line`)
+  }
+  const rows = lines.slice(1).map(l => normalizeParsedDatasetRow(parseJsonWithSource(l, exactNumberReviver)))
+  return {
+    headers: first.headers.map(h => String(h)),
+    rows,
+  }
+}
 
 function buildDefaultHeaderValueKinds(): Map<string, FieldValueKind> {
   const map = new Map<string, FieldValueKind>()
@@ -151,11 +237,36 @@ function hashKey(key: string): string {
   return sha256Hex(key).slice(0, 12)
 }
 
+function logicalTypeOf(val: unknown): string {
+  if (isExactJsonNumber(val)) return 'number'
+  return typeof val
+}
+
+function rawTextOf(val: unknown): string {
+  if (isExactJsonNumber(val)) return val.raw
+  return String(val)
+}
+
 function valueTypeTag(val: unknown): string {
   if (val === MISSING_CELL) return 'missing_field'
   if (val === null || val === undefined) return 'null'
+  if (isExactJsonNumber(val)) return 'number'
   if (typeof val === 'string' && val === '') return 'empty_string'
   return typeof val
+}
+
+function serializeCellForHash(val: unknown): string {
+  if (val === MISSING_CELL) return '__MISSING_FIELD__'
+  if (isExactJsonNumber(val)) return val.raw
+  return JSON.stringify(val)
+}
+
+function unwrapCellForDetail(val: unknown): unknown {
+  if (val === MISSING_CELL) return undefined
+  if (isExactJsonNumber(val)) {
+    return String(val.numericValue) === val.raw ? val.numericValue : val.raw
+  }
+  return val
 }
 
 interface ExactDecimal {
@@ -163,39 +274,36 @@ interface ExactDecimal {
   scale: number
 }
 
+function parseExactDecimalString(rawInput: string): ExactDecimal | null {
+  const raw = rawInput.trim()
+  if (raw === '') return null
+  const sciMatch = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(raw)
+  if (!sciMatch) return null
+  const sign = sciMatch[1] === '-' ? '-' : ''
+  const intPart = sciMatch[2] ?? '0'
+  const fracPart = sciMatch[3] ?? sciMatch[4] ?? ''
+  const exp = sciMatch[5] !== undefined ? Number(sciMatch[5]) : 0
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 10000) return null
+  const digits = `${intPart}${fracPart}`
+  const scale = fracPart.length - exp
+  if (scale >= 0) {
+    return { scaled: BigInt(`${sign}${digits}`), scale }
+  }
+  return { scaled: BigInt(`${sign}${digits}${'0'.repeat(-scale)}`), scale: 0 }
+}
+
 function parseExactDecimal(val: unknown): ExactDecimal | null {
-  let raw: string
+  if (isExactJsonNumber(val)) {
+    return parseExactDecimalString(val.raw)
+  }
   if (typeof val === 'number') {
     if (!Number.isFinite(val)) return null
-    raw = String(val)
-    if (raw.includes('e') || raw.includes('E')) {
-      // Expand scientific notation for finite JS numbers
-      const [mantissa, expStr] = raw.toLowerCase().split('e')
-      const exp = Number(expStr)
-      const sign = mantissa!.startsWith('-') ? '-' : ''
-      const unsigned = mantissa!.replace(/^[+-]/, '')
-      const [intPart = '0', fracPart = ''] = unsigned.split('.')
-      const digits = `${intPart}${fracPart}`
-      const scale = fracPart.length - exp
-      if (scale >= 0) {
-        return { scaled: BigInt(`${sign}${digits}`), scale }
-      }
-      return { scaled: BigInt(`${sign}${digits}${'0'.repeat(-scale)}`), scale: 0 }
-    }
-  } else if (typeof val === 'string') {
-    raw = val.trim()
-  } else {
-    return null
+    return parseExactDecimalString(String(val))
   }
-  if (raw === '' || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) return null
-  const sign = raw.startsWith('-') ? '-' : ''
-  const unsigned = raw.replace(/^[+-]/, '')
-  const [intPart = '', fracPart = ''] = unsigned.split('.')
-  const digits = `${intPart || '0'}${fracPart}`
-  return {
-    scaled: BigInt(`${sign}${digits}`),
-    scale: fracPart.length,
+  if (typeof val === 'string') {
+    return parseExactDecimalString(val)
   }
+  return null
 }
 
 function exactDecimalAbsDiffWithinTolerance(
@@ -237,9 +345,9 @@ export function compareCellValues(
   }
 
   if (valueKind === 'interval') {
-    if (typeof baselineVal !== typeof candidateVal) return 'type_mismatch'
-    const bStr = String(baselineVal).trim()
-    const cStr = String(candidateVal).trim()
+    if (logicalTypeOf(baselineVal) !== logicalTypeOf(candidateVal)) return 'type_mismatch'
+    const bStr = rawTextOf(baselineVal).trim()
+    const cStr = rawTextOf(candidateVal).trim()
     return bStr === cStr ? null : 'interval_mismatch'
   }
 
@@ -249,10 +357,10 @@ export function compareCellValues(
     const tolDec = parseExactDecimal(numericTolerance) ?? { scaled: 0n, scale: 0 }
     if (bDec !== null && cDec !== null) {
       if (exactDecimalAbsDiffWithinTolerance(bDec, cDec, tolDec)) {
-        if (typeof baselineVal !== typeof candidateVal) {
+        if (logicalTypeOf(baselineVal) !== logicalTypeOf(candidateVal)) {
           return 'numeric_format_only_diff'
         }
-        return String(baselineVal).trim() === String(candidateVal).trim() ? null : 'numeric_format_only_diff'
+        return rawTextOf(baselineVal).trim() === rawTextOf(candidateVal).trim() ? null : 'numeric_format_only_diff'
       }
       return 'numeric_value_mismatch'
     }
@@ -261,12 +369,12 @@ export function compareCellValues(
     }
   }
 
-  if (typeof baselineVal !== typeof candidateVal) {
+  if (logicalTypeOf(baselineVal) !== logicalTypeOf(candidateVal)) {
     return 'type_mismatch'
   }
 
-  const bStr = String(baselineVal)
-  const cStr = String(candidateVal)
+  const bStr = rawTextOf(baselineVal)
+  const cStr = rawTextOf(candidateVal)
   return bStr === cStr ? null : 'value_mismatch'
 }
 
@@ -524,8 +632,8 @@ export function reconcileExportDatasets(
         diffCountsByKind[kind] += 1
         diffCountsByHeader[header] = (diffCountsByHeader[header] ?? 0) + 1
 
-        const bSerialized = bVal === MISSING_CELL ? '__MISSING_FIELD__' : JSON.stringify(bVal)
-        const cSerialized = cVal === MISSING_CELL ? '__MISSING_FIELD__' : JSON.stringify(cVal)
+        const bSerialized = serializeCellForHash(bVal)
+        const cSerialized = serializeCellForHash(cVal)
 
         detailedDiffs.push({
           enterpriseKey: key,
@@ -538,8 +646,8 @@ export function reconcileExportDatasets(
           candidateType: valueTypeTag(cVal),
           baselineValueHash: sha256Hex(bSerialized).slice(0, 12),
           candidateValueHash: sha256Hex(cSerialized).slice(0, 12),
-          baselineValue: bVal === MISSING_CELL ? undefined : bVal,
-          candidateValue: cVal === MISSING_CELL ? undefined : cVal,
+          baselineValue: unwrapCellForDetail(bVal),
+          candidateValue: unwrapCellForDetail(cVal),
         })
       }
     }

@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { auditFieldCatalog } from '../../../tools/legacy-baseline/field-audit.ts'
 import {
@@ -7,6 +12,8 @@ import {
   resolveStatisticalWindow,
 } from '../../../tools/legacy-baseline/field-catalog.ts'
 import { parseLegacyExportSql } from '../../../tools/legacy-baseline/sql-contract.ts'
+
+const CLI_PATH = resolve(fileURLToPath(new URL('../../../tools/legacy-baseline/cli.ts', import.meta.url)))
 
 describe('147 physical field catalog and schema/export audit (#945)', () => {
   it('uniquely covers all 147 physical columns with 2023-2027 window for statisticalYear 2026', () => {
@@ -51,7 +58,9 @@ describe('147 physical field catalog and schema/export audit (#945)', () => {
       ordinalPosition: f.ordinal,
       columnName: f.sourceColumn,
       columnType: f.sourceColumn === 'investment_project' ? 'varchar(255)' : f.sourceType,
-      isNullable: 'YES',
+      isNullable: f.sourceColumn === 'county'
+        ? 'NO'
+        : (f.nullability === 'not_null' ? 'NO' : 'YES'),
       columnDefault: null,
       columnComment: '',
     })).filter(c => c.columnName !== 'recommended_batch')
@@ -77,6 +86,7 @@ describe('147 physical field catalog and schema/export audit (#945)', () => {
     expect(report.schemaComparisonPerformed).toBe(true)
     expect(report.schemaDrifts).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceColumn: 'investment_project', kind: 'type_mismatch' }),
+      expect.objectContaining({ sourceColumn: 'county', kind: 'nullability_mismatch' }),
       expect.objectContaining({ sourceColumn: 'recommended_batch', kind: 'missing_in_snapshot' }),
       expect.objectContaining({ sourceColumn: 'unexpected_col', kind: 'extra_in_snapshot' }),
     ]))
@@ -127,5 +137,84 @@ describe('147 physical field catalog and schema/export audit (#945)', () => {
     `)
     const swapReport = auditFieldCatalog({ sqlContract: swappedSql, statisticalYear: 2026 })
     expect(swapReport.exportDrifts.some(d => d.reason === 'order_mismatch')).toBe(true)
+  })
+
+  it('flags SQL expressions, missing summary table in snapshot schema, and nullability drifts (#945)', () => {
+    // 1. Arbitrary SQL expression in outer SELECT must never be silently skipped
+    const exprSql = parseLegacyExportSql(`
+      SELECT
+        1 AS \`复核列\`,
+        COALESCE(ezs.county, '') AS \`区县\`,
+        ezs.region AS \`乡镇街道\`
+      FROM enterprise_zjtx_summary AS ezs
+      LEFT JOIN enterprise_mentoring AS em
+        ON em.id = (SELECT em2.id AS \`子查询列\` FROM enterprise_mentoring AS em2 LIMIT 1)
+    `)
+    expect(exprSql.activeColumns.length).toBe(3)
+    expect(exprSql.activeColumns[0]).toMatchObject({ sourceExpr: '1', headerAlias: '复核列', isExpression: true })
+    expect(exprSql.activeColumns[1]).toMatchObject({ sourceExpr: "COALESCE(ezs.county, '')", headerAlias: '区县', isExpression: true })
+    // Subquery SELECT must not leak into outer projection
+    expect(exprSql.activeHeaders).not.toContain('子查询列')
+
+    const exprReport = auditFieldCatalog({ sqlContract: exprSql, statisticalYear: 2026 })
+    expect(exprReport.actualActiveExportColumnCount).toBe(3)
+    expect(exprReport.exportDrifts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceExpr: '1', headerAlias: '复核列', reason: 'unmapped_sql_expression' }),
+      expect.objectContaining({ sourceExpr: "COALESCE(ezs.county, '')", headerAlias: '区县', reason: 'unmapped_sql_expression' }),
+      expect.objectContaining({ sourceExpr: 'ezs.county', reason: 'missing_expected_column' }),
+    ]))
+
+    // 2. Snapshot schema missing enterprise_zjtx_summary entirely must fail with 147 missing_in_snapshot drifts
+    const missingTableReport = auditFieldCatalog({
+      schemaColumns: [
+        { tableName: 'enterprise_mentoring', ordinalPosition: 1, columnName: 'id', columnType: 'int', isNullable: 'NO', columnDefault: null, columnComment: '' },
+      ],
+      statisticalYear: 2026,
+    })
+    expect(missingTableReport.schemaComparisonPerformed).toBe(true)
+    expect(missingTableReport.schemaDrifts.length).toBe(147)
+    expect(missingTableReport.schemaDrifts.every(d => d.kind === 'missing_in_snapshot')).toBe(true)
+
+    // 3. CLI exits non-zero on missing table, nullability drift, and SQL expression
+    const tempDir = mkdtempSync(join(tmpdir(), 'legacy-field-audit-cli-'))
+    try {
+      const missingSnap = join(tempDir, 'table-missing.json')
+      const nullableSnap = join(tempDir, 'nullable.json')
+      const exprSqlPath = join(tempDir, 'expr.sql')
+
+      writeFileSync(missingSnap, JSON.stringify({
+        schemaColumns: [{ tableName: 'enterprise_mentoring', ordinalPosition: 1, columnName: 'id', columnType: 'int', isNullable: 'NO', columnDefault: null, columnComment: '' }],
+      }), 'utf8')
+
+      const nullableSchema = LEGACY_147_FIELD_CATALOG.map(f => ({
+        tableName: 'enterprise_zjtx_summary',
+        ordinalPosition: f.ordinal,
+        columnName: f.sourceColumn,
+        columnType: f.sourceType,
+        isNullable: f.sourceColumn === 'county' ? 'NO' : (f.nullability === 'not_null' ? 'NO' : 'YES'),
+        columnDefault: null,
+        columnComment: '',
+      }))
+      writeFileSync(nullableSnap, JSON.stringify({ schemaColumns: nullableSchema }), 'utf8')
+      writeFileSync(exprSqlPath, 'SELECT 1 AS `复核列`, ezs.county AS `区县` FROM enterprise_zjtx_summary AS ezs\n', 'utf8')
+
+      const runMissing = spawnSync('node', [CLI_PATH, 'field-audit', '--snapshot', missingSnap], { encoding: 'utf8' })
+      expect(runMissing.status).toBe(1)
+      expect(JSON.parse(runMissing.stdout).schemaDrifts.length).toBe(147)
+
+      const runNullable = spawnSync('node', [CLI_PATH, 'field-audit', '--snapshot', nullableSnap], { encoding: 'utf8' })
+      expect(runNullable.status).toBe(1)
+      expect(JSON.parse(runNullable.stdout).schemaDrifts).toEqual([
+        expect.objectContaining({ sourceColumn: 'county', kind: 'nullability_mismatch' }),
+      ])
+
+      const runExpr = spawnSync('node', [CLI_PATH, 'field-audit', '--sql-file', exprSqlPath], { encoding: 'utf8' })
+      expect(runExpr.status).toBe(1)
+      expect(JSON.parse(runExpr.stdout).exportDrifts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sourceExpr: '1', headerAlias: '复核列', reason: 'unmapped_sql_expression' }),
+      ]))
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

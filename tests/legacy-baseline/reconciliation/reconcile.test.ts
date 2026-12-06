@@ -397,4 +397,94 @@ describe('one-enterprise-per-row, latest-mentoring, and cell-level reconciliatio
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('preserves exact numeric literals across JSON and NDJSON inputs in default, strict, and mixed string/number modes (#946)', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'legacy-exact-json-num-'))
+    try {
+      const runCli = (...args: string[]) =>
+        spawnSync('node', [CLI_PATH, ...args], { encoding: 'utf8' })
+
+      const keysPath = join(tempDir, 'keys.json')
+      writeFileSync(keysPath, JSON.stringify(['A']), 'utf8')
+
+      const writeJsonCase = (name: string, header: string, rawCellLiteral: string): string => {
+        const p = join(tempDir, `${name}.json`)
+        writeFileSync(p, `{"headers":[${JSON.stringify(header)}],"rows":[{"enterpriseKey":"A","rowId":"1:1","cells":{${JSON.stringify(header)}:${rawCellLiteral}}}]}\n`, 'utf8')
+        return p
+      }
+      const writeNdjsonCase = (name: string, header: string, rawCellLiteral: string): string => {
+        const p = join(tempDir, `${name}.ndjson`)
+        writeFileSync(
+          p,
+          `{"__meta":true,"headers":[${JSON.stringify(header)}]}\n{"enterpriseKey":"A","rowId":"1:1","cells":{${JSON.stringify(header)}:${rawCellLiteral}}}\n`,
+          'utf8',
+        )
+        return p
+      }
+
+      const col = '2024营收规模（万）'
+      const num00Json = writeJsonCase('num00', col, '9007199254740992.00')
+      const num01Json = writeJsonCase('num01', col, '9007199254740992.01')
+      const numIntJson = writeJsonCase('numInt', col, '9007199254740992')
+      const str00Json = writeJsonCase('str00', col, '"9007199254740992.00"')
+      const str01Json = writeJsonCase('str01', col, '"9007199254740992.01"')
+
+      const num00Ndjson = writeNdjsonCase('num00', col, '9007199254740992.00')
+      const num01Ndjson = writeNdjsonCase('num01', col, '9007199254740992.01')
+      const str00Ndjson = writeNdjsonCase('str00', col, '"9007199254740992.00"')
+
+      // 1. Number vs Number differing by 0.01 beyond 2^53: MUST FAIL in BOTH default and strict modes (JSON & NDJSON)
+      for (const [ref, can] of [[num00Json, num01Json], [num00Ndjson, num01Ndjson]] as const) {
+        for (const extra of [[], ['--strict-numeric-format']] as const) {
+          const res = runCli('reconcile', '--reference', ref, '--candidate', can, '--expected-keys', keysPath, ...extra)
+          expect(res.status).toBe(1)
+          const sum = JSON.parse(res.stdout)
+          expect(sum.passed).toBe(false)
+          expect(sum.cellComparison.diffCountsByKind.numeric_value_mismatch).toBe(1)
+          expect(sum.cellComparison.newRegressionDiffCount).toBe(1)
+        }
+      }
+
+      // 2. Mixed String vs Number differing by 0.01 beyond 2^53: MUST FAIL in BOTH default and strict modes (both directions, JSON & NDJSON)
+      for (const [ref, can] of [[str00Json, num01Json], [num00Json, str01Json], [str00Ndjson, num01Ndjson]] as const) {
+        for (const extra of [[], ['--strict-numeric-format']] as const) {
+          const res = runCli('reconcile', '--reference', ref, '--candidate', can, '--expected-keys', keysPath, ...extra)
+          expect(res.status).toBe(1)
+          const sum = JSON.parse(res.stdout)
+          expect(sum.passed).toBe(false)
+          expect(sum.cellComparison.diffCountsByKind.numeric_value_mismatch).toBe(1)
+          expect(sum.cellComparison.diffCountsByKind.numeric_format_only_diff).toBe(0)
+        }
+      }
+
+      // 3. Mixed String vs Number with EQUAL exact value beyond 2^53: default passes (format-only), strict fails
+      const mixedEqDefault = runCli('reconcile', '--reference', str00Json, '--candidate', num00Json, '--expected-keys', keysPath)
+      expect(mixedEqDefault.status).toBe(0)
+      expect(JSON.parse(mixedEqDefault.stdout).cellComparison.diffCountsByKind.numeric_format_only_diff).toBe(1)
+
+      const mixedEqStrict = runCli('reconcile', '--reference', str00Json, '--candidate', num00Json, '--expected-keys', keysPath, '--strict-numeric-format')
+      expect(mixedEqStrict.status).toBe(1)
+      expect(JSON.parse(mixedEqStrict.stdout).cellComparison.diffCountsByKind.numeric_format_only_diff).toBe(1)
+
+      // 4. Number vs Number with equal exact value but different lexical scale (9007199254740992.00 vs 9007199254740992): default passes, strict fails
+      const scaleDefault = runCli('reconcile', '--reference', num00Json, '--candidate', numIntJson, '--expected-keys', keysPath)
+      expect(scaleDefault.status).toBe(0)
+      const scaleStrict = runCli('reconcile', '--reference', num00Json, '--candidate', numIntJson, '--expected-keys', keysPath, '--strict-numeric-format')
+      expect(scaleStrict.status).toBe(1)
+
+      // 5. Identical large numeric literals pass in both default and strict modes
+      const exactMatchStrict = runCli('reconcile', '--reference', num00Json, '--candidate', num00Json, '--expected-keys', keysPath, '--strict-numeric-format')
+      expect(exactMatchStrict.status).toBe(0)
+      expect(JSON.parse(exactMatchStrict.stdout).cellComparison.totalDiffCount).toBe(0)
+
+      // 6. Non-exact column with distinct large JSON integers beyond 2^53 must also fail
+      const rawA = writeJsonCase('nonExactA', 'v', '9007199254740992')
+      const rawB = writeJsonCase('nonExactB', 'v', '9007199254740993')
+      const nonExactRes = runCli('reconcile', '--reference', rawA, '--candidate', rawB, '--expected-keys', keysPath)
+      expect(nonExactRes.status).toBe(1)
+      expect(JSON.parse(nonExactRes.stdout).cellComparison.diffCountsByKind.value_mismatch).toBe(1)
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -16,7 +16,7 @@ import type { LegacySqlColumn, LegacySqlContract } from './sql-contract.ts'
 
 export interface SchemaDriftItem {
   sourceColumn: string
-  kind: 'missing_in_snapshot' | 'extra_in_snapshot' | 'type_mismatch' | 'ordinal_mismatch'
+  kind: 'missing_in_snapshot' | 'extra_in_snapshot' | 'type_mismatch' | 'ordinal_mismatch' | 'nullability_mismatch'
   catalogValue: string | number | null
   snapshotValue: string | number | null
 }
@@ -27,6 +27,7 @@ export interface ExportMappingDriftItem {
   commentedOut: boolean
   reason:
     | 'unmapped_sql_column'
+    | 'unmapped_sql_expression'
     | 'header_mismatch'
     | 'missing_expected_column'
     | 'order_mismatch'
@@ -117,8 +118,8 @@ export function auditFieldCatalog(options: {
 
   // Compare against frozen snapshot schema (enterprise_zjtx_summary)
   const schemaDrifts: SchemaDriftItem[] = []
+  const schemaComparisonPerformed = options.schemaColumns !== undefined
   const ezsCols = (options.schemaColumns ?? []).filter(c => c.tableName === 'enterprise_zjtx_summary')
-  const schemaComparisonPerformed = ezsCols.length > 0
 
   if (schemaComparisonPerformed) {
     const snapByName = new Map(ezsCols.map(c => [c.columnName, c]))
@@ -147,6 +148,16 @@ export function auditFieldCatalog(options: {
           kind: 'type_mismatch',
           catalogValue: field.sourceType,
           snapshotValue: snap.columnType,
+        })
+      }
+      const expectedIsNullable = field.nullability === 'not_null' ? 'NO' : 'YES'
+      const actualIsNullable = String(snap.isNullable ?? '').trim().toUpperCase()
+      if (actualIsNullable !== expectedIsNullable) {
+        schemaDrifts.push({
+          sourceColumn: field.sourceColumn,
+          kind: 'nullability_mismatch',
+          catalogValue: `${field.nullability} (${expectedIsNullable})`,
+          snapshotValue: snap.isNullable ?? null,
         })
       }
     }
@@ -206,7 +217,7 @@ export function auditFieldCatalog(options: {
               sourceExpr: expr,
               headerAlias: col.headerAlias,
               commentedOut: col.commentedOut,
-              reason: 'unmapped_sql_column',
+              reason: col.isExpression ? 'unmapped_sql_expression' : 'unmapped_sql_column',
               actualOrdinal: col.ordinal,
             })
           }

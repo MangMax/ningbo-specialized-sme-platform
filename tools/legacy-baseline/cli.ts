@@ -24,7 +24,13 @@ import {
   type LegacySourceIdentityRow,
 } from './identity-reconcile.ts'
 import { assertOffGitInputPath, assertOffGitOutputPath } from './privacy-guard.ts'
-import { reconcileExportDatasets, type ExportTableDataset, type KnownLegacyRule } from './reconcile.ts'
+import {
+  parseExportDatasetJson,
+  parseExportDatasetNdjson,
+  reconcileExportDatasets,
+  type ExportTableDataset,
+  type KnownLegacyRule,
+} from './reconcile.ts'
 import { loadLegacyExportSqlContract } from './sql-contract.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
@@ -140,20 +146,9 @@ function readDatasetFile(filePath: string, label: string): ExportTableDataset {
   const safePath = requireExistingFile(filePath, label, true)
   const raw = readFileSync(safePath, 'utf8')
   if (safePath.endsWith('.ndjson')) {
-    const lines = raw.split(/\r?\n/).filter(l => l.trim().length > 0)
-    if (lines.length === 0) throw new Error(`${label} NDJSON file is empty: ${safePath}`)
-    const first = JSON.parse(lines[0]!) as { __meta?: boolean, headers?: string[] }
-    if (!first.__meta || !Array.isArray(first.headers)) {
-      throw new Error(`${label} NDJSON file missing header metadata line: ${safePath}`)
-    }
-    const rows = lines.slice(1).map(l => JSON.parse(l) as ExportTableDataset['rows'][number])
-    return { headers: first.headers, rows }
+    return parseExportDatasetNdjson(raw, `${label} (${safePath})`)
   }
-  const parsed = JSON.parse(raw) as ExportTableDataset
-  if (!Array.isArray(parsed.headers) || !Array.isArray(parsed.rows)) {
-    throw new Error(`${label} JSON file must contain { headers, rows }: ${safePath}`)
-  }
-  return parsed
+  return parseExportDatasetJson(raw, `${label} (${safePath})`)
 }
 
 function runReadOnlyPsqlJson<T>(
@@ -495,6 +490,9 @@ async function main(): Promise<void> {
     const snapshot = snapshotFile
       ? JSON.parse(readFileSync(requireExistingFile(snapshotFile, '--snapshot', true), 'utf8')) as FrozenLegacySnapshot
       : undefined
+    if (snapshot && !Array.isArray(snapshot.schemaColumns)) {
+      throw new Error(`--snapshot file is missing schemaColumns array: ${snapshotFile}`)
+    }
     const sqlContract = sqlFile
       ? loadLegacyExportSqlContract(requireExistingFile(sqlFile, '--sql-file', false), statisticalYear)
       : undefined

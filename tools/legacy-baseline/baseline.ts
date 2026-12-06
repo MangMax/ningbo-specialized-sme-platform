@@ -255,6 +255,9 @@ export function evaluateLegacyExportRows(
     for (const eci of eciMatches) {
       const cells: Record<string, unknown> = {}
       for (const col of contract.activeColumns) {
+        if (col.isExpression) {
+          throw new Error(`Unsupported SQL expression in offline export evaluation: ${col.sourceExpr} AS ${col.headerAlias}`)
+        }
         let val: unknown = null
         if (col.tableAlias === 'ezs') val = ezs[col.columnName] ?? null
         else if (col.tableAlias === 'r1') val = r1 ? (r1[col.columnName] ?? null) : null
@@ -262,6 +265,7 @@ export function evaluateLegacyExportRows(
         else if (col.tableAlias === 'r3') val = r3 ? (r3[col.columnName] ?? null) : null
         else if (col.tableAlias === 'em') val = em ? (em[col.columnName] ?? null) : null
         else if (col.tableAlias === 'eci') val = eci ? (eci[col.columnName] ?? null) : null
+        else throw new Error(`Unsupported table alias in offline export evaluation: ${col.sourceExpr}`)
         cells[col.headerAlias] = val
       }
       out.push({
@@ -282,15 +286,21 @@ export function evaluateLegacyExportRows(
   return out
 }
 
+function hashSchemaColumns(schemaColumns: readonly TableColumnMeta[]): string {
+  return stableJsonHash(
+    [...schemaColumns].sort((a, b) =>
+      a.tableName.localeCompare(b.tableName, 'en')
+      || a.ordinalPosition - b.ordinalPosition
+      || a.columnName.localeCompare(b.columnName, 'en'),
+    ),
+  )
+}
+
 export function buildBaselineSummary(
   snapshot: FrozenLegacySnapshot,
   contract: LegacySqlContract,
 ): BaselineSummaryReport {
-  const schemaDigest = stableJsonHash(
-    [...snapshot.schemaColumns].sort((a, b) =>
-      a.tableName.localeCompare(b.tableName, 'en') || a.ordinalPosition - b.ordinalPosition,
-    ),
-  )
+  const schemaDigest = hashSchemaColumns(snapshot.schemaColumns)
 
   // Summary credit_code multiplicity
   const ezsIdSet = new Set<number>()
@@ -467,8 +477,24 @@ function hashExportRows(rows: readonly LegacyExportRow[], headers: readonly stri
   return sha256Hex(chunks.join('\n'))
 }
 
+export interface SnapshotSchemaDiffItem {
+  tableName: string
+  columnName: string
+  kind: 'only_in_a' | 'only_in_b' | 'changed'
+  changedFields: string[]
+}
+
 export interface SnapshotRevisionComparison {
   consistent: boolean
+  schemaDiff: {
+    columnCountA: number
+    columnCountB: number
+    schemaDigestA: string
+    schemaDigestB: string
+    digestMatch: boolean
+    changedColumnCount: number
+    changedColumns: SnapshotSchemaDiffItem[]
+  }
   tableDiffs: Record<string, {
     rowCountA: number
     rowCountB: number
@@ -479,10 +505,60 @@ export interface SnapshotRevisionComparison {
   }>
 }
 
+function compareSchemaColumns(
+  colsA: readonly TableColumnMeta[],
+  colsB: readonly TableColumnMeta[],
+): SnapshotRevisionComparison['schemaDiff'] {
+  const schemaDigestA = hashSchemaColumns(colsA)
+  const schemaDigestB = hashSchemaColumns(colsB)
+  const digestMatch = schemaDigestA === schemaDigestB
+
+  const mapA = new Map(colsA.map(c => [`${c.tableName}.${c.columnName}`, c]))
+  const mapB = new Map(colsB.map(c => [`${c.tableName}.${c.columnName}`, c]))
+  const allKeys = [...new Set([...mapA.keys(), ...mapB.keys()])].sort((a, b) => a.localeCompare(b, 'en'))
+
+  const changedColumns: SnapshotSchemaDiffItem[] = []
+  for (const key of allKeys) {
+    const a = mapA.get(key)
+    const b = mapB.get(key)
+    if (a && !b) {
+      changedColumns.push({ tableName: a.tableName, columnName: a.columnName, kind: 'only_in_a', changedFields: [] })
+      continue
+    }
+    if (!a && b) {
+      changedColumns.push({ tableName: b.tableName, columnName: b.columnName, kind: 'only_in_b', changedFields: [] })
+      continue
+    }
+    if (a && b) {
+      const changedFields: string[] = []
+      if (a.ordinalPosition !== b.ordinalPosition) changedFields.push('ordinalPosition')
+      if (a.columnType !== b.columnType) changedFields.push('columnType')
+      if (a.isNullable !== b.isNullable) changedFields.push('isNullable')
+      if (a.columnDefault !== b.columnDefault) changedFields.push('columnDefault')
+      if (a.columnComment !== b.columnComment) changedFields.push('columnComment')
+      if (changedFields.length > 0) {
+        changedColumns.push({ tableName: a.tableName, columnName: a.columnName, kind: 'changed', changedFields })
+      }
+    }
+  }
+
+  return {
+    columnCountA: colsA.length,
+    columnCountB: colsB.length,
+    schemaDigestA,
+    schemaDigestB,
+    digestMatch,
+    changedColumnCount: changedColumns.length,
+    changedColumns,
+  }
+}
+
 export function compareSnapshotsForRevisionMatch(
   snapA: FrozenLegacySnapshot,
   snapB: FrozenLegacySnapshot,
 ): SnapshotRevisionComparison {
+  const schemaDiff = compareSchemaColumns(snapA.schemaColumns, snapB.schemaColumns)
+
   const tables: Array<{ name: string, rowsA: readonly Record<string, unknown>[], rowsB: readonly Record<string, unknown>[] }> = [
     { name: 'enterprise_zjtx_summary', rowsA: snapA.summaryRows, rowsB: snapB.summaryRows },
     { name: 'enterprise_mentoring', rowsA: snapA.mentoringRows, rowsB: snapB.mentoringRows },
@@ -498,7 +574,7 @@ export function compareSnapshotsForRevisionMatch(
   }
 
   const tableDiffs: SnapshotRevisionComparison['tableDiffs'] = {}
-  let consistent = true
+  let consistent = schemaDiff.digestMatch && schemaDiff.changedColumnCount === 0
 
   for (const { name, rowsA, rowsB } of tables) {
     const mapA = new Map(rowsA.map(r => [Number(r.id), stableStringify(r)]))
@@ -526,7 +602,7 @@ export function compareSnapshotsForRevisionMatch(
     }
   }
 
-  return { consistent, tableDiffs }
+  return { consistent, schemaDiff, tableDiffs }
 }
 
 export interface LegacySqlReferenceDataset {
