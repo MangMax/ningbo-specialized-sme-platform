@@ -292,6 +292,7 @@ export async function requireAdminPrincipal(
     }
   }
 
+  setEventAuthPrincipal(event, authorized.principal)
   return { ok: true, principal: authorized.principal }
 }
 
@@ -318,11 +319,7 @@ export async function requireRestAdminPrincipal(
   event: H3Event,
   options: Omit<RequireAdminOptions, 'surface'> = {},
 ): Promise<RequireAdminResult> {
-  const result = await requireAdminPrincipal(event, { ...options, surface: 'rest' })
-  if (result.ok) {
-    setEventAuthPrincipal(event, result.principal)
-  }
-  return result
+  return requireAdminPrincipal(event, { ...options, surface: 'rest' })
 }
 
 export function injectStructuredActor<T>(body: T, principal: AdminPrincipal | undefined): T {

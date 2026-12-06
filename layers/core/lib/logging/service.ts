@@ -1,7 +1,7 @@
 import { readLogCursor, validatedLogSort } from './list-sort'
 import { registeredLogModule } from './module'
 import { boundedLogOutput } from './output'
-import { LOG_DEFAULTS, LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, UNLABELED_LOG_MODULE, type LogEvent, type FieldCapturedLogEvent, type LogFilter, type LogInput, type LogPolicy, type LogPolicyPatch, type EffectiveLogPolicy, type LogSummary } from './contract'
+import { LOG_DEFAULTS, LOG_LEVELS, LOG_OUTCOMES, LOG_SOURCES, UNLABELED_LOG_MODULE, type LogActor, type LogEvent, type FieldCapturedLogEvent, type LogFilter, type LogInput, type LogPolicy, type LogPolicyPatch, type EffectiveLogPolicy, type LogSummary } from './contract'
 import { LOG_FIELD_PROFILES, validateFieldControlsPatch } from './field-controls'
 import { validateCollection } from './policy'
 import { LOG_INTEGRATIONS } from './contract'
@@ -229,6 +229,21 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
     try { return await call<T>(action, data) }
     catch (error) { fault(error instanceof LogServiceError ? error.code : 'storage_unavailable'); throw error }
   }
+  async function mutate<T>(action: 'policy' | 'clear', data: unknown) {
+    const { value, fallbackSkipped } = await guarded<{ value: T; fallbackSkipped: number }>(action, data)
+    if (!(value && typeof value === 'object' && 'transitionPending' in value)) {
+      counters.accepted++
+      counters.stored++
+      counters.fallbackSkipped += fallbackSkipped
+      counters.unavailable = false
+      queryRows.clear()
+    }
+    return value
+  }
+  function managementAudit(operation: 'logging.policy' | 'logging.clear', context?: Pick<LogEvent, 'actor' | 'requestId' | 'traceId'>) {
+    return safeLogEvent({ actor: context?.actor, requestId: context?.requestId, traceId: context?.traceId,
+      origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'log', operation, outcome: 'success' })
+  }
   return {
     emit, flush, status,
     async list(input: LogFilter = {}) {
@@ -241,18 +256,15 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
       return guarded<FieldCapturedLogEvent | null>('detail', id)
     },
     async policy() { return { ...await guarded<PolicyView>('policy'), catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES }, status: status() } },
-    async setPolicy(input: LogPolicyPatch) {
-      const result = await guarded<PolicyView | { transitionPending: true }>('policy', validatePolicy(input))
+    async setPolicy(input: LogPolicyPatch, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
+      const result = await mutate<PolicyView | { transitionPending: true }>('policy', { patch: validatePolicy(input), audit: managementAudit('logging.policy', auditContext) })
       if ('transitionPending' in result) throw new LogServiceError('policy_capacity_pending', 409)
-      emit({ origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'system', operation: 'logging.policy', outcome: 'success' })
       return { ...result, catalog: { integrations: LOG_INTEGRATIONS, profiles: LOG_FIELD_PROFILES } }
     },
-    async clear(input: LogFilter & { confirm: boolean }) {
+    async clear(input: LogFilter & { confirm: boolean }, auditContext?: { actor?: LogActor; requestId?: string; traceId?: string }) {
       const f = validateLogFilter(input)
       if (input.confirm !== true || !f.from || !f.to) return invalid()
-      const result = await guarded<{ deleted: number; hasMore: boolean }>('clear', f)
-      emit({ origin: { runtime: 'node', integration: 'application', capture: 'manual' }, module: 'core', source: 'system', operation: 'logging.clear', outcome: 'success', counts: { done: result.deleted } })
-      return result
+      return mutate<{ deleted: number; hasMore: boolean }>('clear', { filter: f, audit: managementAudit('logging.clear', auditContext) })
     },
     async close() {
       if (closed) return

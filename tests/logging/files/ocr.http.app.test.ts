@@ -3,6 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import pg from 'pg'
+import { fixtureSessionActor, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { storedLogRows } from '../fixtures/runtime'
 import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
@@ -18,12 +20,14 @@ const fixture: ModelApiFixture = { pages: [privateText], failOnPage: { page: 2, 
 let api: Awaited<ReturnType<typeof startMiniOcrApi>>
 let child: ReturnType<typeof spawnCompiledApp>
 let origin: string
+let sessionHeaders: Record<string, string> = {}
 let output = ''
 let sequence = 0
 const taskRequests = new Map<string, string>()
 const observations: Array<{ filter: string; rows: unknown[] }> = []
 async function call(path: string, method = 'GET', body?: unknown, authorized = true) {
-  const response = await fetch(origin + path, { method, headers: { ...(authorized ? { authorization: 'Bearer PRIVATE186_API_TOKEN' } : {}), 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  const authHeaders = authorized ? sessionHeaders : {}
+  const response = await fetch(origin + path, { method, headers: { ...authHeaders, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const text = await response.text()
   let value: any
   try { value = JSON.parse(text) } catch { value = text }
@@ -72,10 +76,13 @@ async function start() {
   child.stdout!.on('data', chunk => { output += chunk })
   child.stderr!.on('data', chunk => { output += chunk })
   await waitForHttp(`${origin}/api/health`, { child, timeoutMs: 90_000 })
+  sessionHeaders = (await signInFixtureAdmin(origin)).headers
 }
 beforeAll(async () => {
   mkdirSync(files)
   runtime = await postgresRuntimeFixture({ dir })
+  const pool = new pg.Pool({ connectionString: runtime.url })
+  try { await registerFixtureAdmin(pool, 'PRIVATE186_API_TOKEN') } finally { await pool.end() }
   api = await startMiniOcrApi(fixture)
   await start()
 }, 240_000)
@@ -131,10 +138,11 @@ it('actual Nuxt preserves full-PDF atomicity and recovers only the failed source
 
 it('actual upload and render log once per semantic phase and retain idempotence and stale-page cleanup', async () => {
   const bytes = minimalPdf({ pages: 3, widthPt: 120, heightPt: 60 })
-  const create = await fetch(origin + '/api/uploads', { method: 'POST', headers: { 'tus-resumable': '1.0.0', 'upload-length': String(bytes.length), 'upload-metadata': Object.entries({ filename: 'PRIVATE186_UPLOAD.pdf', source: 'jxj', kind: 'announcement' }).map(([k, v]) => `${k} ${Buffer.from(v).toString('base64')}`).join(',') } })
+  const tusHeaders = { authorization: 'Bearer PRIVATE186_API_TOKEN' }
+  const create = await fetch(origin + '/api/uploads', { method: 'POST', headers: { ...tusHeaders, 'tus-resumable': '1.0.0', 'upload-length': String(bytes.length), 'upload-metadata': Object.entries({ filename: 'PRIVATE186_UPLOAD.pdf', source: 'jxj', kind: 'announcement' }).map(([k, v]) => `${k} ${Buffer.from(v).toString('base64')}`).join(',') } })
   expect(create.status).toBe(201)
   const location = new URL(create.headers.get('location')!, origin).href
-  const uploaded = await fetch(location, { method: 'PATCH', headers: { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' }, body: new Uint8Array(bytes) })
+  const uploaded = await fetch(location, { method: 'PATCH', headers: { ...tusHeaders, 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' }, body: new Uint8Array(bytes) })
   expect(uploaded.status).toBe(204)
   const relPath = decodeURIComponent(uploaded.headers.get('x-upload-path')!)
   const registration = await call('/api/files/register', 'POST', { relPath })
@@ -153,7 +161,7 @@ it('actual upload and render log once per semantic phase and retain idempotence 
   expect(rendered.filter(r => r.operation === 'file.render.page').map(r => r.page).sort()).toEqual([1, 1, 2, 2, 3, 3])
   const uploadLogs = await logs(`requestId=${uploaded.headers.get('x-request-id')}`, 'file.upload')
   expect(uploadLogs.filter(r => r.operation === 'file.upload')).toMatchObject([{ outcome: 'success' }])
-  for (let i = 0; i < 3; i++) await fetch(location, { method: 'HEAD', headers: { 'tus-resumable': '1.0.0' } })
+  for (let i = 0; i < 3; i++) await fetch(location, { method: 'HEAD', headers: { ...tusHeaders, 'tus-resumable': '1.0.0' } })
   expect((await logs(`requestId=${uploaded.headers.get('x-request-id')}`)).filter(r => r.operation === 'file.upload')).toHaveLength(1)
   const brokenPath = `${++sequence}-${privatePath}`
   writeFileSync(join(files, brokenPath), 'PRIVATE186_BROKEN_PDF')
@@ -193,7 +201,7 @@ it('source page revisions and parse receipt replay retain independent file audit
   expect((await call(`/api/files/${file.id}`, 'PATCH', maintenance)).status).toBe(200)
   expect((await call(`/api/files/${file.id}`, 'PATCH', maintenance)).status).toBe(200)
   const audit = await call(`/api/files/${file.id}/maintenance`)
-  expect(audit.body).toMatchObject({ total: 1, revision: 1, rows: [{ action: 'update', actor: 'PRIVATE186_ACTOR', basis: 'PRIVATE186_BASIS' }] })
+  expect(audit.body).toMatchObject({ total: 1, revision: 1, rows: [{ action: 'update', actor: fixtureSessionActor.id, basis: 'PRIVATE186_BASIS' }] })
   const entries = await logs(`fileId=${file.id}`, 'file.maintenance.update', 2)
   expect(entries.filter(r => r.operation === 'ocr.page.revise' && r.outcome === 'success')).toMatchObject([{ page: 5 }, { page: 5 }])
   expect(entries.find(r => r.operation === 'ocr.page.revise' && r.outcome === 'denied')).toMatchObject({ page: 5 })
@@ -212,7 +220,7 @@ it('source page revisions and parse receipt replay retain independent file audit
   expect((await call(`/api/logs/${entries.find(r => r.operation === 'file.maintenance.update')!.id}`)).status).toBe(200)
   expect((await call(`/api/files/${file.id}/maintenance`)).body).toEqual(audit.body)
   const history = await call(`${parseUrl}/history?receiptId=${committed.body.receiptId}`)
-  expect(history.body).toMatchObject({ id: committed.body.receiptId, reason: 'PRIVATE186_REASON', actor: { id: 'PRIVATE186_ACTOR' } })
+  expect(history.body).toMatchObject({ id: committed.body.receiptId, reason: 'PRIVATE186_REASON', actor: fixtureSessionActor })
   expect((await call(parseUrl)).body).toEqual(committed.body.state)
 }, 120_000)
 

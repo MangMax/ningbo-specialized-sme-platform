@@ -14,12 +14,31 @@ export const fixtureSessionTextActor = `admin:${SYNTHETIC_ADMIN_ID}`
 
 export const fixturePrincipal: AdminPrincipal = {
   type: 'admin',
-  id: 'fixture-admin-u1',
+  id: SYNTHETIC_ADMIN_ID,
   name: 'Fixture Admin',
-  email: 'fixture-admin@example.com',
+  email: SYNTHETIC_ADMIN_EMAIL,
   via: 'api_key',
-  keyId: 'fixture-admin-k1',
+  keyId: SYNTHETIC_KEY_ID,
   permissions: AUTH_API_KEY_PRESETS.rest_automation.permissions,
+}
+
+export async function registerFixtureApiKey(
+  pool: Pick<pg.Pool, 'query'>,
+  input: { id: string; name: string; token: string; preset: AuthApiKeyPreset },
+) {
+  const keyHash = await defaultKeyHasher(input.token)
+  const spec = AUTH_API_KEY_PRESETS[input.preset]
+  const permissions = JSON.stringify(spec.permissions)
+  await pool.query(
+    `INSERT INTO business.auth_api_key (
+       id, config_id, name, start, reference_id, prefix, key,
+       enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
+       created_at, updated_at, permissions
+     )
+     VALUES ($1, 'default', $2, $3, $4, $5, $6, true, false, 60000, 60000, 0, now(), now(), $7)
+     ON CONFLICT (id) DO UPDATE SET key = EXCLUDED.key, enabled = true, permissions = EXCLUDED.permissions`,
+    [input.id, input.name, input.token.slice(0, 6), SYNTHETIC_ADMIN_ID, spec.prefix, keyHash, permissions],
+  )
 }
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {

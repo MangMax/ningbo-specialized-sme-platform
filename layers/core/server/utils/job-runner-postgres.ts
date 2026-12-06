@@ -5,7 +5,7 @@ import type { Pool } from 'pg'
 import { authUser } from '../../../../db/postgresql/auth-tables'
 import { getAppModules } from '../../../../lib/app-modules'
 import { jobSchedules } from '../../../../lib/job-schedules'
-import { appLog, type LogContext } from '../../lib/logging'
+import { appLog, logActorFromPrincipal, type LogContext } from '../../lib/logging'
 import { jobLogModule } from '../../lib/logging/module'
 import { makeProgress, newJobId } from '../../lib/job'
 import { getJobSpec, jobSpecs } from './job-spec-registry'
@@ -204,7 +204,10 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
     const { id, kind, params } = row
     const admission = admitted.get(id)
     admitted.delete(id)
-    const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(kind), taskId: id })
+    const logContext = Object.freeze({
+      ...admission?.context, module: jobLogModule(kind), taskId: id,
+      actor: logActorFromPrincipal(executionPrincipal),
+    })
     const expected = { state: 'running', claimToken } as const
     const finish = async (outcome: Parameters<typeof completePostgresJob>[2], errorCodeOverride?: string) => {
       const finished = await completePostgresJob(connection, job, outcome)
@@ -269,7 +272,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
       if (!locked) return
       for (const row of await recoverPostgresJobs(connection)) {
         appLog({
-          module: jobLogModule(row.kind), source: 'task',
+          module: jobLogModule(row.kind), source: row.identityMissing ? 'auth' : 'task',
           operation: row.identityMissing ? 'task.authorization.denied' : 'task.recovered',
           outcome: row.identityMissing ? 'denied' : 'failure',
           level: row.identityMissing ? 'warn' : 'error',
@@ -300,7 +303,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
           admitted.delete(row.id)
           const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(row.kind), taskId: row.id })
           appLog({
-            source: 'task', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
+            source: 'auth', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
             taskId: row.id, errorCode: claimed.errorCode,
           }, logContext)
           appLog({
