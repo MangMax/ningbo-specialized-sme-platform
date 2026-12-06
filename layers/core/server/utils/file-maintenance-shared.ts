@@ -5,9 +5,11 @@ import { FileMaintenanceError, parseDisplayNamePatch, type FileRow } from './fil
 export type FileMaintenanceAction = 'update' | 'remove' | 'restore'
 export interface FileMaintenanceOptions { expectedRevision?: number; idempotencyKey?: string; actor?: string; basis?: string }
 const controls = ['expectedRevision', 'idempotencyKey', 'actor', 'basis'] as const
-export function parseFileMaintenanceOptions(value: unknown): FileMaintenanceOptions {
+export function parseFileMaintenanceOptions(value: unknown, auditActor?: string): FileMaintenanceOptions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new FileMaintenanceError(400, '请求体必须是对象')
-  const body = value as Record<string, unknown>
+  const body: Record<string, unknown> = auditActor && hasFileMaintenanceControls(value)
+    ? { ...value, actor: auditActor }
+    : value as Record<string, unknown>
   const supplied = controls.filter(key => body[key] !== undefined)
   if (supplied.length && supplied.length !== controls.length) throw new FileMaintenanceError(400, '现代维护封套必须同时提供 expectedRevision/idempotencyKey/actor/basis')
   const options: FileMaintenanceOptions = {}
@@ -24,8 +26,8 @@ export function parseFileMaintenanceOptions(value: unknown): FileMaintenanceOpti
   }
   return options
 }
-export function splitFileMaintenanceBody(body: unknown, action: FileMaintenanceAction) {
-  const options = parseFileMaintenanceOptions(body)
+export function splitFileMaintenanceBody(body: unknown, action: FileMaintenanceAction, auditActor?: string) {
+  const options = parseFileMaintenanceOptions(body, auditActor)
   const patch = Object.fromEntries(Object.entries(body as Record<string, unknown>).filter(([key]) => !(controls as readonly string[]).includes(key)))
   if (action !== 'update' && Object.keys(patch).length) throw new FileMaintenanceError(400, '移出或恢复只接受维护控制字段')
   return { options, patch }

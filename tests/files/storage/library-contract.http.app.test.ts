@@ -23,6 +23,7 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
   let dir: string
   let root: string
   let app: ReturnType<typeof nativeAppAdapter>
+  let session: Awaited<ReturnType<typeof app.signInAdmin>>
   let provider: MiniOcrApi
   let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 
@@ -40,7 +41,6 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
         NITRO_HOST: '127.0.0.1', NITRO_PORT: String(port),
         ...runtime.env,
         NUXT_DB_READONLY: '0',
-        NUXT_MCP_TOKEN: token,
         NUXT_OCR_TOKEN: 'local-ocr-fixture-token',
         NUXT_OCR_BASE_URL: provider.origin,
       } }
@@ -104,6 +104,7 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
       await db.end()
     }
     await app.start()
+    session = await app.signInAdmin()
   }, 120_000)
 
   afterAll(async () => {
@@ -118,16 +119,17 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
   })
 
   async function json(path: string, status: number, method = 'GET', body?: unknown) {
-    const response = await app.request('/api/' + path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    const reqHeaders = path.startsWith('jobs') ? app.headers : session.headers
+    const response = await fetch(app.url('/api/' + path), { method, headers: reqHeaders, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     const value = await response.json()
     expect(response.status, JSON.stringify(value)).toBe(status)
     return value
   }
 
   async function tool(name: string, args: object) {
-    const response = await app.request('/mcp', {
+    const response = await fetch(app.url('/mcp'), {
       method: 'POST',
-      headers: { ...app.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+      headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
     })
     const body = await response.text()

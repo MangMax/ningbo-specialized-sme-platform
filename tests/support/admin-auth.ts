@@ -1,14 +1,16 @@
 import { defaultKeyHasher } from '@better-auth/api-key'
 import { hashPassword } from 'better-auth/crypto'
 import type pg from 'pg'
-import { AUTH_API_KEY_PRESETS } from '../../layers/core/server/utils/auth-contract'
+import { AUTH_API_KEY_PRESETS, type AuthApiKeyPreset } from '../../layers/core/server/utils/auth-contract'
 
 const SYNTHETIC_ADMIN_ID = 'fixture-admin-u1'
 export const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
 export const SYNTHETIC_ADMIN_PASSWORD = 'FixtureAdminPass#2026'
 const SYNTHETIC_KEY_ID = 'fixture-admin-k1'
 export const fixtureKeyActor = { type: 'agent', id: `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}` } as const
+export const fixtureKeyTextActor = `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}`
 export const fixtureSessionActor = { type: 'user', id: `admin:${SYNTHETIC_ADMIN_ID}` } as const
+export const fixtureSessionTextActor = `admin:${SYNTHETIC_ADMIN_ID}`
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
   const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)
@@ -50,4 +52,23 @@ export async function signInFixtureAdmin(baseUrl: string) {
     throw new Error('Fixture admin sign-in returned no session cookie')
   }
   return { cookie, headers: { cookie, origin: baseUrl, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' } }
+}
+
+export async function issueFixtureApiKey(
+  baseUrl: string,
+  preset: AuthApiKeyPreset,
+  name = `fixture-${preset}`,
+  session?: Awaited<ReturnType<typeof signInFixtureAdmin>>,
+): Promise<{ id: string; key: string }> {
+  const auth = session ?? await signInFixtureAdmin(baseUrl)
+  const response = await fetch(baseUrl + '/api/settings/api-keys', {
+    method: 'POST',
+    headers: auth.headers,
+    body: JSON.stringify({ name, preset }),
+  })
+  if (response.status !== 201) {
+    throw new Error(`Fixture API key issue (${preset}) failed: HTTP ${response.status} ${await response.text()}`)
+  }
+  const body = await response.json() as { id: string; key: string }
+  return { id: body.id, key: body.key }
 }

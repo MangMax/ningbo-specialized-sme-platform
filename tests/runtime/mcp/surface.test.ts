@@ -4,160 +4,160 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { MCP_WRITE_TOOLS, writeToolCallIn } from '../../../server/mcp-access-policy'
+import {
+  AUTH_API_KEY_PRESETS,
+  FULL_ADMIN_SESSION_PERMISSIONS,
+  formatStructuredAuditActor,
+  formatTextAuditActor,
+  type AdminPrincipal,
+} from '../../../layers/core/server/utils/auth-contract'
+import {
+  MCP_REGISTERED_TOOLS,
+  authorizeMcpToolCall,
+  computeMcpCursorFingerprint,
+  decodeMcpBoundCursor,
+  encodeMcpBoundCursor,
+  filterVisibleMcpTools,
+  prepareAuthorizedMcpJsonRpc,
+} from '../../../server/mcp-access-policy'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
-import { readMcpToken, resolveMcpAuth, tokenMatches, unauthorizedMessage } from '../../../layers/core/server/utils/mcp-auth'
 import { fileLocator, postgresPageImagesForAgent, requirePostgresFileRef } from '../../../layers/core/server/utils/file-agent-reference'
 import { normalizeParseParts } from '../../../layers/sme-roster/server/utils/parse-result-model'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
-describe('mcp-auth 鉴权判据', () => {
-  it('写入 tool 名单就是这几个 —— 新增写入口必须同时改这里', () => {
-    // 这条断言是**防走神**用的:名单是「哪些调用会被要求鉴权」的唯一来源,
-    // 悄悄加一个写入 tool 而不改它,就是开了一条绕过鉴权的写路。
-    // 票 18 的三个 + RL-11 的名录统一写入(`save_roster_batch`)。
-    expect([...MCP_WRITE_TOOLS]).toEqual([
-      'list_runtime_logs',
-      'get_runtime_log',
-      'get_runtime_log_policy',
-      'set_runtime_log_policy',
-      'clear_runtime_logs',
-      'save_difference_decision',
-      'preflight_qualification_decision',
-      'commit_qualification_decision',
-      'difference_snapshot',
-      'maintain_enterprise_alias',
-      'save_ocr_result',
-      'delete_ocr_result',
-      'set_file_category',
-      'update_file',
-      'remove_file',
-      'restore_file',
-      'quarantine_file',
-      'recover_file',
-      'save_parse_result',
-      'preflight_file_parse_result',
-      'commit_file_parse_result',
-      'save_roster_batch',
-      'submit_platform_batch',
-      'retry_platform_batch',
-      'preflight_event_corrections',
-      'commit_event_corrections',
-      'get_roster_import_receipt',
-      'list_roster_import_receipts',
-      'list_roster_import_items',
-      'patch_enterprise_profile',
-      'preflight_title_cycle_disposition',
-      'commit_title_cycle_disposition',
-      'preflight_enterprise_fact',
-      'commit_enterprise_fact',
-
-      'preflight_roster_evidence_corrections',
-      'commit_roster_evidence_corrections',
-      'get_roster_evidence_correction_batch',
-    ])
-  })
-
-  it('enterprise fact commands require credentials while fact reads remain public', () => {
-    for (const name of ['preflight_enterprise_fact', 'commit_enterprise_fact']) {
-      expect(writeToolCallIn({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } })).toBe(name)
+function makePrincipal(
+  via: 'session' | 'api_key',
+  preset?: keyof typeof AUTH_API_KEY_PRESETS,
+): AdminPrincipal {
+  if (via === 'session') {
+    return {
+      type: 'admin',
+      id: 'admin-1',
+      name: 'Admin One',
+      email: 'admin1@local.test',
+      via: 'session',
+      permissions: { ...FULL_ADMIN_SESSION_PERMISSIONS },
     }
-    expect(writeToolCallIn({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_enterprise_facts', arguments: {} } })).toBeNull()
+  }
+  return {
+    type: 'admin',
+    id: 'admin-1',
+    name: 'Admin One',
+    email: 'admin1@local.test',
+    via: 'api_key',
+    keyId: `key-${preset}`,
+    permissions: Object.fromEntries(
+      Object.entries(AUTH_API_KEY_PRESETS[preset!].permissions).map(([k, v]) => [k, [...v]]),
+    ),
+  }
+}
+
+describe('MCP 统一主体授权与游标策略', () => {
+  const sessionAdmin = makePrincipal('session')
+  const mcpReadonly = makePrincipal('api_key', 'mcp_readonly')
+  const mcpIngestion = makePrincipal('api_key', 'mcp_ingestion')
+  const restReadonly = makePrincipal('api_key', 'rest_readonly')
+  const opsLogsRead = makePrincipal('api_key', 'ops_logs_read')
+
+  it('覆盖全部 78 个已注册工具，并对未知工具默认拒绝', () => {
+    const coreFiles = readdirSync(join(process.cwd(), 'layers/core/server/mcp/tools'))
+      .filter(f => f.endsWith('.ts'))
+      .map(f => f.slice(0, -3))
+    const rosterFiles = readdirSync(join(process.cwd(), 'layers/sme-roster/server/mcp/tools'))
+      .filter(f => f.endsWith('.ts'))
+      .map(f => f.slice(0, -3))
+    const diskTools = [...coreFiles, ...rosterFiles].sort()
+    expect(diskTools).toHaveLength(78)
+    expect([...MCP_REGISTERED_TOOLS].sort()).toEqual(diskTools)
+
+    // Unknown tool fails closed even for admin session
+    expect(authorizeMcpToolCall(sessionAdmin, 'non_existent_tool', {})).toMatchObject({ ok: false, status: 403 })
+    expect(authorizeMcpToolCall({ type: 'anonymous' }, 'list_files', {})).toMatchObject({ ok: false, status: 401 })
   })
 
-  it('RL-11:名录写入 tool 是写入、只读预检不是', () => {
-    const call = (name: string) => ({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name, arguments: {} },
-    })
-    expect(writeToolCallIn(call('save_roster_batch'))).toBe('save_roster_batch')
-    // 只读预检按契约 §9 归为读 tool —— 不在此列(但仍不改业务数据)。
-    expect(writeToolCallIn(call('preflight_roster_batch'))).toBeNull()
-    expect(writeToolCallIn(call('list_enterprises'))).toBeNull()
-    expect(writeToolCallIn(call('list_differences'))).toBeNull()
+  it('按传输面与动作集筛选可见目录，且与执行期复核一致', () => {
+    const sessionVisible = filterVisibleMcpTools(MCP_REGISTERED_TOOLS, sessionAdmin)
+    const ingestionVisible = filterVisibleMcpTools(MCP_REGISTERED_TOOLS, mcpIngestion)
+    const readonlyVisible = filterVisibleMcpTools(MCP_REGISTERED_TOOLS, mcpReadonly)
+    const logsVisible = filterVisibleMcpTools(MCP_REGISTERED_TOOLS, opsLogsRead)
+    const restVisible = filterVisibleMcpTools(MCP_REGISTERED_TOOLS, restReadonly)
+
+    expect(sessionVisible.size).toBe(78)
+    expect(restVisible.size).toBe(0)
+    expect([...logsVisible].sort()).toEqual(['get_runtime_log', 'get_runtime_log_policy', 'list_runtime_logs'])
+
+    // High-sensitivity log write tools are strictly session-only
+    for (const tool of ['clear_runtime_logs', 'set_runtime_log_policy']) {
+      expect(sessionVisible.has(tool)).toBe(true)
+      expect(ingestionVisible.has(tool)).toBe(false)
+      expect(readonlyVisible.has(tool)).toBe(false)
+      expect(logsVisible.has(tool)).toBe(false)
+      expect(authorizeMcpToolCall(mcpIngestion, tool, {})).toMatchObject({ ok: false, status: 403 })
+      expect(authorizeMcpToolCall(opsLogsRead, tool, {})).toMatchObject({ ok: false, status: 403 })
+      expect(authorizeMcpToolCall(sessionAdmin, tool, {})).toMatchObject({ ok: true })
+    }
+
+    // preflight_roster_batch requires business:write per matrix §2.2
+    expect(readonlyVisible.has('preflight_roster_batch')).toBe(false)
+    expect(ingestionVisible.has('preflight_roster_batch')).toBe(true)
+    expect(authorizeMcpToolCall(mcpReadonly, 'preflight_roster_batch', {})).toMatchObject({ ok: false, status: 403 })
+    expect(authorizeMcpToolCall(mcpIngestion, 'preflight_roster_batch', {})).toMatchObject({ ok: true })
+
+    // mcp_readonly sees all business:read + files:read + jobs:read + difference_snapshot (35 + 7 + 2 + 1 = 45)
+    expect(readonlyVisible.size).toBe(45)
+    // mcp_ingestion sees all non-log tools (78 - 5 = 73)
+    expect(ingestionVisible.size).toBe(73)
   })
 
-  it('readMcpToken 认 Bearer / 裸 token / X-MCP-Token,取不到给 null', () => {
-    expect(readMcpToken({ authorization: 'Bearer abc123' })).toBe('abc123')
-    expect(readMcpToken({ authorization: 'bearer abc123' })).toBe('abc123') // 大小写不敏感
-    expect(readMcpToken({ authorization: 'abc123' })).toBe('abc123') // 裸 token(调试客户端常这么发)
-    expect(readMcpToken({ 'x-mcp-token': 'abc123' })).toBe('abc123')
-    expect(readMcpToken({ authorization: 'Bearer abc123', 'x-mcp-token': 'zzz' })).toBe('abc123')
-    // 取不到:没有头 / 空串 / 只有 Bearer 前缀。
-    expect(readMcpToken(undefined)).toBeNull()
-    expect(readMcpToken({})).toBeNull()
-    expect(readMcpToken({ authorization: '' })).toBeNull()
-    expect(readMcpToken({ authorization: '   ' })).toBeNull()
-    expect(readMcpToken({ authorization: 'Bearer' })).toBeNull()
-    expect(readMcpToken({ authorization: 'Bearer   ' })).toBeNull()
+  it('参数分支工具：difference_snapshot 按 action 分判；get_roster_evidence / get_official_event 统一要求 business:read', () => {
+    expect(authorizeMcpToolCall(mcpReadonly, 'difference_snapshot', { action: 'read' })).toMatchObject({ ok: true })
+    expect(authorizeMcpToolCall(mcpReadonly, 'difference_snapshot', { action: 'create' })).toMatchObject({ ok: false, status: 403 })
+    expect(authorizeMcpToolCall(mcpReadonly, 'difference_snapshot', { action: 'retry' })).toMatchObject({ ok: false, status: 403 })
+    expect(authorizeMcpToolCall(mcpIngestion, 'difference_snapshot', { action: 'create' })).toMatchObject({ ok: true })
+    expect(authorizeMcpToolCall(mcpIngestion, 'difference_snapshot', { action: 'retry' })).toMatchObject({ ok: true })
+    expect(authorizeMcpToolCall(opsLogsRead, 'difference_snapshot', { action: 'read' })).toMatchObject({ ok: false, status: 403 })
+
+    for (const tool of ['get_roster_evidence', 'get_official_event']) {
+      expect(authorizeMcpToolCall(mcpReadonly, tool, { id: 1 })).toMatchObject({ ok: true })
+      expect(authorizeMcpToolCall(mcpReadonly, tool, { id: 1, official: 'latest' })).toMatchObject({ ok: true })
+      expect(authorizeMcpToolCall(opsLogsRead, tool, { id: 1 })).toMatchObject({ ok: false, status: 403 })
+      expect(authorizeMcpToolCall(opsLogsRead, tool, { id: 1, official: 'latest' })).toMatchObject({ ok: false, status: 403 })
+    }
   })
 
-  it('tokenMatches:相等才算匹配;空串一律不匹配', () => {
-    expect(tokenMatches('s3cret', 's3cret')).toBe(true)
-    expect(tokenMatches('s3cret', 'other')).toBe(false)
-    // 「配了个空串」不该等于「人人可写」。
-    expect(tokenMatches('', '')).toBe(false)
-    expect(tokenMatches(null, 's3cret')).toBe(false)
-    expect(tokenMatches('s3cret', null)).toBe(false)
-    expect(tokenMatches('s3cret', '')).toBe(false)
+  it('JSON-RPC 批量请求逐项校验，禁止合法只读调用混夹越权写工具', () => {
+    const batch = [
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_files', arguments: {} } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'difference_snapshot', arguments: { action: 'create' } } },
+    ]
+    const denied = prepareAuthorizedMcpJsonRpc({ body: batch, principal: mcpReadonly })
+    expect(denied.ok).toBe(false)
+    if (!denied.ok) expect(denied.response.status).toBe(403)
+
+    const allowed = prepareAuthorizedMcpJsonRpc({ body: batch, principal: mcpIngestion })
+    expect(allowed.ok).toBe(true)
   })
 
-  it('resolveMcpAuth 把「没配 / 没带 / 带错 / 带对」分得开', () => {
-    expect(resolveMcpAuth({ given: null, configured: '' })).toEqual({
-      writeAuthorized: false,
-      reason: 'no-token-configured',
-    })
-    expect(resolveMcpAuth({ given: null, configured: undefined })).toEqual({
-      writeAuthorized: false,
-      reason: 'no-token-configured',
-    })
-    expect(resolveMcpAuth({ given: null, configured: 's3cret' })).toEqual({
-      writeAuthorized: false,
-      reason: 'token-missing',
-    })
-    expect(resolveMcpAuth({ given: 'wrong', configured: 's3cret' })).toEqual({
-      writeAuthorized: false,
-      reason: 'token-invalid',
-    })
-    expect(resolveMcpAuth({ given: 's3cret', configured: 's3cret' })).toEqual({
-      writeAuthorized: true,
-      reason: 'authorized',
-    })
-    // 服务端没配时,即便请求带了 token 也不放行(写入整体关闭)。
-    expect(resolveMcpAuth({ given: 'anything', configured: '' }).writeAuthorized).toBe(false)
+  it('分页游标绑定权限指纹：降权或裸数字游标立即拒绝', () => {
+    const ingestionTools = [...filterVisibleMcpTools(MCP_REGISTERED_TOOLS, mcpIngestion)]
+    const readonlyTools = [...filterVisibleMcpTools(MCP_REGISTERED_TOOLS, mcpReadonly)]
+    const ingestionFp = computeMcpCursorFingerprint('tools/list', mcpIngestion, ingestionTools)
+    const readonlyFp = computeMcpCursorFingerprint('tools/list', mcpReadonly, readonlyTools)
+    expect(ingestionFp).not.toBe(readonlyFp)
+
+    const cursor = encodeMcpBoundCursor(50, ingestionFp)
+    expect(decodeMcpBoundCursor(cursor, ingestionFp)).toEqual({ ok: true, offset: '50' })
+    expect(decodeMcpBoundCursor(cursor, readonlyFp).ok).toBe(false)
+    expect(decodeMcpBoundCursor('50', ingestionFp).ok).toBe(false)
+    expect(decodeMcpBoundCursor('v1.50.0000000000000000', ingestionFp).ok).toBe(false)
   })
 
-  it('writeToolCallIn 只认写入 tool 的 tools/call', () => {
-    const call = (name: string) => ({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name, arguments: {} },
-    })
-    expect(writeToolCallIn(call('set_file_category'))).toBe('set_file_category')
-    expect(writeToolCallIn(call('save_parse_result'))).toBe('save_parse_result')
-    // 只读 tool 不算。
-    expect(writeToolCallIn(call('list_files'))).toBeNull()
-    expect(writeToolCallIn(call('list_page_images'))).toBeNull()
-    // 不是 tools/call 不算。
-    expect(writeToolCallIn({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).toBeNull()
-    // 批量数组也认(报文格式允许,漏掉就等于漏一条路)。
-    expect(writeToolCallIn([call('list_files'), call('save_ocr_result')])).toBe('save_ocr_result')
-    expect(writeToolCallIn([call('list_files')])).toBeNull()
-    // 读不出来的当「不是写入」—— 交给 tool 自己的守卫兜底,不误判只读请求。
-    expect(writeToolCallIn(null)).toBeNull()
-    expect(writeToolCallIn('not json')).toBeNull()
-    expect(writeToolCallIn({ method: 'tools/call' })).toBeNull()
-    expect(writeToolCallIn({ method: 'tools/call', params: { name: 42 } })).toBeNull()
-  })
-
-  it('拒绝文案说清是哪一种没带', () => {
-    expect(unauthorizedMessage('set_file_category', 'no-token-configured')).toContain('NUXT_MCP_TOKEN')
-    expect(unauthorizedMessage('set_file_category', 'token-missing')).toContain('未带 token')
-    expect(unauthorizedMessage('set_file_category', 'token-invalid')).toContain('不匹配')
+  it('操作人编码遵循 ADR §2.1 兼容契约', () => {
+    expect(formatStructuredAuditActor(sessionAdmin)).toEqual({ type: 'user', id: 'admin:admin-1' })
+    expect(formatStructuredAuditActor(mcpIngestion)).toEqual({ type: 'agent', id: 'admin:admin-1:key:key-mcp_ingestion' })
+    expect(formatTextAuditActor(sessionAdmin)).toBe('admin:admin-1')
+    expect(formatTextAuditActor(mcpIngestion)).toBe('admin:admin-1:key:key-mcp_ingestion')
   })
 })
 

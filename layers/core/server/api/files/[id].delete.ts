@@ -2,8 +2,9 @@ import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { quarantinePostgresFile } from '../../utils/file-physical-postgres'
 import { appLog, requestLogContext } from '../../../lib/logging'
+import { formatTextAuditActor } from '../../utils/auth-contract'
 import { getEventAuthPrincipal, injectTextActor } from '../../utils/auth-principal'
-import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
+import { splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
  * 把一个文件移出库与索引。`DELETE /api/files/:id`
@@ -48,7 +49,7 @@ export default defineEventHandler(async (event) => {
   const rawBody = (await readBody(event)) ?? {}
   setHeader(event, 'cache-control', 'no-store')
   const principal = getEventAuthPrincipal(event)
-  const body = hasFileMaintenanceControls(rawBody) ? injectTextActor(rawBody, principal) : rawBody
+  const auditActor = principal ? formatTextAuditActor(principal) : undefined
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw createError({ statusCode: 400, statusMessage: '文件 id 非法' })
@@ -68,8 +69,8 @@ export default defineEventHandler(async (event) => {
       return receipt
     }
     else {
-      const { options } = splitFileMaintenanceBody(body, 'remove')
-      const row = await maintainPostgresFile(pg, root, id, 'remove', {}, options)
+      const { options } = splitFileMaintenanceBody(rawBody, 'remove', auditActor)
+      const row = await maintainPostgresFile(pg, root, id, 'remove', {}, options, requestLogContext(event), { auditActor })
       result = { row, diskDeleted: false, referenceCount: row.referenceCount }
     }
   } catch (error) {

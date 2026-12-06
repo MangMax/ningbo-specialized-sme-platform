@@ -3,6 +3,7 @@ import { submitRosterImportMcp } from '../../utils/roster-import-mcp-submission'
 import { z } from 'zod'
 import { rosterImportMcpPayloadSchema } from '../../utils/roster-import-schema'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { requireMcpEventPrincipal } from '../../../../core/server/utils/mcp-authorization'
 
 export default defineApplicationMcpTool({
   name: 'save_roster_batch',
@@ -29,7 +30,7 @@ export default defineApplicationMcpTool({
     '证据指针可用**自然键**指向**本批新建**的查询/关系（`aliases[].sourceRelationRef`、',
     '`differences[].evidenceQueryRef`/`evidenceRelationRef`、`merges[].sourceRelationRef`/`evidenceQueryRef`，见契约 §8.7）——',
     '一个批次即可写完「查询 → 关系 → 别名/差异证据」；裸 id 仍可用于已存在的行。',
-    '**需要鉴权**（Authorization: Bearer <NUXT_MCP_TOKEN>）。',
+    '**需要鉴权**（管理员 MCP `business:write` 权限）。',
   ].join('\n'),
   inputSchema: z.object({
     idempotencyKey: z.string().min(1).describe('幂等键；同一来源重复调用必须给同一个值（库层面唯一）'),
@@ -40,5 +41,5 @@ export default defineApplicationMcpTool({
     sourceSha256: z.string().optional().describe('源文件内容 SHA-256；给不出留空'),
     payload: rosterImportMcpPayloadSchema,
   }),
-  handler: (input, event) => submitRosterImportMcp('commit', input, requestLogContext(event)),
+  handler: (input, event) => submitRosterImportMcp('commit', input, requestLogContext(event), requireMcpEventPrincipal(event)),
 })

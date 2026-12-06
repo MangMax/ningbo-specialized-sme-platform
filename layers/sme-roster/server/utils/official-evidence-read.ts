@@ -70,7 +70,7 @@ export function officialEvidenceRpcError(body:unknown,authorized:boolean):Respon
       && Reflect.ownKeys(args).every(key=>typeof key==='string' && ['batchId','receiptId','idempotencyKey','page','pageSize'].includes(key))) continue
     const contract=name==='get_roster_evidence'?evidenceReadSchema:name==='get_official_event'?eventReadSchema:importItemsReadSchema
     if(status!==401 && contract.safeParse(args).success) continue
-    return new Response(JSON.stringify({jsonrpc:'2.0',id:typeof rpc.id==='number'||typeof rpc.id==='string'?rpc.id:null,error:{code:status===401?-32001:-32602,message:status===401?'Configured MCP token required':'Invalid exact official read arguments'}}),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
+    return new Response(JSON.stringify({jsonrpc:'2.0',id:typeof rpc.id==='number'||typeof rpc.id==='string'?rpc.id:null,error:{code:status===401?-32001:-32602,message:status===401?'MCP authentication required':'Invalid exact official read arguments'}}),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
   }
   return null
 }

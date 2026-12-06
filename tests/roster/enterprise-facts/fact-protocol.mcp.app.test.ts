@@ -13,7 +13,9 @@ import { prepareFactCommand, commitPreparedFact, confirmedFactReferences, saveRe
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { nativeAppAdapter } from '../../support/native-app'
+import { issueFixtureApiKey } from '../../support/admin-auth'
 let base: string
+let mcpKey: { id: string; key: string }
 let directory: string
 let app: ReturnType<typeof nativeAppAdapter>
 const token = 'synthetic-fact-protocol'
@@ -51,7 +53,7 @@ async function assertConfirmed(enterpriseId: number, kind: string) {
 describe('skill consumer through real toolkit transport', () => {
   beforeAll(async () => {
     directory = await mkdtemp(join(tmpdir(), 'fact-protocol-'))
-    app = nativeAppAdapter({ dir: directory, token, launch: ({ cwd, port }) => ({ args: [join(cwd, '.output/server/index.mjs')], env: { HOST: '127.0.0.1', PORT: String(port), NUXT_MCP_TOKEN: token } }) })
+    app = nativeAppAdapter({ dir: directory, token, launch: ({ cwd, port }) => ({ args: [join(cwd, '.output/server/index.mjs')], env: { HOST: '127.0.0.1', PORT: String(port) } }) })
     await app.prepare()
     db = app.db
     ids = []
@@ -61,8 +63,9 @@ describe('skill consumer through real toolkit transport', () => {
     }
     await app.start()
     base = app.url('')
+    mcpKey = await issueFixtureApiKey(base, 'mcp_ingestion', 'fact-protocol-mcp')
     const url = new URL(base)
-    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url), { requestInit: { headers: { authorization: `Bearer ${mcpKey.key}` } } }))
     tools = await listAllMcpTools(params => client.listTools(params))
   }, 60000)
   afterAll(async () => {
@@ -91,7 +94,8 @@ describe('skill consumer through real toolkit transport', () => {
     const withdrawn = await mutate(id, { action: 'withdraw', factId: corrected.receipt.factId })
     expect(withdrawn.readback.facts.map((r: any) => r.status)).toEqual(['replaced', 'withdrawn'])
     expect(withdrawn.readback.history.map((r: any) => r.action)).toEqual(['assert', 'confirm', 'replace', 'replace', 'confirm', 'withdraw'])
-    expect(withdrawn.readback.history.every((r: any) => r.basis === basis && JSON.stringify(r.actor) === JSON.stringify(actor))).toBe(true)
+    const trustedMcpActor = { type: 'agent', id: `admin:fixture-admin-u1:key:${mcpKey.id}` }
+    expect(withdrawn.readback.history.every((r: any) => r.basis === basis && JSON.stringify(r.actor) === JSON.stringify(trustedMcpActor))).toBe(true)
     const replay = await commitPreparedFact(call, prepared)
     expect(replay.receipt).toEqual(asserted.receipt)
     expect(replay.currentVersionMatchesReceipt).toBe(false)

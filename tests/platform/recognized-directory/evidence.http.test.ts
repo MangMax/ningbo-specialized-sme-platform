@@ -1,6 +1,6 @@
 import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
-import { isMcpWriteTool } from '../../../server/mcp-access-policy'
+import { MCP_TOOL_AUTH_POLICIES } from '../../../server/mcp-access-policy'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as h3 from 'h3'
@@ -265,7 +265,7 @@ it('keeps capture history separate from current enterprise evidence across REST 
   const req = { ...request(evidence, 'mcp-archive'), payload: { platformQueries: [recognizedResultToImport(evidence)] } }
   const save = (await import('../../../layers/sme-roster/server/mcp/tools/save_roster_batch')).default as any
   const preflight = (await import('../../../layers/sme-roster/server/mcp/tools/preflight_roster_batch')).default as any
-  expect(isMcpWriteTool(save.name)).toBe(true)
+  expect(MCP_TOOL_AUTH_POLICIES[save.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'business:write' } })
   expect((await preflight.handler(req)).preflight.conflicts).toEqual([])
   const committed = await save.handler(req)
   expect(committed.status).toBe('committed')

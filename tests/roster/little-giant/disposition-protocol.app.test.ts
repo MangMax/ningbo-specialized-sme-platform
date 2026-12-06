@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { nativeAppAdapter } from '../../support/native-app'
+import { fixtureSessionActor } from '../../support/admin-auth'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { enterprise as enterpriseTable } from '../../../db/postgresql/enterprise-tables'
@@ -27,9 +28,9 @@ let fact: {
 }
 let currentVersion: string
 let expectedPlan: (request: unknown) => Promise<string>
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 beforeAll(async () => {
  dir = mkdtempSync('/tmp/cycle-pg-')
- vi.stubEnv('NUXT_MCP_TOKEN', token)
  app = nativeAppAdapter({dir, token})
  await app.prepare()
  pool = new pg.Pool({ connectionString: app.postgresUrl, options: '-c search_path=business,public' })
@@ -48,7 +49,8 @@ beforeAll(async () => {
  expectedPlan = async request => (await preflightPostgresDisposition(db, dispositionRequestSchema.parse(request))).planHash
  discovery = await readDevelopmentDiscovery()
  await app.start()
- await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp')), { requestInit:{headers:{authorization:'Bearer ' + token}} }))
+ session = await app.signInAdmin()
+ await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp')), { requestInit:{headers:session.headers} }))
  tools = await listAllMcpTools(params => client.listTools(params))
 }, 90000)
 afterAll(async () => {
@@ -62,8 +64,11 @@ afterAll(async () => {
  }
 })
 const decode=(r:any)=>r.structuredContent??JSON.parse(r.content.find((c:any)=>c.text).text)
-const http=async(action:string,body?:unknown,auth=token)=>{
- const response=await fetch(app.url('/api/roster/title-cycle-dispositions/'+action),{method:body?'POST':'GET',headers:{'content-type':'application/json',authorization:`Bearer ${auth}`},...(body?{body:JSON.stringify(body)}:{})})
+const http=async(action:string,body?:unknown,auth?:string)=>{
+ const headers = auth !== undefined
+  ? {'content-type':'application/json',authorization:`Bearer ${auth}`}
+  : session.headers
+ const response=await fetch(app.url('/api/roster/title-cycle-dispositions/'+action),{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})})
  return {status:response.status,body:await response.json()}
 }
 it('discovers strict actual toolkit schemas and runs assert confirm replace withdraw and immutable replay across transports',async()=>{
@@ -84,7 +89,7 @@ it('discovers strict actual toolkit schemas and runs assert confirm replace with
   return {receipt:decode(result),envelope}
  }
  expect(r.expectedVersion).toBe(currentVersion)
- expect((await http('preflight', r)).body.planHash).toBe(await expectedPlan(r))
+ expect((await http('preflight', r)).body.planHash).toBe(await expectedPlan({ ...r, actor: fixtureSessionActor }))
  const a=await run(r)
  await run(await request([{action:'confirm',id:a.receipt.ids[0],revision:1}],'confirm'))
  expect((await read()).rows).toMatchObject([{revision:2,status:'confirmed',fact,effectReady:false}])
@@ -93,6 +98,7 @@ it('discovers strict actual toolkit schemas and runs assert confirm replace with
  const history=decode(await client.callTool({name:'list_title_cycle_disposition_history',arguments:{enterpriseIds:[enterprise.id]}}))
  expect(history.rows.map((r:any)=>[r.revision,r.status])).toEqual([[1,'pending'],[2,'confirmed'],[3,'replaced'],[1,'pending'],[2,'withdrawn']])
  expect((await http('commit',a.envelope)).body).toEqual(a.receipt)
+ expect((await http('commit',a.envelope,token)).status).toBe(409)
  expect((await http('preflight',{...r,basis:'changed'})).status).toBe(409)
  const stale=await request([{action:'assert',enterpriseId:enterprise.id,fact}],'stale'),plan=await http('preflight',stale)
  await run(await request([{action:'assert',enterpriseId:enterprise.id,fact:{...fact,cycle:null}}],'advance'))

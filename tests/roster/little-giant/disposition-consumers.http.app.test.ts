@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { qualificationExportFixture } from '../current-export/fixtures/qualification-export'
+import { issueFixtureApiKey } from '../../support/admin-auth'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import * as s from '../fixtures/postgres-tables'
 import { eq } from 'drizzle-orm'
@@ -30,9 +31,9 @@ beforeAll(async () => {
  const clock = join(f.dir,'clock.mjs')
  writeFileSync(clock, `const D=Date;globalThis.Date=class extends D{constructor(...a){super(...(a.length?a:['2026-06-01T00:00:00Z']))}static now(){return 1780272000000}}`)
  process.env.NODE_OPTIONS = `${priorNodeOptions ?? ''} --import=${clock}`
- process.env.NUXT_MCP_TOKEN = f.token
  await f.start()
- await client.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp')), {requestInit:{headers:{authorization:`Bearer ${f.token}`}}}))
+ const mcpKey = await issueFixtureApiKey(f.url(''), 'mcp_ingestion', 'disp-consumers-mcp')
+ await client.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp')), {requestInit:{headers:{authorization:`Bearer ${mcpKey.key}`}}}))
  const tools = await listAllMcpTools(params => client.listTools(params))
  for (const name of ['preflight_title_cycle_disposition','commit_title_cycle_disposition','get_current_title_cycle_dispositions','list_title_cycle_disposition_history']) expect(tools.tools.find(tool=>tool.name===name)).toBeDefined()
 },90000)

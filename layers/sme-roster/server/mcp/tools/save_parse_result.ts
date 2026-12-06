@@ -1,5 +1,6 @@
 import { requestLogContext } from '../../../../core/lib/logging'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { mcpStructuredActor } from '../../../../core/server/utils/mcp-authorization'
 import { usePostgresFileDb } from '../../../../core/server/utils/file-store-postgres'
 import { savePostgresParseMcp } from '../../utils/parse-maintenance-postgres'
 import { parseSave105 } from '../../utils/parse-maintenance-contract'
@@ -7,9 +8,9 @@ export default defineApplicationMcpTool({
   name: 'save_parse_result', title: '写回解析段/状态(兼容旧载荷及版本保护)',
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   description: [
-    '按稳定fileId或精确relPath(恰给其一)写解析段与/或parseState。需要NUXT_MCP_TOKEN。',
+    '按稳定fileId或精确relPath(恰给其一)写解析段与/或parseState。需要管理员 MCP business:write 权限。',
     '兼容入口:历史unknown结果可沿用无inputRef写入;一旦结果bound,任何段替换必须带完整inputRef,否则409要求重读预检,不能降回unknown。仅状态更正保留原依据,真回放先返回原回执。当前解析应先preflight_file_parse_result,再commit_file_parse_result强制冻结输入。',
-    '旧载荷仅{fileId|relPath,parts?,parseState?}保持可用,返回原{file,parts,parseState};仅改状态时顶层parts=[]、file.parts保留。旧调用为盲写,无客户端并发/幂等恢复保护,审计明确归属于legacy adapter,不代表用户确认依据。',
+    '旧载荷仅{fileId|relPath,parts?,parseState?}保持可用,返回原{file,parts,parseState};仅改状态时顶层parts=[]、file.parts保留。旧调用为盲写,无客户端并发/幂等恢复保护,审计明确归属于当前认证主体,不代表用户确认依据。',
     '现代载荷先get_file_parse_result读取version,再完整提供expectedVersion/idempotencyKey/actor:{type:user|agent,id}/reason。部分混入现代封套字段一律拒绝,不得降级。现代成功返回{receiptId,replayed,state}。',
     '容量上限(两种载荷均适用):最多1000段、每个attachment最多500字符;超限明确拒绝且不写入、不截断。',
     'parts是全部代理段的全量替换;[]清空代理段并恢复evidence派生段。省略parts只改parseState,所有段保留。提供parts而省略parseState置parsed。null不等于省略。',
@@ -23,6 +24,6 @@ export default defineApplicationMcpTool({
     const pg = usePostgresFileDb()
     const root = useRuntimeConfig().filesDir
     const context = requestLogContext(event)
-    return savePostgresParseMcp(pg, input, root, context)
+    return savePostgresParseMcp(pg, input, root, context, mcpStructuredActor(event))
   },
 })

@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { nativeAppAdapter } from '../../support/native-app'
+import { issueFixtureApiKey } from '../../support/admin-auth'
 
 const dir = mkdtempSync(join(tmpdir(), 'archive-list-mcp-'))
 const app = nativeAppAdapter({ dir, token: 'archive-list-fixture' })
@@ -12,7 +13,10 @@ const client = new Client({ name: 'archive-list-test', version: '1' })
 
 beforeAll(async () => {
   await app.start()
-  await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp'))))
+  const mcpKey = await issueFixtureApiKey(app.url(''), 'mcp_readonly', 'archive-list-mcp-ro')
+  await client.connect(new StreamableHTTPClientTransport(new URL(app.url('/mcp')), {
+    requestInit: { headers: { authorization: `Bearer ${mcpKey.key}` } },
+  }))
 }, 60_000)
 
 afterAll(async () => {

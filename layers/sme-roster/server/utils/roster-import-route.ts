@@ -4,9 +4,13 @@ import { getEventAuthPrincipal } from '../../../core/server/utils/auth-principal
 import { handlePostgresRosterImportRequest, type RosterImportAction } from './roster-import-http'
 
 export function createRosterImportHandler(action: RosterImportAction) {
-  return createCoreRouteHandler((request, event) => handlePostgresRosterImportRequest(action, request, {
-    authorized: Boolean(getEventAuthPrincipal(event)),
-    filesDir: useRuntimeConfig().filesDir,
-    logContext: requestLogContext(event),
-  }))
+  return createCoreRouteHandler((request, event) => {
+    const principal = getEventAuthPrincipal(event)
+    return handlePostgresRosterImportRequest(action, request, {
+      authorized: Boolean(principal),
+      principal,
+      filesDir: useRuntimeConfig().filesDir,
+      logContext: requestLogContext(event),
+    })
+  })
 }

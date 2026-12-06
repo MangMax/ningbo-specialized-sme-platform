@@ -4,7 +4,7 @@ import { savePostgresDecision102 } from '../../../layers/sme-roster/server/utils
 import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { capturedTool } from '../../support/mcp-definition'
-import { isMcpWriteTool } from '../../../server/mcp-access-policy'
+import { MCP_TOOL_AUTH_POLICIES } from '../../../server/mcp-access-policy'
 import { syntheticRecognizedQuery } from '../fixtures/recognized-source'
 import { listPostgresCurrentQualified } from '../../../layers/sme-roster/lib/roster/current-qualified-query-postgres'
 import { readPostgresCurrentQualification, readPostgresCurrentDetailBatch, readPostgresCurrentStatusBatch } from '../../../layers/sme-roster/lib/roster/current-qualification-postgres'
@@ -199,14 +199,15 @@ it('uses the same strict MCP handlers and guarded discovery classification', asy
  vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
  const preflight = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/preflight_qualification_decision')).default)
  const commit = capturedTool((await import('../../../layers/sme-roster/server/mcp/tools/commit_qualification_decision')).default)
- expect(isMcpWriteTool(preflight.name)).toBe(true)
- expect(isMcpWriteTool(commit.name)).toBe(true)
+ expect(MCP_TOOL_AUTH_POLICIES[preflight.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'business:write' } })
+ expect(MCP_TOOL_AUTH_POLICIES[commit.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'business:write' } })
  const latest = (await decisions()).at(-1)!
  const input = { ...command, actor: fixtureKeyActor, expectedCurrentId: latest.id, idempotencyKey: 'mcp-confirm' }
  const plan = await preflight.handler(input) as any
  expect(plan.qualification).toEqual(command.decision.currentQualification)
  const saved = await commit.handler({ command: input, planHash: plan.planHash })
  expect(saved).toMatchObject({ versionId: expect.any(Number) })
+ expect(await commit.handler({ command: input, planHash: plan.planHash })).toEqual(saved)
  expect((await post('qualification-commit', { command: input, planHash: plan.planHash })).body).toEqual(saved)
  const invalid = await commit.handler({ command: input, planHash: plan.planHash, extra: true }) as any
  expect(invalid.isError).toBe(true)
