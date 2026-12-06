@@ -114,9 +114,8 @@ export default defineNuxtConfig({
     // 跨源白名单(逗号分隔);默认只放行本机开发来源,避免 tus 默认的 `*`。
     tusAllowedOrigins:
       'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3470,http://127.0.0.1:3470',
-    // 历史配置值仍供脱敏使用。/mcp 按管理员会话或带 MCP 权限的 API Key 授权。
+    // 历史凭证值仅用于任务回读和导出脱敏。
     mcpToken: '',
-    // 旧 HTTP 配置仍供历史资料脱敏和内部调用方使用。
     apiToken: '',
     /**
      * **通路 a(在线 PaddleOCR API)的凭证**(票 14)。

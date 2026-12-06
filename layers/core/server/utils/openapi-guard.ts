@@ -2,7 +2,7 @@
  * 「生产环境要藏掉的 Nitro 内建 OpenAPI 路径」的**纯判据**(票 19)。
  *
  * 抽出来单独放,是因为中间件(`server/middleware/openapi-prod-guard.ts`)要 import h3,
- * 而裸 node 的 vitest 进程解析不到 h3(见 `server/utils/api-auth.ts` 顶部的说明)。
+ * 而裸 node 的 vitest 进程解析不到 h3。
  * 判据本身是纯的,放这里就能单测;中间件只剩「读路径 → 问这里 → 抛 404」三行。
  */
 

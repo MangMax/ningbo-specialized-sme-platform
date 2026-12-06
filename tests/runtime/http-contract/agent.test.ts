@@ -15,12 +15,6 @@ import {
   progressPercent,
   type JobState,
 } from '../../../layers/core/lib/job'
-import {
-  readApiToken,
-  resolveApiAuth,
-  specLeaksToken,
-  unauthorizedApiMessage,
-} from '../../../layers/core/server/utils/api-auth'
 import { clearJobSpecs, getJobSpec, jobSpecs, registerJob } from '../../../layers/core/server/utils/job-spec-registry'
 import type { JobSpec } from '../../../layers/core/server/utils/job-contract'
 import type { PostgresJobContext } from '../../../layers/core/server/utils/job-runner-postgres'
@@ -194,61 +188,6 @@ describe('lib/csv —— 多值查询参数的解析规则(抽出来的那一份
     expect(parseCsvQuery('')).toBeUndefined()
     expect(parseCsvQuery('  ')).toBeUndefined()
     expect(parseCsvQuery(',,')).toBeUndefined()
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 6. 鉴权(HTTP 面的头名)
-// ---------------------------------------------------------------------------
-
-describe('api-auth 鉴权判据', () => {
-  it('readApiToken 认 Bearer / 裸 token / X-API-Token;取不到给 null', () => {
-    expect(readApiToken({ authorization: 'Bearer abc' })).toBe('abc')
-    expect(readApiToken({ authorization: 'bearer abc' })).toBe('abc')
-    expect(readApiToken({ authorization: 'abc' })).toBe('abc')
-    expect(readApiToken({ 'x-api-token': 'abc' })).toBe('abc')
-    expect(readApiToken({ authorization: 'Bearer abc', 'x-api-token': 'zzz' })).toBe('abc')
-    for (const h of [undefined, {}, { authorization: '' }, { authorization: '  ' }, { authorization: 'Bearer' }]) {
-      expect(readApiToken(h as never)).toBeNull()
-    }
-  })
-
-  it('resolveApiAuth 把「没配 / 没带 / 带错 / 带对」分得开', () => {
-    expect(resolveApiAuth({ given: null, configured: '' }).reason).toBe('no-token-configured')
-    expect(resolveApiAuth({ given: null, configured: undefined }).reason).toBe('no-token-configured')
-    expect(resolveApiAuth({ given: null, configured: 's' }).reason).toBe('token-missing')
-    expect(resolveApiAuth({ given: 'wrong', configured: 's' }).reason).toBe('token-invalid')
-    expect(resolveApiAuth({ given: 's', configured: 's' })).toEqual({ writeAuthorized: true, reason: 'authorized' })
-    // 反向默认:服务端没配 = 写/任务类整体关闭,即便请求带了 token。
-    expect(resolveApiAuth({ given: 'anything', configured: '' }).writeAuthorized).toBe(false)
-    // 「配了个空串」不等于「人人可写」。
-    expect(resolveApiAuth({ given: '', configured: '' }).writeAuthorized).toBe(false)
-  })
-
-  it('拒绝文案说清是哪一种没带', () => {
-    expect(unauthorizedApiMessage('no-token-configured')).toContain('NUXT_API_TOKEN')
-    expect(unauthorizedApiMessage('token-missing')).toContain('未带 token')
-    expect(unauthorizedApiMessage('token-invalid')).toContain('不匹配')
-  })
-
-  it('★ 密钥不进 spec:specLeaksToken 能判出来,且对占位文案不误报', () => {
-    const secret = 'super-secret-token-value'
-    // 泄露了:spec 里出现了真 token。
-    expect(specLeaksToken({ paths: { '/x': { get: { example: secret } } } }, secret)).toBe(true)
-    expect(specLeaksToken(JSON.stringify({ a: { b: secret } }), secret)).toBe(true)
-    // 没泄露:只有**占位文案**(头名与「<token>」这种说明),这是 spec 里应该有的样子。
-    const placeholderSpec = {
-      components: {
-        securitySchemes: {
-          bearerAuth: { type: 'http', scheme: 'bearer', description: '`NUXT_API_TOKEN` 的值。' },
-        },
-      },
-    }
-    expect(specLeaksToken(placeholderSpec, secret)).toBe(false)
-    // 未配置 / 空 token:一律不报(空串在 JSON 里到处都是,拿它比全是误报)。
-    expect(specLeaksToken(placeholderSpec, '')).toBe(false)
-    expect(specLeaksToken(placeholderSpec, null)).toBe(false)
-    expect(specLeaksToken(placeholderSpec, undefined)).toBe(false)
   })
 })
 
