@@ -64,8 +64,11 @@ defineRouteMeta({
           bearerAuth: {
             type: 'http',
             scheme: 'bearer',
-            description: '`NUXT_API_TOKEN` 的值。写/任务类接口需要。',
+            description: '以 Authorization: Bearer 发送管理员签发的 REST API 密钥。可执行的操作取决于密钥权限。',
           },
+          apiKeyHeader: { type: 'apiKey', in: 'header', name: 'X-API-Key', description: '以请求头发送 REST API 密钥。' },
+          adminSession: { type: 'apiKey', in: 'cookie', name: '__Secure-better-auth.session_token', description: '生产或 HTTPS 环境的管理员会话 Cookie。' },
+          localAdminSession: { type: 'apiKey', in: 'cookie', name: 'better-auth.session_token', description: '本地 HTTP 开发环境的管理员会话 Cookie。' },
         },
       },
     },

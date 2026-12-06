@@ -7,9 +7,36 @@ import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
+import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
+
+it('publishes the credentials and permissions accepted by file parse operations', async () => {
+  const spec = await readDevelopmentDiscovery()
+  const schemes = spec.components.securitySchemes
+  expect(schemes.bearerAuth).toMatchObject({ type: 'http', scheme: 'bearer' })
+  expect(schemes.apiKeyHeader).toMatchObject({ type: 'apiKey', in: 'header', name: 'X-API-Key' })
+  expect(schemes.adminSession).toMatchObject({ in: 'cookie', name: '__Secure-better-auth.session_token' })
+  expect(schemes.localAdminSession).toMatchObject({ in: 'cookie', name: 'better-auth.session_token' })
+
+  const path = '/api/files/{id}/parse-result'
+  for (const [method, suffix] of [
+    ['get', ''], ['get', '/history'], ['put', ''], ['patch', ''], ['post', '/preflight'], ['post', '/commit'],
+  ] as const) {
+    const operation = spec.paths[path + suffix][method]
+    expect(operation.description).toContain(method === 'get' ? 'business:read' : 'business:write')
+    expect(operation.security).toEqual(expect.arrayContaining([
+      { bearerAuth: [] }, { apiKeyHeader: [] }, { adminSession: [] }, { localAdminSession: [] },
+    ]))
+    expect(operation.responses).toHaveProperty('401')
+    expect(operation.responses).toHaveProperty('403')
+    expect(operation.description).not.toMatch(/NUXT_API_TOKEN|X-API-Token/i)
+  }
+  expect(spec.paths[path + '/commit'].post.requestBody.content['application/json'].schema.required)
+    .toEqual(['parts', 'inputRef', 'expectedVersion', 'idempotencyKey', 'reason'])
+}, 90_000)
+
 const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
 const AUTH_SECRET = 'synthetic-rest-authz-secret-must-be-at-least-32-chars'
 // Minimal valid 1x1 PNG bytes for testing GET /api/pdf-pages?page=1

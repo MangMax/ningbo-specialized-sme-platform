@@ -11,9 +11,11 @@ import { enterprise as enterpriseTable } from '../../../db/postgresql/enterprise
 import { record as recordTable, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
 import { sourceDocument } from '../../../db/postgresql/official-evidence-tables'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'official-source-directory-'))
+const fileKey = 'source-directory-fixture-key'
 mkdirSync(join(dir, 'files', 'nested'), { recursive: true })
 writeFileSync(join(dir, 'files', 'known.pdf'), '%PDF-1.4\n')
 writeFileSync(join(dir, 'files', 'nested', 'known.pdf'), '%PDF-1.4\n')
@@ -44,6 +46,7 @@ let service: { baseUrl: string; stop: () => Promise<void> }
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  await registerFixtureAdmin(fixturePool.pool, fileKey)
   db = drizzle({ client: fixturePool.pool })
   const [enterprise] = await db.insert(enterpriseTable).values({ name: '目录合成企业', nameNorm: '目录合成企业' }).returning()
   const [record] = await db.insert(recordTable).values({ enterpriseId: enterprise!.id, source: 'jxj', titleCode: 'specialized_sme' }).returning()
@@ -78,19 +81,16 @@ afterAll(async () => {
     finally { postgres?.close(); rmSync(dir, { recursive: true, force: true }) }
   }
 })
-const read = async (url: string) => {
-  const response = await fetch(service.baseUrl + url)
-  expect(response.status).toBe(200)
-  expect(response.headers.get('cache-control')).toContain('no-store')
-  return response.json()
-}
+const fileHead = (path: string) => fetch(`${service.baseUrl}/api/files/${path}`, {
+  method: 'HEAD', headers: { authorization: `Bearer ${fileKey}` },
+})
 
 it('reports missing files through HTTP HEAD instead of falling back to an HTML page', async () => {
-  const missing = await fetch(`${service.baseUrl}/api/files/missing.pdf`, { method: 'HEAD' })
+  const missing = await fileHead('missing.pdf')
   expect(missing.status).toBe(404)
   expect(await missing.text()).toBe('')
   for (const path of ['known.pdf', 'nested/known.pdf']) {
-    const found = await fetch(`${service.baseUrl}/api/files/${path}`, { method: 'HEAD' })
+    const found = await fileHead(path)
     expect(found.status).toBe(200)
     expect(found.headers.get('content-type')).toBe('application/pdf')
     expect(found.headers.get('content-length')).toBe('9')
