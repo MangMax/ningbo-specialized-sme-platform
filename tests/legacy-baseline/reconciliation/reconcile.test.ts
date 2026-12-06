@@ -1,4 +1,10 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { USCC_ALPHABET, USCC_WEIGHTS } from '../../../layers/core/lib/enterprise-uscc.ts'
 import {
   evaluateLegacyExportRows,
   type FrozenLegacySnapshot,
@@ -8,6 +14,8 @@ import {
   type ExportTableDataset,
 } from '../../../tools/legacy-baseline/reconcile.ts'
 import { parseLegacyExportSql } from '../../../tools/legacy-baseline/sql-contract.ts'
+
+const CLI_PATH = resolve(fileURLToPath(new URL('../../../tools/legacy-baseline/cli.ts', import.meta.url)))
 
 const SQL_FIXTURE = `
 SELECT
@@ -299,5 +307,94 @@ describe('one-enterprise-per-row, latest-mentoring, and cell-level reconciliatio
     )
     expect(unexpectedShared.summary.passed).toBe(false)
     expect(unexpectedShared.summary.enterpriseSet.unexpectedSharedCount).toBe(1)
+  })
+
+  it('enforces strict CLI flags, consumes coreMerges in identity CLI, and exits non-zero on reconcile regressions', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'legacy-cli-test-'))
+    try {
+      const runCli = (...args: string[]) =>
+        spawnSync('node', [CLI_PATH, ...args], { encoding: 'utf8' })
+
+      // 1. Unknown flag must fail non-zero
+      const unknownFlag = runCli('reconcile', '--bogus-flag', 'x')
+      expect(unknownFlag.status).not.toBe(0)
+
+      // 2. Missing candidate file must fail non-zero
+      const refPath = join(tempDir, 'ref.json')
+      const candPath = join(tempDir, 'cand.json')
+      const badCandPath = join(tempDir, 'bad-cand.json')
+      const keysPath = join(tempDir, 'keys.json')
+      const baseDataset: ExportTableDataset = {
+        headers: ['企业名称', '备注'],
+        rows: [
+          { enterpriseKey: 'USCC:A', rowId: '1:1', ezsId: 1, eciId: 1, cells: { 企业名称: '甲', 备注: null } },
+          { enterpriseKey: 'USCC:A', rowId: '1:2', ezsId: 1, eciId: 2, cells: { 企业名称: '甲', 备注: null } },
+        ],
+      }
+      const goodCandidate: ExportTableDataset = {
+        headers: ['企业名称', '备注'],
+        rows: [
+          { enterpriseKey: 'USCC:A', rowId: '1:0', ezsId: 1, eciId: null, cells: { 企业名称: '甲', 备注: null } },
+        ],
+      }
+      const badCandidate: ExportTableDataset = {
+        headers: ['企业名称', '备注'],
+        rows: [
+          { enterpriseKey: 'USCC:A', rowId: '1:0', ezsId: 1, eciId: null, cells: { 企业名称: '甲', 备注: '' } },
+        ],
+      }
+      writeFileSync(refPath, JSON.stringify(baseDataset), 'utf8')
+      writeFileSync(candPath, JSON.stringify(goodCandidate), 'utf8')
+      writeFileSync(badCandPath, JSON.stringify(badCandidate), 'utf8')
+      writeFileSync(keysPath, JSON.stringify(['USCC:A']), 'utf8')
+
+      const missingFile = runCli('reconcile', '--reference', refPath, '--candidate', join(tempDir, 'nonexistent.json'))
+      expect(missingFile.status).not.toBe(0)
+
+      // 3. Reconcile pass exits 0
+      const passRun = runCli('reconcile', '--reference', refPath, '--candidate', candPath, '--expected-keys', keysPath, '--allow-eci-expansion')
+      expect(passRun.status).toBe(0)
+      expect(JSON.parse(passRun.stdout).passed).toBe(true)
+
+      // 4. Reconcile regression exits non-zero (1)
+      const failRun = runCli('reconcile', '--reference', refPath, '--candidate', badCandPath, '--expected-keys', keysPath, '--allow-eci-expansion')
+      expect(failRun.status).toBe(1)
+      expect(JSON.parse(failRun.stdout).passed).toBe(false)
+
+      // 5. Identity CLI consumes coreMerges and rejects invalid lead-list ownership
+      const pre = '91330200MA0000010'
+      const rem = (31 - ([...pre].reduce((s, c, i) => s + USCC_ALPHABET.indexOf(c) * USCC_WEIGHTS[i]!, 0) % 31)) % 31
+      const validCode = pre + USCC_ALPHABET[rem]
+      const snapPath = join(tempDir, 'snap.json')
+      const corePath = join(tempDir, 'core.json')
+      const detailPath = join(tempDir, 'detail.json')
+      writeFileSync(snapPath, JSON.stringify({
+        metadata: { connectionName: 'test', database: 'test', capturedAt: '2026-12-06T00:00:00.000Z', statisticalYear: 2026 },
+        schemaColumns: [],
+        summaryRows: [{ id: 1, credit_code: validCode, enterprise_name: 'B', clue_source_1: 'synthetic' }],
+        cultivationInfoRows: [],
+        mentoringRows: [],
+        mentoringDetailAiRows: [],
+      }), 'utf8')
+      writeFileSync(corePath, JSON.stringify({
+        coreEnterprises: [
+          { id: 2, name: 'B', usccNorm: validCode },
+          { id: 3, name: 'C', usccNorm: null },
+        ],
+        coreMerges: [{ fromEnterpriseId: 2, intoEnterpriseId: 3 }],
+        leadListVersions: [{ id: 11, series: 's', channelCode: 'c', listTypeCode: 't', acquiredOn: '2026-01-01' }],
+        leadListSources: [{ id: 10, versionId: 12, fileId: 13, sourceLabel: 'bad' }],
+        leadListRows: [{ id: 14, versionId: 11, sourceId: 10, enterpriseId: 999, uscc: validCode, name: 'B', rowNumber: 1 }],
+      }), 'utf8')
+
+      const idRun = runCli('identity', '--snapshot', snapPath, '--core-ref', corePath, '--out-detail', detailPath)
+      expect(idRun.status).toBe(0)
+      const detail = JSON.parse(readFileSync(detailPath, 'utf8'))
+      expect(detail.linkedRows[0].canonicalEnterpriseId).toBe(3)
+      expect(detail.linkedRows[0].leadSources).toEqual([])
+      expect(detail.linkedRows[0].leadSourceStatus).toBe('lead_list_integrity_conflict')
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

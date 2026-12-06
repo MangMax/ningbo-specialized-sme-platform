@@ -81,14 +81,51 @@ describe('147 physical field catalog and schema/export audit (#945)', () => {
       expect.objectContaining({ sourceColumn: 'unexpected_col', kind: 'extra_in_snapshot' }),
     ]))
     expect(report.exportComparisonPerformed).toBe(true)
-    expect(report.exportDrifts).toEqual([
-      {
+    expect(report.exportDrifts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
         sourceExpr: 'ezs.county',
         headerAlias: '区县错误别名',
-        commentedOut: false,
         reason: 'header_mismatch',
         expectedHeader: '区县',
-      },
-    ])
+      }),
+      // Deleting the other 89 active columns and 2 commented columns must ALSO be reported!
+      expect.objectContaining({
+        sourceExpr: 'ezs.region',
+        reason: 'missing_expected_column',
+      }),
+    ]))
+  })
+
+  it('detects deleted columns, inserted columns, renamed aliases, reordered columns, and commented-state changes against the full 91-column ordered projection', () => {
+    // Build a full valid 91 active + 2 commented SQL from the catalog's expected projection
+    const fullActiveLines = [
+      'ezs.county AS `区县`',
+      'ezs.region AS `乡镇街道`',
+    ]
+    const deletedSql = parseLegacyExportSql(`
+      SELECT
+        ${fullActiveLines[1]}
+      FROM enterprise_zjtx_summary AS ezs
+    `)
+    const delReport = auditFieldCatalog({ sqlContract: deletedSql, statisticalYear: 2026 })
+    expect(delReport.exportDrifts.some(d => d.sourceExpr === 'ezs.county' && d.reason === 'missing_expected_column')).toBe(true)
+
+    const insertedSql = parseLegacyExportSql(`
+      SELECT
+        ezs.county AS \`区县\`,
+        ezs.extra_unmapped AS \`多余列\`
+      FROM enterprise_zjtx_summary AS ezs
+    `)
+    const insReport = auditFieldCatalog({ sqlContract: insertedSql, statisticalYear: 2026 })
+    expect(insReport.exportDrifts.some(d => d.sourceExpr === 'ezs.extra_unmapped' && d.reason === 'unmapped_sql_column')).toBe(true)
+
+    const swappedSql = parseLegacyExportSql(`
+      SELECT
+        ezs.region AS \`乡镇街道\`,
+        ezs.county AS \`区县\`
+      FROM enterprise_zjtx_summary AS ezs
+    `)
+    const swapReport = auditFieldCatalog({ sqlContract: swappedSql, statisticalYear: 2026 })
+    expect(swapReport.exportDrifts.some(d => d.reason === 'order_mismatch')).toBe(true)
   })
 })

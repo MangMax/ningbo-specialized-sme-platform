@@ -1,15 +1,18 @@
 import type { TableColumnMeta } from './baseline.ts'
 import {
+  EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION,
+  EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION,
   JOINED_EXPORT_EXTRA_FIELDS,
   LEGACY_147_FIELD_CATALOG,
   resolveFieldYear,
   resolveStatisticalWindow,
+  type ExpectedExportProjectionColumn,
   type FieldDisposition,
   type FieldDomainBoundary,
   type FieldValueKind,
 } from './field-catalog.ts'
 import { stableJsonHash } from './privacy-guard.ts'
-import type { LegacySqlContract } from './sql-contract.ts'
+import type { LegacySqlColumn, LegacySqlContract } from './sql-contract.ts'
 
 export interface SchemaDriftItem {
   sourceColumn: string
@@ -22,8 +25,16 @@ export interface ExportMappingDriftItem {
   sourceExpr: string
   headerAlias: string
   commentedOut: boolean
-  reason: 'unmapped_sql_column' | 'header_mismatch'
+  reason:
+    | 'unmapped_sql_column'
+    | 'header_mismatch'
+    | 'missing_expected_column'
+    | 'order_mismatch'
+    | 'commented_state_mismatch'
+    | 'duplicate_sql_column'
   expectedHeader?: string | null
+  expectedOrdinal?: number | null
+  actualOrdinal?: number | null
 }
 
 export interface FieldCatalogAuditReport {
@@ -32,6 +43,10 @@ export interface FieldCatalogAuditReport {
   catalogColumnCount: number
   uniqueSourceColumnCount: number
   joinedExtraFieldCount: number
+  expectedActiveExportColumnCount: number
+  expectedCommentedExportColumnCount: number
+  actualActiveExportColumnCount: number | null
+  actualCommentedExportColumnCount: number | null
   catalogIntegrityOk: boolean
   windowResolvedYears: number[]
   schemaComparisonPerformed: boolean
@@ -147,58 +162,141 @@ export function auditFieldCatalog(options: {
     }
   }
 
-  // Compare against legacy-export.sql columns
+  // Compare against expected ordered legacy-export.sql projection (active & commented separately)
   const exportDrifts: ExportMappingDriftItem[] = []
   const exportComparisonPerformed = Boolean(options.sqlContract)
   if (options.sqlContract) {
-    const extraByKey = new Map(
-      JOINED_EXPORT_EXTRA_FIELDS.map(f => [`${f.tableAlias}.${f.sourceColumn}`, f]),
-    )
-    const allSqlCols = [...options.sqlContract.activeColumns, ...options.sqlContract.commentedColumns]
-    for (const col of allSqlCols) {
-      if (col.tableAlias === 'ezs') {
-        const spec = byName.get(col.columnName)
-        if (!spec) {
+    const compareProjection = (
+      expected: readonly ExpectedExportProjectionColumn[],
+      actual: readonly LegacySqlColumn[],
+      otherExpectedMap: Map<string, ExpectedExportProjectionColumn>,
+    ) => {
+      const expectedByExpr = new Map(expected.map(e => [`${e.tableAlias}.${e.sourceColumn}`, e]))
+      const actualByExpr = new Map<string, LegacySqlColumn>()
+
+      for (const col of actual) {
+        const expr = col.sourceExpr
+        if (actualByExpr.has(expr)) {
           exportDrifts.push({
-            sourceExpr: col.sourceExpr,
+            sourceExpr: expr,
             headerAlias: col.headerAlias,
             commentedOut: col.commentedOut,
-            reason: 'unmapped_sql_column',
+            reason: 'duplicate_sql_column',
+            actualOrdinal: col.ordinal,
           })
-        } else if (spec.exportHeader !== col.headerAlias) {
+          continue
+        }
+        actualByExpr.set(expr, col)
+
+        const exp = expectedByExpr.get(expr)
+        if (!exp) {
+          const other = otherExpectedMap.get(expr)
+          if (other) {
+            exportDrifts.push({
+              sourceExpr: expr,
+              headerAlias: col.headerAlias,
+              commentedOut: col.commentedOut,
+              reason: 'commented_state_mismatch',
+              expectedHeader: other.exportHeader,
+              expectedOrdinal: other.ordinal,
+              actualOrdinal: col.ordinal,
+            })
+          } else {
+            exportDrifts.push({
+              sourceExpr: expr,
+              headerAlias: col.headerAlias,
+              commentedOut: col.commentedOut,
+              reason: 'unmapped_sql_column',
+              actualOrdinal: col.ordinal,
+            })
+          }
+          continue
+        }
+
+        if (exp.exportHeader !== col.headerAlias) {
           exportDrifts.push({
-            sourceExpr: col.sourceExpr,
+            sourceExpr: expr,
             headerAlias: col.headerAlias,
             commentedOut: col.commentedOut,
             reason: 'header_mismatch',
-            expectedHeader: spec.exportHeader,
+            expectedHeader: exp.exportHeader,
+            expectedOrdinal: exp.ordinal,
+            actualOrdinal: col.ordinal,
           })
         }
-      } else {
-        const extra = extraByKey.get(`${col.tableAlias}.${col.columnName}`)
-        if (!extra) {
+      }
+
+      // Check deleted/missing expected columns
+      for (const exp of expected) {
+        const expr = `${exp.tableAlias}.${exp.sourceColumn}`
+        if (!actualByExpr.has(expr)) {
           exportDrifts.push({
-            sourceExpr: col.sourceExpr,
-            headerAlias: col.headerAlias,
-            commentedOut: col.commentedOut,
-            reason: 'unmapped_sql_column',
+            sourceExpr: expr,
+            headerAlias: exp.exportHeader,
+            commentedOut: exp.commentedOut,
+            reason: 'missing_expected_column',
+            expectedHeader: exp.exportHeader,
+            expectedOrdinal: exp.ordinal,
+            actualOrdinal: null,
           })
-        } else if (extra.exportHeader !== col.headerAlias) {
+        }
+      }
+
+      // Check relative order over common expected columns
+      const commonExpectedOrder = expected
+        .map(e => `${e.tableAlias}.${e.sourceColumn}`)
+        .filter(expr => actualByExpr.has(expr))
+      const commonActualOrder = actual
+        .map(c => c.sourceExpr)
+        .filter(expr => expectedByExpr.has(expr))
+
+      const minLen = Math.min(commonExpectedOrder.length, commonActualOrder.length)
+      for (let i = 0; i < minLen; i += 1) {
+        if (commonActualOrder[i] !== commonExpectedOrder[i]) {
+          const expr = commonActualOrder[i]!
+          const col = actualByExpr.get(expr)!
+          const exp = expectedByExpr.get(expr)!
           exportDrifts.push({
-            sourceExpr: col.sourceExpr,
+            sourceExpr: expr,
             headerAlias: col.headerAlias,
             commentedOut: col.commentedOut,
-            reason: 'header_mismatch',
-            expectedHeader: extra.exportHeader,
+            reason: 'order_mismatch',
+            expectedHeader: exp.exportHeader,
+            expectedOrdinal: exp.ordinal,
+            actualOrdinal: col.ordinal,
           })
         }
       }
     }
+
+    const activeExpectedMap = new Map(
+      EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION.map(e => [`${e.tableAlias}.${e.sourceColumn}`, e]),
+    )
+    const commentedExpectedMap = new Map(
+      EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION.map(e => [`${e.tableAlias}.${e.sourceColumn}`, e]),
+    )
+
+    compareProjection(EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION, options.sqlContract.activeColumns, commentedExpectedMap)
+    compareProjection(EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION, options.sqlContract.commentedColumns, activeExpectedMap)
   }
+
+  // Verify internal consistency of EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION against catalog + extra fields
+  const extraByKey = new Map(JOINED_EXPORT_EXTRA_FIELDS.map(f => [`${f.tableAlias}.${f.sourceColumn}`, f]))
+  const expectedProjectionAligned = EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION.every((p) => {
+    if (p.tableAlias === 'ezs') return byName.get(p.sourceColumn)?.exportHeader === p.exportHeader
+    const ex = extraByKey.get(`${p.tableAlias}.${p.sourceColumn}`)
+    return Boolean(ex && !ex.commentedOutInLegacySql && ex.exportHeader === p.exportHeader)
+  }) && EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION.every((p) => {
+    const ex = extraByKey.get(`${p.tableAlias}.${p.sourceColumn}`)
+    return Boolean(ex && ex.commentedOutInLegacySql && ex.exportHeader === p.exportHeader)
+  })
 
   const catalogIntegrityOk = LEGACY_147_FIELD_CATALOG.length === 147
     && byName.size === 147
     && LEGACY_147_FIELD_CATALOG.every((f, idx) => f.ordinal === idx + 1)
+    && EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION.length === 91
+    && EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION.length === 2
+    && expectedProjectionAligned
 
   return {
     statisticalYear,
@@ -206,6 +304,10 @@ export function auditFieldCatalog(options: {
     catalogColumnCount: LEGACY_147_FIELD_CATALOG.length,
     uniqueSourceColumnCount: byName.size,
     joinedExtraFieldCount: JOINED_EXPORT_EXTRA_FIELDS.length,
+    expectedActiveExportColumnCount: EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION.length,
+    expectedCommentedExportColumnCount: EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION.length,
+    actualActiveExportColumnCount: options.sqlContract ? options.sqlContract.activeColumns.length : null,
+    actualCommentedExportColumnCount: options.sqlContract ? options.sqlContract.commentedColumns.length : null,
     catalogIntegrityOk,
     windowResolvedYears: [...resolvedYearSet].sort((a, b) => a - b),
     schemaComparisonPerformed,
@@ -221,6 +323,8 @@ export function auditFieldCatalog(options: {
     catalogDigest: stableJsonHash({
       fields: LEGACY_147_FIELD_CATALOG,
       extra: JOINED_EXPORT_EXTRA_FIELDS,
+      expectedActiveProjection: EXPECTED_LEGACY_EXPORT_ACTIVE_PROJECTION,
+      expectedCommentedProjection: EXPECTED_LEGACY_EXPORT_COMMENTED_PROJECTION,
     }),
   }
 }
