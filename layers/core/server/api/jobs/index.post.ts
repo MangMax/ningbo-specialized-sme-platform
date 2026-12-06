@@ -12,8 +12,7 @@ defineRouteMeta({
     tags: ['任务'],
     summary: '提交异步任务',
     description:
-      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果；使用 PostgreSQL 任务库的客户端还可订阅 `GET /api/task-center/events` 的变更通知。' +
-      '需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
+      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果；使用 PostgreSQL 任务库的客户端还可订阅 `GET /api/task-center/events` 的变更通知。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
     // 引用下面 `$global` 里声明的安全方案 —— 不写这一行,`components.securitySchemes`
     // 就是个没人引用的摆设(spec 里声明了却谁也没用)。
     security: [{ bearerAuth: [] }],

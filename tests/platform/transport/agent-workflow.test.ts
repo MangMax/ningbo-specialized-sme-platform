@@ -8,7 +8,6 @@ import { updatePostgresCredentialState } from '../../../layers/core/server/utils
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
-import { registerFixtureAdmin } from '../../support/admin-auth'
 import { startPlatformBatchApi } from './fixtures/batch-api'
 import { stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 const dir = mkdtempSync(join(tmpdir(), 'platform-agent-'))
@@ -30,9 +29,8 @@ beforeAll(async () => {
   vi.stubEnv('MIIT_COOKIE', '')
   vi.stubEnv('MIIT_COOKIE_FILE', '')
   db = usePostgresDirectoryDb()
-  await registerFixtureAdmin(db.$client, 'synthetic-agent-task-token')
   await updatePostgresCredentialState(db, { 'sme-roster.miitCookie': 'session=synthetic-agent-server-only' })
-  api = await startPlatformBatchApi(dir)
+  api = await startPlatformBatchApi(dir, 'synthetic-agent-task-token')
   workflow = await import(workflowUrl)
   vi.stubGlobal('fetch', async (url: string, init: any) => {
     if (url.startsWith(api.baseUrl)) return nativeFetch(url, init)
