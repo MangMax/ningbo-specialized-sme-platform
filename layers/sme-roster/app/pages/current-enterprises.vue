@@ -232,7 +232,7 @@ useHead({ title: CURRENT_ENTERPRISES_TITLE })
 
       <p v-if="displayed?.uncertainTotal && displayed.request.params.recognitionFrom" class="text-muted-foreground border-b px-3 py-2 text-sm sm:px-4">另有 {{ displayed.uncertainTotal }} 家仅有年份精度，与所选时间部分重叠或缺少日期事实，未计入确定结果。</p>
       <TableLoadingStatus kind="ledger" :loading="isLoading" label="正在查询企业资格…" />
-      <TableFailureState v-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败"
+      <TableFailureState v-if="error" class="[overflow-wrap:anywhere]" title="企业资格查询失败" :error="error"
         :compact="Boolean(displayed)" :pending="isLoading" :description="failureDescription"
         :summary="isNarrow && displayed ? `保留第 ${displayed.request.page} 页 · 查看条件` : undefined" @retry="refetch()" />
       <div v-if="!error || displayed" class="data-table-scroll hidden sm:block">

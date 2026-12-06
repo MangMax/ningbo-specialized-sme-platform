@@ -194,6 +194,7 @@ export function describeLoadError(err: unknown): string {
   const limit = cellLimitOf(raw)
   if (limit) return limit
 
+  if (/\b401\b/.test(raw)) return '当前会话已失效，请重新登录。'
   if (/\b404\b/.test(raw)) return '文件不存在。出处路径可能已变更,或文件已被移走。'
   if (/\b403\b/.test(raw)) return '没有读取这个文件的权限。'
   if (/\b415\b/.test(raw)) return '这个格式不在预览范围内。'

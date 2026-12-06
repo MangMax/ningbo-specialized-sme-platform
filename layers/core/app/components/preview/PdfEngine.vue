@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { inject, onMounted, onBeforeUnmount, shallowRef, useTemplateRef } from 'vue'
 import { describeLoadError } from '#core/lib/preview'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 import { createEmbedPdfLogger } from '#core/lib/client-logging/embedpdf'
 import { clientLibraryReporterKey, ignoreClientLibrarySignal, safeLibraryReporter } from '#core/lib/client-logging/library-reporter'
 import { EmbedPDF } from '@embedpdf/core/vue'
@@ -40,7 +41,11 @@ const plugins = [
 onMounted(async () => {
   try {
     if (new URL(props.src, window.location.origin).origin === window.location.origin) {
-      const source = await fetch(props.src, { headers: { Range: 'bytes=0-0' }, signal: startup.signal, cache: 'no-store' })
+      const source = await fetchProtectedAppResource(props.src, { headers: { Range: 'bytes=0-0' }, signal: startup.signal, cache: 'no-store' })
+      if (!alive) {
+        await source.body?.cancel()
+        return
+      }
       if (!source.ok) {
         const body = await source.json().catch(() => null)
         if (alive) emit('error', describeLoadError(new Error(body?.data?.code ?? body?.message ?? String(source.status))))

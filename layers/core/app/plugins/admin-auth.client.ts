@@ -1,6 +1,7 @@
 import { watch } from 'vue'
 import { useMutationCache, useQueryCache } from '@pinia/colada'
 import { useAdminSession } from '#core/app/composables/useAdminSession'
+import { registerProtectedApiUnauthorizedHandler } from '#core/lib/admin-auth-client'
 
 export default defineNuxtPlugin({
   name: 'admin-auth',
@@ -22,6 +23,12 @@ export default defineNuxtPlugin({
         },
       })
     }
+
+    // 1b. Route 401 responses from application-owned protected fetch calls
+    //     (file byte/Range previews, artifact downloads) into the same coordinator.
+    const offProtectedFetch = registerProtectedApiUnauthorizedHandler((request, status, baseOrigin) =>
+      adminSession.handleApiResponseError(request, status, baseOrigin),
+    )
 
     // 2. Also observe Pinia Colada query/mutation errors in case a custom fetcher threw 401.
     const offQuery = queryCache.$onAction(({ name, onError }) => {
@@ -63,6 +70,7 @@ export default defineNuxtPlugin({
 
     const dispose = () => {
       if (originalFetch) globalThis.$fetch = originalFetch
+      offProtectedFetch()
       offQuery()
       offMutation()
       stopWatchSession()

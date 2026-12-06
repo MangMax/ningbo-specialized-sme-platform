@@ -9,7 +9,9 @@ import {
 import {
   clearSensitiveQueryCache,
   createSessionExpiryCoordinator,
+  fetchProtectedAppResource,
   mapLoginErrorMessage,
+  registerProtectedApiUnauthorizedHandler,
 } from '../../../layers/core/lib/admin-auth-client'
 import { describeFetchError } from '../../../layers/core/lib/file-content-status'
 import { clientPage } from '../../../layers/core/lib/client-logging/contract'
@@ -232,8 +234,74 @@ describe('describeFetchError, mapLoginErrorMessage, and login clientPage registr
   it('formats 401 and 403 errors clearly while preserving server messages', () => {
     expect(describeFetchError({ statusCode: 401 })).toBe('当前会话已失效，请重新登录。')
     expect(describeFetchError({ statusCode: 403 })).toBe('当前账号无权执行此操作，已保留当前页面数据。')
+    expect(describeFetchError({ statusCode: 403, statusMessage: 'Forbidden' }))
+      .toBe('当前账号无权执行此操作，已保留当前页面数据。')
     expect(describeFetchError({ statusCode: 403, data: { error: { message: '需要浏览器管理员会话' } } }))
       .toBe('需要浏览器管理员会话')
+  })
+
+  it('routes 401 from fetchProtectedAppResource into the shared session-expiry coordinator without patching window.fetch', async () => {
+    const clearLocalSession = vi.fn()
+    const clearSensitiveCaches = vi.fn()
+    const notifyExpired = vi.fn()
+    const navigateToLogin = vi.fn()
+    const coordinator = createSessionExpiryCoordinator({
+      isSigningOut: () => false,
+      getCurrentPath: () => '/files',
+      getCurrentFullPath: () => '/files?q=review949',
+      clearLocalSession,
+      clearSensitiveCaches,
+      notifyExpired,
+      navigateToLogin,
+    })
+
+    const unregister = registerProtectedApiUnauthorizedHandler((request, status, baseOrigin) =>
+      coordinator.handleApiResponseError(request, status, baseOrigin),
+    )
+
+    try {
+      const origin = 'http://127.0.0.1:3000'
+      const makeResponse = (status: number, body = '') => new Response(body, { status })
+
+      // 1. 200 streaming/Range, 403 forbidden, 500 transient error do NOT trigger session expiry
+      const okFetch = vi.fn(async () => makeResponse(206, 'x'))
+      const okRes = await fetchProtectedAppResource('/api/files/review949.txt', { headers: { Range: 'bytes=0-0' } }, { fetchImpl: okFetch, baseOrigin: origin })
+      expect(okRes.status).toBe(206)
+      await fetchProtectedAppResource('/api/files/review949.txt', undefined, { fetchImpl: vi.fn(async () => makeResponse(403)), baseOrigin: origin })
+      await fetchProtectedAppResource('/api/files/review949.txt', undefined, { fetchImpl: vi.fn(async () => makeResponse(500)), baseOrigin: origin })
+
+      // 2. Static assets, third-party URLs, /api/auth/*, /api/health, and aborted requests never trigger session expiry even on 401
+      const unauthorizedFetch = vi.fn(async () => makeResponse(401))
+      await fetchProtectedAppResource('/pdfium.wasm', undefined, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+      await fetchProtectedAppResource('https://cdn.example/file.pdf', undefined, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+      await fetchProtectedAppResource('/api/auth/get-session', undefined, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+      await fetchProtectedAppResource('/api/health', undefined, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+
+      const abortedController = new AbortController()
+      abortedController.abort()
+      await fetchProtectedAppResource('/api/files/review949.txt', { signal: abortedController.signal }, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+
+      expect(clearLocalSession).not.toHaveBeenCalled()
+      expect(clearSensitiveCaches).not.toHaveBeenCalled()
+      expect(notifyExpired).not.toHaveBeenCalled()
+      expect(navigateToLogin).not.toHaveBeenCalled()
+
+      // 3. Protected same-origin /api/files/* 401 triggers shared cleanup, single toast, and redirect
+      const res401 = await fetchProtectedAppResource('/api/files/review949.txt', { headers: { Range: 'bytes=0-0' } }, { fetchImpl: unauthorizedFetch, baseOrigin: origin })
+      expect(res401.status).toBe(401)
+      expect(clearLocalSession).toHaveBeenCalledTimes(1)
+      expect(clearSensitiveCaches).toHaveBeenCalledTimes(1)
+      expect(notifyExpired).toHaveBeenCalledTimes(1)
+      expect(navigateToLogin).toHaveBeenCalledWith({
+        path: '/login',
+        query: {
+          redirect: '/files?q=review949',
+          reason: 'expired',
+        },
+      })
+    } finally {
+      unregister()
+    }
   })
 
   it('maps Better Auth sign-in errors to user-facing Chinese copy', () => {

@@ -22,6 +22,7 @@ import type { FileRow } from '#core/server/utils/file-store-contract'
 import ActiveFilterBar from '#core/app/components/ActiveFilterBar.vue'
 import DataTableCard from '#core/app/components/DataTableCard.vue'
 import MultiSelectFilter from '#core/app/components/MultiSelectFilter.vue'
+import TableFailureState from '#core/app/components/TableFailureState.vue'
 import WorkspacePage from '#core/app/components/WorkspacePage.vue'
 import { Button } from '#core/app/components/ui/button'
 import {
@@ -92,6 +93,7 @@ type ListedFile = FileRow & { referenceCount?: number }
 interface FilesResponse {
   rows: ListedFile[]
   total: number
+  writeEnabled?: boolean
 }
 
 const queryCache = useQueryCache()
@@ -169,7 +171,29 @@ function refresh() {
   return queryCache.invalidateQueries({ key: ['files'] })
 }
 
+const writeCapability = computed<'writable' | 'readonly' | 'unknown'>(() => {
+  const value = displayedResult.value?.writeEnabled
+  if (value === true) return 'writable'
+  if (value === false) return 'readonly'
+  return 'unknown'
+})
+const canWrite = computed(() => writeCapability.value === 'writable')
+const isReadOnly = computed(() => writeCapability.value === 'readonly')
+const readOnlyReason = '当前为只读模式，可查阅和预览文件，暂不能上传、编辑、移出或恢复文件。'
+
 const uploading = ref(false)
+
+function openUpload() {
+  if (!canWrite.value) return
+  uploading.value = true
+}
+
+function openRecovery() {
+  if (!canWrite.value) return
+  deleting.value = null
+  deleteFailure.value = ''
+  deleteOpen.value = true
+}
 
 function setFilter(key: string, values: string[]) {
   selections.value = { ...selections.value, [key]: values }
@@ -218,6 +242,7 @@ const previewOpen = ref(false)
 const previewFile = ref<ListedFile | null>(null)
 
 function openEdit(row: ListedFile) {
+  if (!canWrite.value) return
   editing.value = row
   editFailure.value = ''
   renameFailure.value = ''
@@ -225,6 +250,7 @@ function openEdit(row: ListedFile) {
 }
 
 function openDelete(row: ListedFile) {
+  if (!canWrite.value) return
   deleting.value = row
   deleteFailure.value = ''
   deleteOpen.value = true
@@ -236,7 +262,7 @@ function openPreview(row: ListedFile) {
 }
 
 async function saveMetadata(patch: Record<string, unknown>) {
-  if (!editing.value) return
+  if (!canWrite.value || !editing.value) return
   editPending.value = true
   editFailure.value = ''
   try {
@@ -256,7 +282,7 @@ async function saveMetadata(patch: Record<string, unknown>) {
 }
 
 async function saveDisplayName(displayName: string) {
-  if (!editing.value) return
+  if (!canWrite.value || !editing.value) return
   renamePending.value = true
   renameFailure.value = ''
   try {
@@ -276,7 +302,7 @@ async function saveDisplayName(displayName: string) {
 }
 
 async function confirmDelete(_deleteDisk: boolean) {
-  if (!deleting.value) return
+  if (!canWrite.value || !deleting.value) return
   deletePending.value = true
   deleteFailure.value = ''
   try {
@@ -409,11 +435,12 @@ watch([selections, q, page, pageSize], async (values, previous) => {
           </template>
           <template #actions>
             <slot name="toolbar-actions" />
-            <Button v-if="allowRemoval" variant="ghost" size="sm" @click="deleting = null; deleteFailure = ''; deleteOpen = true">恢复隔离文件</Button>
-            <Button size="sm" @click="uploading = true"><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
+            <Button v-if="allowRemoval" variant="ghost" size="sm" :disabled="!canWrite" @click="openRecovery">恢复隔离文件</Button>
+            <Button size="sm" :disabled="!canWrite" @click="openUpload"><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
           </template>
         </TableToolbar>
 
+        <p v-if="isReadOnly" role="status" data-testid="file-library-readonly-notice" class="text-muted-foreground text-xs">{{ readOnlyReason }}</p>
         <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
         <ActiveFilterBar
           :items="activeFilters.map(({ key, label }) => ({ key, label }))"
@@ -428,7 +455,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
         <TableLoadingStatus kind="files" :loading="isLoading" label="正在筛选与加载文件…" />
       </template>
 
-      <TableFailureState v-if="error" title="文件列表暂时无法加载" :compact="Boolean(displayedResult)" :pending="isLoading" :description="fileFailure" @retry="refetch()" />
+      <TableFailureState v-if="error" title="文件列表暂时无法加载" :error="error" :compact="Boolean(displayedResult)" :pending="isLoading" :description="fileFailure" @retry="refetch()" />
       <div
         v-if="!error || displayedResult"
         data-testid="files-table-scroll"
@@ -524,13 +551,14 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                           <Eye class="size-3.5" aria-hidden="true" />
                           预览
                         </DropdownMenuItem>
-                        <DropdownMenuItem @select="openEdit(row)">
+                        <DropdownMenuItem :disabled="!canWrite" @select="openEdit(row)">
                           <Pencil class="size-3.5" aria-hidden="true" />
                           {{ detailsLabel }}
                         </DropdownMenuItem>
                         <template v-if="allowRemoval">
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
+                            :disabled="!canWrite"
                             class="text-destructive focus:text-destructive"
                             @select="openDelete(row)"
                           >

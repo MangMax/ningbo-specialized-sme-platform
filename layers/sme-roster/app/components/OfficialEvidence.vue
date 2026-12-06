@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { fileNameOf, fileUrl, isPreviewable } from '#core/lib/preview'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 import { evidencePageState, evidencePreviewHref } from '#sme-roster/lib/roster/evidence-page'
 import { publishedNameText, type OfficialPublishedFact } from '#sme-roster/lib/roster/official-evidence-display'
 import { Button } from '#core/app/components/ui/button'
@@ -23,7 +24,7 @@ onMounted(() => watch([() => props.evidence.sourceFile, checkAttempt], async ([p
   availability.value = 'checking'
   try {
     // HEAD checks availability without loading PDF/Office bytes or mutating metadata.
-    const response = await fetch(fileUrl(path), { method: 'HEAD', signal: controller.signal })
+    const response = await fetchProtectedAppResource(fileUrl(path), { method: 'HEAD', signal: controller.signal })
     if (current) availability.value = response.ok ? 'available' : response.status === 404 ? 'missing' : 'unknown'
   } catch { if (current) availability.value = 'unknown' }
 }, { immediate: true }))

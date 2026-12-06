@@ -4,6 +4,7 @@ import { Button } from '#core/app/components/ui/button'
 import ContentPreview from './ContentPreview.vue'
 import PreviewStates from './PreviewStates.vue'
 import { describeLoadError, retrySrc } from '#core/lib/preview'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 const props = withDefaults(defineProps<{ src: string; name?: string; hideName?: boolean; format: 'markdown' | 'text'; language?: string }>(), { name: '', language: 'text' })
 const emit = defineEmits<{ error: [message: string] }>()
 const mounted = ref(false)
@@ -34,7 +35,11 @@ watch(() => [props.src, attempt.value, mounted.value] as const, async ([src, ret
     const sameOrigin = url.origin === location.origin
     if (!sameOrigin || !['http:', 'https:', 'blob:'].includes(url.protocol) || url.username || url.password) throw new Error('只支持同源文件或当前页面创建的 blob 地址。')
     downloadSrc.value = url.href
-    const response = await fetch(retrySrc(url.href, retry), { signal: controller.signal, credentials: 'same-origin', redirect: 'error', cache: retry ? 'reload' : 'default' })
+    const response = await fetchProtectedAppResource(retrySrc(url.href, retry), { signal: controller.signal, credentials: 'same-origin', redirect: 'error', cache: retry ? 'reload' : 'default' })
+    if (!current) {
+      await response.body?.cancel()
+      return
+    }
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       throw new Error(body?.data?.code ?? body?.message ?? String(response.status))

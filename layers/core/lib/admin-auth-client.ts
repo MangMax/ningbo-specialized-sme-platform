@@ -88,6 +88,60 @@ export function createSessionExpiryCoordinator(deps: SessionExpiryCoordinatorDep
   }
 }
 
+export type ProtectedApiUnauthorizedHandler = (
+  request: RequestInfo | URL,
+  status: number,
+  baseOrigin: string,
+) => Promise<boolean> | boolean
+
+const protectedApiUnauthorizedHandlers = new Set<ProtectedApiUnauthorizedHandler>()
+
+/**
+ * Registers a client-side 401 handler for application-owned protected fetch calls
+ * (e.g. file byte/Range previews and artifact downloads) without patching `window.fetch`.
+ */
+export function registerProtectedApiUnauthorizedHandler(
+  handler: ProtectedApiUnauthorizedHandler,
+): () => void {
+  protectedApiUnauthorizedHandlers.add(handler)
+  return () => {
+    protectedApiUnauthorizedHandlers.delete(handler)
+  }
+}
+
+/**
+ * Application-owned `fetch` boundary for protected in-app binary/streaming/Range endpoints.
+ * - Preserves streaming, binary bodies, Range requests, AbortSignal, 403, and transient errors.
+ * - Routes 401 on protected same-origin `/api/*` requests into the shared session-expiry flow.
+ * - Never treats aborted requests, static assets, `/api/auth/*`, `/api/health`, or third-party URLs as session expiry.
+ */
+export async function fetchProtectedAppResource(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  options?: { fetchImpl?: typeof fetch; baseOrigin?: string },
+): Promise<Response> {
+  const fetchImpl = options?.fetchImpl ?? globalThis.fetch
+  const response = await fetchImpl(input, init)
+  if (response.status !== 401 || init?.signal?.aborted) {
+    return response
+  }
+
+  const baseOrigin = options?.baseOrigin
+    ?? (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined)
+  if (!baseOrigin || !isProtectedAppApiRequest(input, baseOrigin)) {
+    return response
+  }
+
+  if (protectedApiUnauthorizedHandlers.size > 0) {
+    await Promise.all(
+      [...protectedApiUnauthorizedHandlers].map(handler =>
+        Promise.resolve(handler(input, response.status, baseOrigin)),
+      ),
+    )
+  }
+  return response
+}
+
 /**
  * Maps Better Auth sign-in errors to concise Chinese messages for the login form.
  */

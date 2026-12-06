@@ -182,7 +182,16 @@ live('uploads ordinary files without roster classification and lists shared orig
   expect(await request('/api/sme-roster/files?source=jxj')).toMatchObject({
     status: 200, body: { total: 1, rows: [{ id: registeredNotice.body.id, source: 'jxj', year: 2024, parts: [] }] },
   })
-  expect(await request('/api/sme-roster/files?q=入库培育附件')).toEqual({ status: 200, body: { total: 0, rows: [] } })
+  expect(await request('/api/sme-roster/files?q=入库培育附件')).toEqual({ status: 200, body: { total: 0, rows: [], writeEnabled: true } })
+  const previousReadOnly = process.env.NUXT_DB_READONLY
+  process.env.NUXT_DB_READONLY = '1'
+  try {
+    expect(await request('/api/file-library?source=miit')).toMatchObject({ status: 200, body: { writeEnabled: false } })
+    expect(await request('/api/sme-roster/files?source=jxj')).toMatchObject({ status: 200, body: { writeEnabled: false } })
+  } finally {
+    if (previousReadOnly === undefined) delete process.env.NUXT_DB_READONLY
+    else process.env.NUXT_DB_READONLY = previousReadOnly
+  }
   expect(await db.select({ id: postgresClassification.fileId }).from(postgresClassification)).toEqual([{ id: registeredNotice.body.id }])
 }, 30_000)
 

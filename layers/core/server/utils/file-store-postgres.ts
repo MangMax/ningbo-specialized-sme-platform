@@ -14,8 +14,12 @@ export function usePostgresFileDb() {
   return usePostgresDirectoryDb()
 }
 
+export function postgresFileWriteEnabled() {
+  return process.env.NUXT_DB_READONLY !== '1'
+}
+
 export function requirePostgresFileWrite() {
-  if (process.env.NUXT_DB_READONLY === '1') {
+  if (!postgresFileWriteEnabled()) {
     throw new FileMaintenanceError(503, 'PostgreSQL 文件库处于只读模式')
   }
 }

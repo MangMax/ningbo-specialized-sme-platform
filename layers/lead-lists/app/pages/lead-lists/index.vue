@@ -450,9 +450,9 @@ useHead({ title: '线索名单' })
           批量补充到基础库（{{ selectedRows.length }}）
         </Button>
       </div>
-      <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
-      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
-      <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" compact @retry="identities.refetch()" />
+      <TableFailureState v-if="catalog.error.value" title="名单目录加载失败" :error="catalog.error.value" compact :pending="catalog.isLoading.value" @retry="catalog.refetch()" />
+      <TableFailureState v-if="detail.error.value" title="名单详情加载失败" :error="detail.error.value" :compact="Boolean(displayed)" :description="retainedDescription ?? (displayed ? '仍显示上次成功读取的名单。' : undefined)" :pending="detail.isLoading.value" @retry="detail.refetch()" />
+      <TableFailureState v-if="identities.error.value" title="重复企业提示加载失败" :error="identities.error.value" compact @retry="identities.refetch()" />
       <TableFailureState v-if="selectionError" :title="selectionError" compact @retry="selectVersion" />
 
       <template v-if="displayed">

@@ -20,8 +20,8 @@ const props = defineProps<{
   sorts: readonly EnterpriseLibrarySort[]
   regions?: DictionaryEntry[]
   industries?: DictionaryEntry[]
-  regionsError: boolean
-  industriesError: boolean
+  regionsError?: unknown
+  industriesError?: unknown
 }>()
 const emit = defineEmits<{
   apply: [filters: EnterpriseLibraryFilters, sorts: EnterpriseLibrarySort[]]
@@ -110,8 +110,8 @@ function apply() {
             />
             <FieldError v-if="item.key === 'uscc' && invalidUscc" id="enterprise-filter-uscc-error" role="alert">请输入完整的 18 位信用代码。</FieldError>
           </Field>
-          <TableFailureState v-if="regionsError" class="col-span-full" title="区划字典暂时无法加载" description="已保留当前筛选，可重新加载选项。" compact @retry="emit('retryRegions')" />
-          <TableFailureState v-if="industriesError" class="col-span-full" title="行业字典暂时无法加载" description="已保留当前筛选，可重新加载选项。" compact @retry="emit('retryIndustries')" />
+          <TableFailureState v-if="regionsError" class="col-span-full" title="区划字典暂时无法加载" :error="regionsError" description="已保留当前筛选，可重新加载选项。" compact @retry="emit('retryRegions')" />
+          <TableFailureState v-if="industriesError" class="col-span-full" title="行业字典暂时无法加载" :error="industriesError" description="已保留当前筛选，可重新加载选项。" compact @retry="emit('retryIndustries')" />
           <Field class="min-w-0 gap-1.5">
             <FieldLabel for="enterprise-filter-region" class="text-muted-foreground text-xs">区划</FieldLabel>
             <EnterpriseDictionaryCascade

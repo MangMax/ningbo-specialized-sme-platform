@@ -213,7 +213,7 @@ function restoreSourceFocus() {
       <template #toolbar>
         <EnterpriseLibraryFiltersPanel
           :filters="filters" :sorts="sorts" :regions="regions" :industries="industries"
-          :regions-error="Boolean(regionsError)" :industries-error="Boolean(industriesError)"
+          :regions-error="regionsError" :industries-error="industriesError"
           @apply="applyFilters" @retry-regions="retryRegions()" @retry-industries="retryIndustries()"
         >
           <template #quick-search>
@@ -238,7 +238,7 @@ function restoreSourceFocus() {
 
       <p role="status" class="sr-only">{{ resultLabel }}</p>
       <TableFailureState
-        v-if="error" title="企业列表暂时无法加载"
+        v-if="error" title="企业列表暂时无法加载" :error="error"
         :compact="Boolean(rows.length)" :pending="isLoading" :description="previousDescription" @retry="refetch()"
       />
       <div

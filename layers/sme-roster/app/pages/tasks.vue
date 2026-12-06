@@ -21,6 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from '#core/app/components/ui/tabs'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
 import { Badge } from '#core/app/components/ui/badge'
 import { Alert } from '#core/app/components/ui/alert'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 useHead({ title: '后台任务' })
 const taskTabs = getTaskTabs()
 const route = useRoute(), router = useRouter()
@@ -127,7 +128,7 @@ async function downloadExport(task: TaskSummary, refreshDetail: () => void) {
   let relatedRequestId: string | undefined
   downloading.value = true; exportNotice.value = null
   try {
-    const response = await fetch(artifact.downloadUrl, { headers: browserHeaders, cache: 'no-store' })
+    const response = await fetchProtectedAppResource(artifact.downloadUrl, { headers: browserHeaders, cache: 'no-store' })
     relatedRequestId = clientRequestReference(response.headers.get('x-request-id'))
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || !response.headers.get('content-disposition')?.includes(`filename="${artifact.filename}"`)) throw new Error('Invalid artifact response')
     const bytes = await response.arrayBuffer()

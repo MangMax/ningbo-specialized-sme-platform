@@ -7,7 +7,11 @@ import {
 } from '#core/lib/admin-auth-client'
 import { buildLoginRouteLocation, extractFetchErrorStatus } from '#core/lib/auth-redirect'
 
+type AdminSessionCoordinator = ReturnType<typeof createSessionExpiryCoordinator>
+const coordinators = new WeakMap<object, AdminSessionCoordinator>()
+
 export function useAdminSession() {
+  const nuxtApp = useNuxtApp()
   const { user, session, loggedIn, ready, fetchSession, signOut } = useUserSession()
   const router = useRouter()
   const signingOut = useState<boolean>('core:admin-signing-out', () => false)
@@ -26,17 +30,21 @@ export function useAdminSession() {
     clearNuxtData()
   }
 
-  const coordinator = createSessionExpiryCoordinator({
-    isSigningOut: () => signingOut.value,
-    getCurrentPath: () => router.currentRoute.value.path,
-    getCurrentFullPath: () => router.currentRoute.value.fullPath,
-    clearLocalSession,
-    clearSensitiveCaches,
-    notifyExpired: () => {
-      toast.warning('当前会话已失效，请重新登录。')
-    },
-    navigateToLogin: location => navigateTo(location, { replace: true }),
-  })
+  let coordinator = coordinators.get(nuxtApp)
+  if (!coordinator) {
+    coordinator = createSessionExpiryCoordinator({
+      isSigningOut: () => signingOut.value,
+      getCurrentPath: () => router.currentRoute.value.path,
+      getCurrentFullPath: () => router.currentRoute.value.fullPath,
+      clearLocalSession,
+      clearSensitiveCaches,
+      notifyExpired: () => {
+        toast.warning('当前会话已失效，请重新登录。')
+      },
+      navigateToLogin: location => navigateTo(location, { replace: true }),
+    })
+    coordinators.set(nuxtApp, coordinator)
+  }
 
   async function signOutAdmin() {
     if (signingOut.value) return

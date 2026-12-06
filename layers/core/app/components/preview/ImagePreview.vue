@@ -4,6 +4,7 @@ import { FileImage } from '@lucide/vue'
 import PreviewStates from '#core/app/components/preview/PreviewStates.vue'
 import PreviewToolbar from '#core/app/components/preview/PreviewToolbar.vue'
 import { describeLoadError, fitZoom, nextZoom, resolvePreviewKind, retrySrc, ZOOM_ABS_MAX } from '#core/lib/preview'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 
 /**
  * 图片预览。自研,不引第三方查看器 —— 要的东西很少:滚轮缩放、拖拽平移、
@@ -159,7 +160,7 @@ async function onError() {
   errorMessage.value = '图片没能加载,文件可能已损坏或路径失效。'
   try {
     if (new URL(target, location.origin).origin !== location.origin) return
-    const response = await fetch(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
+    const response = await fetchProtectedAppResource(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
     if (generation !== diagnosticGeneration) { await response.body?.cancel(); return }
     if (!response.ok) {
       const body = await response.json().catch(() => null)
