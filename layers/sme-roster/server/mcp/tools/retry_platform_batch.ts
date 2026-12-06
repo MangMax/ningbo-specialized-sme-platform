@@ -8,7 +8,7 @@ import { platformBatchRuntime } from '../../utils/platform-batch-runtime'
 import { requestLogContext } from '../../../../core/lib/logging'
 export default defineApplicationMcpTool({
   name: 'retry_platform_batch', title: '显式补查itemIds指定未完成项/页，保留batchId/itemId和所有已完成行/查询时间',
-  description: '显式补查itemIds指定未完成项/页，保留batchId/itemId和所有已完成行/查询时间。需要MCP任务token；重试最多10次执行，凭据在本次提交时重新快照；不自动重试认证失败。',
+  description: '显式补查itemIds指定未完成项/页，保留batchId/itemId和所有已完成行/查询时间。需要 MCP jobs:write 权限；重试最多10次执行，凭据在本次提交时重新快照；不自动重试认证失败。',
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   inputSchema: platformBatchRetrySchema, outputSchema: z.object(platformBatchReceiptShape),
   handler: async (input, event) => {

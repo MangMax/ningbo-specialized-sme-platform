@@ -138,7 +138,7 @@ defineRouteMeta({
         "description": "Invalid request"
       },
       "401": {
-        "description": "Configured token required"
+        "description": "需要有效的管理员会话或 REST API 密钥。"
       },
       "409": {
         "description": "Version, source, plan or idempotency conflict"

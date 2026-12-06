@@ -15,7 +15,7 @@ defineRouteMeta({
         "description": "Invalid request"
       },
       "401": {
-        "description": "API token required for commands"
+        "description": "Administrator authentication required"
       },
       "409": {
         "description": "Version/source/cycle/plan/idempotency conflict"

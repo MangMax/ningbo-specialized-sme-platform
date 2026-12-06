@@ -278,7 +278,7 @@ describe("recoverable physical command", () => {
       expect((await rpc(name, { fileId: f.id, ...await modernControls(f.id) }, mcpReadonlyKey.key)).status).toBe(403)
     }
     const spec = discovery
-    expect(spec.paths['/api/files/{id}/physical-recovery'].post.requestBody.content['application/json'].schema.required).toEqual(['intentId', 'expectedRevision', 'idempotencyKey', 'actor', 'basis'])
+    expect(spec.paths['/api/files/{id}/physical-recovery'].post.requestBody.content['application/json'].schema.required).toEqual(['intentId', 'expectedRevision', 'idempotencyKey', 'basis'])
     expect((await rest(`${f.id}/maintenance`)).body).toMatchObject({ total: 0, file: { removedAt: null } })
   })
 

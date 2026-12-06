@@ -30,7 +30,7 @@ defineRouteMeta({
           'planHash,rows(企业/事件/前后值/原因),chunks,completed,counts(updated,unchanged,conflicts,failed,unexecuted)',
       },
       400: { description: '非法请求' },
-      401: { description: '需API token' },
+      401: { description: '需要管理员认证' },
       403: { description: '浏览器门控或跨源拒绝' },
       409: { description: '计划成员、来源或版本已变化' },
       413: { description: '超出明确容量' },

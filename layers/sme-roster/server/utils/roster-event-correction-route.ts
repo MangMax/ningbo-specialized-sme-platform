@@ -1,5 +1,5 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
-import { getHeader, getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
+import { getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
 import { getEventAuthPrincipal, injectNestedStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { handlePostgresOfficialEvidenceRead } from './official-evidence-read-postgres'
 import { usePostgresRosterDb } from './postgres-roster-db'
@@ -13,19 +13,18 @@ export function eventCorrectionRoute(action: EventCorrectionAction) {
       try { body = await readBody(event) }
       catch { setResponseStatus(event, 400); return { error: { code: 'invalid_request', message: 'Malformed JSON request body' } } }
     }
-    const config = useRuntimeConfig(), query = getQuery(event)
+    const query = getQuery(event)
     const principal = getEventAuthPrincipal(event)
     const authorized = Boolean(principal)
-    const headers = { authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }
     const injectedBody = action === 'preflight'
       ? injectStructuredActor(body, principal)
       : action === 'commit'
         ? injectNestedStructuredActor(body, 'request', principal)
         : body
-    const input = { action, method: getMethod(event), id: getRouterParam(event, 'id'), query, body: injectedBody, headers }
+    const input = { action, method: getMethod(event), id: getRouterParam(event, 'id'), query, body: injectedBody }
     const output = action === 'preflight' || action === 'commit'
-      ? await handlePostgresEventCorrectionWrite(action, { ...input, apiToken: config.apiToken, authorized })
-      : await handlePostgresOfficialEvidenceRead({ ...input, kind: 'event', action }, { db: usePostgresRosterDb(), apiToken: config.apiToken, authorized })
+      ? await handlePostgresEventCorrectionWrite(action, { ...input, authorized })
+      : await handlePostgresOfficialEvidenceRead({ ...input, kind: 'event', action }, { db: usePostgresRosterDb(), authorized })
     setResponseStatus(event, output.status)
     return output.body
   })

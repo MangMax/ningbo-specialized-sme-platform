@@ -2,14 +2,11 @@ import { z } from 'zod'
 import { platformBatchRetryShape } from '../../lib/platform/batch-query'
 import { jobInitiatorFromAdmin, jobReopenerFromAdmin } from '../../../core/server/public'
 import type { AdminPrincipal } from '../../../core/server/utils/auth-contract'
-import { readApiToken, resolveApiAuth } from '../../../core/server/utils/api-auth'
 import { platformBatchRuntime } from './platform-batch-runtime'
 import type { LogContext } from '../../../core/lib/logging'
 type BatchAction = 'submit' | 'status' | 'item' | 'retry'
-type BatchRequest = { body?: unknown; batchId?: string; itemId?: string; headers?: Record<string, string | undefined> }
+type BatchRequest = { body?: unknown; batchId?: string; itemId?: string }
 type BatchRequestContext = {
-  apiToken?: string | null
-  authorized?: boolean
   principal?: AdminPrincipal
   filesDir: string
   logContext?: LogContext
@@ -26,7 +23,7 @@ export function handlePlatformBatchRequest(action: BatchAction, req: BatchReques
 
 export async function handlePlatformBatchTransport(action: BatchAction, req: BatchRequest, ctx: BatchRequestContext, runtime: BatchOperationFactory) {
   const headers: Record<string, string> = { 'cache-control': 'no-store' }
-  if ((action === 'submit' || action === 'retry') && !ctx.principal && !ctx.authorized && !resolveApiAuth({ given: readApiToken(req.headers), configured: ctx.apiToken }).writeAuthorized) return { status: 401, headers, body: { error: 'Platform batch submission/retry requires API authorization' } }
+  if ((action === 'submit' || action === 'retry') && !ctx.principal) return { status: 401, headers, body: { error: 'Platform batch submission/retry requires API authorization' } }
   try {
     if (action === 'retry' && !z.strictObject({ itemIds: platformBatchRetryShape.itemIds }).safeParse(req.body).success) return { status: 400, headers, body: { error: 'Invalid batch retry parameters' } }
     const batch = runtime()

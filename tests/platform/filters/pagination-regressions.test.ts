@@ -9,6 +9,8 @@ import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { updatePostgresCredentialState } from '../../../layers/core/server/utils/credential-state-postgres'
 
+import { fixturePrincipal, registerFixtureAdmin } from '../../support/admin-auth'
+
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 const dir = mkdtempSync(join(tmpdir(), 'pagination-regressions-'))
 const cookie = 'session=synthetic-pagination-secret'
@@ -33,10 +35,11 @@ function response(source: string, rows: Record<string, string>[], metadata: Reco
   // businessList's embedded JSON is a supported, independent response form.
   return { ok: true, status: 200, text: async () => source === 'businessList' ? `<script>(function(data){} )(${data});</script>` : data }
 }
-const batch = (action: 'submit' | 'status' | 'retry', value?: unknown, batchId?: string) => handlePlatformBatchRequest(action, { body: value, batchId, headers: { authorization: 'Bearer synthetic-task' } }, { apiToken: 'synthetic-task', filesDir: dir })
+const batch = (action: 'submit' | 'status' | 'retry', value?: unknown, batchId?: string) => handlePlatformBatchRequest(action, { body: value, batchId }, { principal: fixturePrincipal, filesDir: dir })
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', postgres.url)
+  await registerFixtureAdmin(usePostgresDirectoryDb().$client, 'synthetic-task')
   vi.stubEnv('MIIT_COOKIE', '')
   vi.stubEnv('MIIT_COOKIE_FILE', '')
   vi.stubGlobal('defineEventHandler', (fn: unknown) => fn)
@@ -309,7 +312,7 @@ it.each(['queryList', 'businessList'] as const)('batch %s preserves actual short
     expect(checkpoint).toMatchObject({ state: 'running', completeness: 'partial' })
     expect(checkpoint.items[0]).toMatchObject({ unfinished: [{ page: 2 }], segments: [{ rows: [{ relation: '1' }], declaredTotal: 3 }] })
   } finally { release(); await whenIdle() }
-  const invoke = (action: 'status' | 'retry', value?: unknown) => handlePlatformBatchRequest(action, { batchId: receipt.batchId, body: value, headers: { authorization: 'Bearer synthetic-task' } }, { apiToken: 'synthetic-task', filesDir: dir })
+  const invoke = (action: 'status' | 'retry', value?: unknown) => handlePlatformBatchRequest(action, { batchId: receipt.batchId, body: value }, { principal: fixturePrincipal, filesDir: dir })
   try {
     const first = (await invoke('status')).body as any
     expect(first).toMatchObject({ state: 'failed', completeness: 'partial' })

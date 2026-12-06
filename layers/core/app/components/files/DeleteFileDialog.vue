@@ -20,13 +20,11 @@ const props = withDefaults(defineProps<{
 const dialogOpen = computed({ get: () => open.value, set: value => { if (!busy.value) open.value = value } })
 const emit = defineEmits<{ confirm: [deleteDisk: boolean]; changed: [] }>()
 type Physical = { intent: { id: string; fileId: number; relPath: string; state: 'pending' | 'quarantined' | 'recovering' | 'recovered' } }
-type Envelope = { expectedRevision: number; idempotencyKey: string; actor: string; basis: string; intentId?: string }
+type Envelope = { expectedRevision: number; idempotencyKey: string; basis: string; intentId?: string }
 type Command = { fileId: number; action: 'quarantine' | 'recover'; body: Envelope }
 const deleteDisk = ref(false)
 const lookupId = ref('')
-const actor = ref('')
 const basis = ref('')
-const credential = ref('')
 const busy = ref(false)
 const reading = ref(false)
 const error = ref('')
@@ -35,7 +33,7 @@ const revision = ref<number | null>(null)
 const latestReferenceCount = ref<number>()
 const referenceCount = computed(() => latestReferenceCount.value ?? props.referenceCount)
 const ready = ref(false)
-// Retain immutable commands across closing/reopening and failed reads. Credentials stay in memory only.
+// Retain immutable commands across closing/reopening and failed reads.
 const commands = new Map<string, Command>()
 const command = ref<Command | null>(null)
 let sequence = 0
@@ -44,7 +42,7 @@ const locked = computed(() => busy.value || props.pending || reading.value)
 const stateText = computed(() => physical.value ? ({ pending: '隔离待处理', quarantined: '已隔离', recovering: '恢复待处理', recovered: '已恢复' })[physical.value.intent.state] : '')
 const canRecover = computed(() => physical.value && ['pending', 'quarantined'].includes(physical.value.intent.state))
 const canQuarantine = computed(() => !physical.value || physical.value.intent.state === 'recovered')
-const valid = computed(() => ready.value && revision.value !== null && !!actor.value.trim() && !!basis.value.trim() && !!credential.value.trim())
+const valid = computed(() => ready.value && revision.value !== null && !!basis.value.trim())
 const requestKey = (action: string) => `${id.value}:${action}`
 
 async function readLatest() {
@@ -73,7 +71,6 @@ watch([open, id], () => {
   latestReferenceCount.value = undefined
   command.value = commands.get(requestKey('recover')) ?? commands.get(requestKey('quarantine')) ?? null
   if (open.value) { deleteDisk.value = false; void readLatest() }
-  else credential.value = ''
 }, { immediate: true })
 
 async function execute(action: 'quarantine' | 'recover', retry = false) {
@@ -81,11 +78,11 @@ async function execute(action: 'quarantine' | 'recover', retry = false) {
   if (!retry) {
     if (action === 'recover' && !canRecover.value) return
     if (action === 'quarantine' && (!canQuarantine.value || referenceCount.value > 0)) return
-    command.value = { fileId: id.value, action, body: { expectedRevision: revision.value!, idempotencyKey: crypto.randomUUID(), actor: actor.value.trim(), basis: basis.value.trim(), ...(action === 'recover' ? { intentId: physical.value!.intent.id } : {}) } }
+    command.value = { fileId: id.value, action, body: { expectedRevision: revision.value!, idempotencyKey: crypto.randomUUID(), basis: basis.value.trim(), ...(action === 'recover' ? { intentId: physical.value!.intent.id } : {}) } }
     commands.set(requestKey(action), command.value)
   }
   const held = command.value
-  if (!held || held.fileId !== id.value || !credential.value.trim()) return
+  if (!held || held.fileId !== id.value) return
   const target = held.fileId, turn = ++sequence
   const current = () => turn === sequence && target === id.value && open.value
   busy.value = true; error.value = ''
@@ -94,7 +91,7 @@ async function execute(action: 'quarantine' | 'recover', retry = false) {
     await $fetch(`/api/files/${target}${held.action === 'recover' ? '/physical-recovery' : ''}`, {
       method: held.action === 'recover' ? 'POST' : 'DELETE',
       ...(held.action === 'quarantine' ? { query: { deleteDisk: '1' } } : {}),
-      headers: { 'x-api-token': credential.value.trim() }, body: { ...held.body },
+      body: { ...held.body },
     })
     commands.delete(`${target}:${held.action}`)
     if (held.action === 'recover') commands.delete(`${target}:quarantine`)
@@ -138,10 +135,8 @@ async function execute(action: 'quarantine' | 'recover', retry = false) {
       <Label for="delete-disk">同时隔离磁盘文件（可显式申请恢复）</Label>
     </div>
     <template v-if="deleteDisk || physical || command">
-      <Label for="physical-actor">操作人</Label><Input id="physical-actor" v-model="actor" :disabled="locked || !!command" maxlength="200" />
       <Label for="physical-basis">操作依据</Label><Input id="physical-basis" v-model="basis" :disabled="locked || !!command" maxlength="2000" />
-      <Label for="physical-token">本次操作凭证</Label><Input id="physical-token" v-model="credential" :disabled="locked" type="password" autocomplete="off" />
-      <p class="text-sm text-muted-foreground">凭证只用于当前请求，不保存到浏览器存储。失败后保留原请求，重试不会新建操作。</p>
+      <p class="text-sm text-muted-foreground">失败后保留原请求，重试不会新建操作。</p>
     </template>
     <Alert v-if="error || failure" variant="destructive"><AlertDescription>{{ error || failure }}</AlertDescription></Alert>
 
@@ -150,7 +145,7 @@ async function execute(action: 'quarantine' | 'recover', retry = false) {
       <Button v-if="fileId && !deleteDisk && canQuarantine && !command" :disabled="locked" @click="emit('confirm', false)">移出文件库</Button>
       <Button v-if="deleteDisk && canQuarantine && !command" variant="destructive" :disabled="locked || !valid || referenceCount > 0" @click="execute('quarantine')">确认移出并隔离</Button>
       <Button v-if="canRecover && command?.action !== 'recover'" :disabled="locked || !valid" @click="execute('recover')">确认恢复原文件</Button>
-      <Button v-if="command" :disabled="locked || !credential.trim()" @click="execute(command.action, true)">重试原请求</Button>
+      <Button v-if="command" :disabled="locked" @click="execute(command.action, true)">重试原请求</Button>
     </template>
   </ModalDialog>
 </template>

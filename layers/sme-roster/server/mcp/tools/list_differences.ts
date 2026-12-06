@@ -27,7 +27,7 @@ export default defineApplicationMcpTool({
     '`status` 是契约 §3.2 的六态（未查询 / 查询失败 / 无记录 / 已确认无差异 / 已确认原因 / 待核实 —— 彼此可区分）；',
     '`reasonCode` 与 `measureCode` **成对**；`movedIn` 承载迁入的原城市/称号/年份/批次（缺项留空待核）。',
     '增量 queryCoverage/currentDecision/explanationValidity/assessment 与 REST/企业详情同源；旧 status 保留原义。当前决定复用 #102，撤回保留 versionId 且 current=null。',
-    '`evidence` 指向支撑该解释的平台查询。只读 tool，不需要 token。',
+    '`evidence` 指向支撑该解释的平台查询。需要 MCP business:read 权限。',
   ].join('\n'),
   inputSchema: z.object({
     title: z.enum(TITLE_ORDER as [string, ...string[]]).optional().describe('称号过滤'),

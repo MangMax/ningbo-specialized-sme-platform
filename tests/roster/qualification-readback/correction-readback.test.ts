@@ -9,7 +9,6 @@ import type { EventCorrectionRequest } from '../../../layers/sme-roster/server/u
 import { singlePostgresFixtureRow, useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 
 const openCase = useIsolatedPostgresCases()
-const token = 'synthetic-correction-token'
 const beforeDate = Date.parse('2026-01-15T00:00:00Z')
 afterEach(() => vi.useRealTimers())
 
@@ -28,8 +27,7 @@ async function fixture() {
       patch: { year: 2022, decidedYear: 2025, reviewOutcome: 'passed', batchSeq: null } }],
   }
   const post = (action: 'preflight' | 'commit', body: unknown, authorized = true) =>
-    handlePostgresEventCorrectionWrite(action, { method: 'POST', apiToken: token, body,
-      headers: authorized ? { authorization: 'Bearer ' + token } : {} })
+    handlePostgresEventCorrectionWrite(action, { method: 'POST', body, authorized })
   const state = async () => ({
     events: await db.select().from(recordEvent).orderBy(recordEvent.id),
     evidence: await db.select().from(recordEvidence).orderBy(recordEvidence.id),
