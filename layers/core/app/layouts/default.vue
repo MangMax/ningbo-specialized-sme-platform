@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { watch } from 'vue'
+import AdminSessionMenu from '#core/app/components/AdminSessionMenu.vue'
 import AppSidebar from '#core/app/components/AppSidebar.vue'
 import ThemeToggle from '#core/app/components/ThemeToggle.vue'
 import { Separator } from '#core/app/components/ui/separator'
@@ -20,7 +21,10 @@ watch(() => route.path, () => workspace.value?.scrollTo({ top: 0, left: 0 }), { 
         <div class="flex w-full items-center gap-3 px-4">
           <SidebarTrigger class="-ml-1" />
           <Separator orientation="vertical" class="data-[orientation=vertical]:h-4" />
-          <ThemeToggle class="ml-auto" />
+          <div class="ml-auto flex items-center gap-1.5">
+            <AdminSessionMenu />
+            <ThemeToggle />
+          </div>
         </div>
       </header>
       <div

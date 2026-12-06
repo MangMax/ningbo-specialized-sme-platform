@@ -56,6 +56,28 @@ export default defineNuxtConfig({
     '@nuxt/icon',
   ],
 
+  // 页面守卫与服务端 API/MCP 主体解析明确分离（ADR 2026-12-06 §5.1）：
+  // /api/** 与 /mcp 显式跳过 @nuxtjs/better-auth 的 route-access.js，交由服务端统一守卫处理；
+  // 业务页面由客户端路由中间件保护，未登录在挂载页面前跳转 /login?redirect=<localPath>。
+  auth: {
+    redirects: {
+      login: '/login',
+      guest: '/',
+      authenticated: '/',
+      logout: '/login',
+    },
+    preserveRedirect: true,
+    redirectQueryKey: 'redirect',
+  },
+
+  routeRules: {
+    '/api/**': { auth: false },
+    '/api': { auth: false },
+    '/mcp': { auth: false },
+    '/login': { auth: { only: 'guest', redirectTo: '/' } },
+    '/**': { auth: { only: 'user', user: { role: 'admin', banned: false }, redirectTo: '/login' } },
+  },
+
   // 日志配置页的折叠面板图标（#180）。provider: 'none' + serverBundle: false
   // 关闭运行时 Iconify API 与服务端 icon 路由；品牌色保留在 svg 模式。
   icon: {

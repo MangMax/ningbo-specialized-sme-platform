@@ -7,6 +7,7 @@ export default defineAppModule({
   id: 'core',
   name: '平台底座',
   clientPages: [
+    { page: 'login', paths: ['/login'] },
     { page: 'enterprise-library', paths: ['/enterprise-library'] },
     { page: 'files', paths: ['/files'] },
     { page: 'preview', paths: ['/preview'], operationPage: 'other' },
