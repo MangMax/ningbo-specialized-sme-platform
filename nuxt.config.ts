@@ -195,7 +195,7 @@ export default defineNuxtConfig({
       meta: {
         title: '专精特新台账看板 — 代理 HTTP 能力面',
         description:
-          '文件库与台账的 HTTP 接口。写/任务类接口需要 token(`NUXT_API_TOKEN`)。' +
+          '文件库与台账的 HTTP 接口。受保护的业务接口按操作接受管理员会话或获准的 REST API 密钥。' +
           '长活走异步:`POST /api/jobs` 拿 jobId,再 `GET /api/jobs/{id}` 轮询。',
         version: '1.0.0',
       },

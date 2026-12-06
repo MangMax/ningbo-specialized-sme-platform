@@ -20,22 +20,13 @@ import { handlePostgresEvidencePagesRequest } from '../../../utils/roster-eviden
  * 完全不同的企业。**拿裸序号定位就会把页码写到错的公司上**,所以每条必须同时给
  * `enterpriseId` 或 `enterpriseName`(可再加 `district`);缺了 ⇒ `entry_incomplete`。
  *
- * 需要 token(`Authorization: Bearer <NUXT_API_TOKEN>` 或 `X-API-Token`);
- * 未配 token ⇒ 本接口整体关闭(与其它写入口同一条反向默认)。
  */
 defineRouteMeta({
   openAPI: {
     tags: ['名录'],
     summary: '出处页码补录(把已核对的 PDF 实际页写进既有出处行)',
-    description:
-      '把已核对的 **PDF 实际页序**写到既有 `record_evidence` 行上:只更新 `page` 一列,' +
-      '不新建/删除企业、记录、事件或出处行；逐行部分应用，追加审计与事件来源修订，关联确认需显式重核。**每条必须带 `enterpriseId` 或 `enterpriseName`(可加 `district`)定位** —— ' +
-      '同一份公布名单原件里可以并置多张「序号各自从 1 起算」的分节名单(如 145号 的三张),' +
-      '裸序号会定位到错的企业。定不下来的条目**一行不改**,在 `pending[]` 里带原因回报' +
-      '(`entry_incomplete` / `page_invalid` / `page_count_unknown` / `not_page_capable` / `no_match` / `ambiguous`)。' +
-      '`dryRun: true` 只报结论不写库。需要 token:`Authorization: Bearer <NUXT_API_TOKEN>`(或 `X-API-Token`);' +
-      '未配 token 时本接口整体关闭。',
-    security: [{ bearerAuth: [] }],
+    description: '使用同源管理员会话或具备 business:write 权限的 REST API 密钥。把已核对的 **PDF 实际页序**写到既有 `record_evidence` 行上:只更新 `page` 一列,不新建/删除企业、记录、事件或出处行；逐行部分应用，追加审计与事件来源修订，关联确认需显式重核。**每条必须带 `enterpriseId` 或 `enterpriseName`(可加 `district`)定位** —— 同一份公布名单原件里可以并置多张「序号各自从 1 起算」的分节名单(如 145号 的三张),裸序号会定位到错的企业。定不下来的条目**一行不改**,在 `pending[]` 里带原因回报(`entry_incomplete` / `page_invalid` / `page_count_unknown` / `not_page_capable` / `no_match` / `ambiguous`)。`dryRun: true` 只报结论不写库。',
+    security: [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }],
     requestBody: {
       required: true,
       content: {
@@ -98,7 +89,7 @@ defineRouteMeta({
         },
       },
       400: { description: '请求体不合法(缺 `entries` / 空数组 / 不是对象)。' },
-      401: { description: '未带 token、token 不匹配,或服务端未配置 `NUXT_API_TOKEN`。' },
+      401: { description: '会话或密钥缺失、过期或已撤销' }, 403: { description: '写权限不足或会话未通过同源校验' },
       // ⚠️ 这里**不列 405**:本文件只注册 POST,真实面上对 `/api/roster/evidence/pages` 发 GET
       // 会落到 SPA 兜底(实测 200 + 应用外壳 HTML),**不是**核心那条 405 —— 把核心会返回
       // 的状态码写进**路由**的 spec,等于给读者一个他永远观测不到的承诺。

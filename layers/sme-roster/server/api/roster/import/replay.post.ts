@@ -17,18 +17,13 @@ import { createRosterImportHandler } from '../../../utils/roster-import-route'
  * （同一份请求重放多少次都是同一行记账，且一眼看出是哪一批的收敛）。
  * 重放本身也是幂等的：指针已经收敛过之后，谓词不再命中 ⇒ `evidenceRepointed: 0`。
  *
- * 需要 token（`Authorization: Bearer <NUXT_API_TOKEN>` 或 `X-API-Token`）；未配 token ⇒ 整体关闭。
  */
 defineRouteMeta({
   openAPI: {
     tags: ['名录'],
     summary: '出处指针收敛重放（只改 source_file，不含新增）',
-    description:
-      '把既有 `record_evidence.source_file` 收敛到载荷给的新路径（同一份来源内容入库后位置变了）。' +
-      '一行不加、一行不删、事件坐标与结论不动；对已 committed 的幂等键也能跑，故幂等键被消费后仍可修复。' +
-      '记账行键 = `<idempotencyKey>#repoint`，可重复调用（已收敛则为 0）。' +
-      '需要 token：`Authorization: Bearer <NUXT_API_TOKEN>`（或 `X-API-Token`）；未配 token 时本接口整体关闭。',
-    security: [{ bearerAuth: [] }],
+    description: '使用同源管理员会话或具备 business:write 权限的 REST API 密钥。把既有 `record_evidence.source_file` 收敛到载荷给的新路径（同一份来源内容入库后位置变了）。一行不加、一行不删、事件坐标与结论不动；对已 committed 的幂等键也能跑，故幂等键被消费后仍可修复。记账行键 = `<idempotencyKey>#repoint`，可重复调用（已收敛则为 0）。',
+    security: [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }],
     requestBody: {
       required: true,
       content: {
@@ -73,7 +68,7 @@ defineRouteMeta({
         },
       },
       400: { description: '请求体不合法（缺幂等键 / 来源身份 / payload）。' },
-      401: { description: '未带 token、token 不匹配，或服务端未配置 `NUXT_API_TOKEN`。' },
+      401: { description: '会话或密钥缺失、过期或已撤销' }, 403: { description: '写权限不足或会话未通过同源校验' },
     },
   },
 })
