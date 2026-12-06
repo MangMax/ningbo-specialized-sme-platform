@@ -1,13 +1,12 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { openSync, closeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { closePostgresAuthDb, usePostgresAuthDb } from '../../../db/postgresql/auth-client'
-import { authApiKey, authSession, authUser, authVerification } from '../../../db/postgresql/auth-tables'
+import { authApiKey, authVerification } from '../../../db/postgresql/auth-tables'
 import {
   formatStructuredAuditActor,
   formatTextAuditActor,
@@ -29,7 +28,6 @@ import {
 import { createAdminApiKey } from '../../../layers/core/server/utils/auth-api-keys'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
-const execFileAsync = promisify(execFile)
 const ROOT = resolve(import.meta.dirname, '../../..')
 const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
 const TEST_SECRET = 'synthetic-runtime-auth-test-secret-32-chars-minimum'
@@ -230,7 +228,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
   let fixture: Awaited<ReturnType<typeof postgresRuntimeFixture>>
   const prevEnv: Record<string, string | undefined> = {}
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'admin-auth-runtime-'))
     fixture = await postgresRuntimeFixture({ dir })
     for (const key of ['NUXT_POSTGRES_DIRECTORY_URL', 'NUXT_POSTGRES_AUTH_URL', 'NUXT_BETTER_AUTH_SECRET']) {
@@ -241,7 +239,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     process.env.NUXT_BETTER_AUTH_SECRET = TEST_SECRET
   }, 60_000)
 
-  afterAll(async () => {
+  afterEach(async () => {
     await closePostgresAuthDb()
     for (const [key, value] of Object.entries(prevEnv)) {
       if (value === undefined) delete process.env[key]
@@ -288,8 +286,14 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     ])
   })
 
-  let winnerEmail = ''
-  let winnerId = ''
+  async function provisionAdmin(command: 'bootstrap' | 'create-admin', email: string, password: string, env: NodeJS.ProcessEnv = fixture.env) {
+    const result = await runCliWithPassword([command, '--email', email, '--name', email], env, password, dir)
+    expect(result.status).toBe(0)
+    const { userId } = JSON.parse(result.stdout) as { userId: string }
+    expect(userId).toBeTruthy()
+    return userId
+  }
+
   const roleUrl = (name: string) => {
     const u = new URL(fixture.url)
     u.username = name
@@ -297,11 +301,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
   }
 
   it('enforces bootstrap concurrency lock and rejects unsafe or premature CLI operations', async () => {
-    const cliEnv = {
-      NUXT_POSTGRES_AUTH_URL: fixture.url,
-      NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
-      NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
-    }
+    const cliEnv = fixture.env
 
     // Reject plaintext --password flag
     const rejected = await runCliWithPassword(
@@ -333,13 +333,11 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(failures).toHaveLength(1)
     expect(failures[0]!.stderr).toContain('create-admin')
 
-    winnerEmail = b1.status === 0 ? 'admin1@example.com' : 'admin1-race@example.com'
-    winnerId = JSON.parse(successes[0]!.stdout).userId as string
+    const userId = JSON.parse(successes[0]!.stdout).userId as string
+    expect(fixture.psql(['-At', '-c', 'SELECT id FROM business.auth_user']).trim()).toBe(userId)
   }, 20_000)
 
   it('supports split-privilege multi-admin creation and surfaces audit log failures without leaking credentials', async () => {
-    expect(winnerId).toBeTruthy()
-
     // Split-privilege CLI audit test: auth_only role writes ONLY 5 auth tables; log_writer role writes runtime_logs
     fixture.psql([
       '-c', `
@@ -368,7 +366,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
       NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
     }
 
-    // Create second independent admin account under split-privilege roles
+    const firstAdminId = await provisionAdmin('bootstrap', 'admin1@example.com', 'AdminOnePass#2026', splitEnv)
     const c2 = await runCliWithPassword(
       ['create-admin', '--email', 'admin2@example.com', '--name', 'Admin Two'],
       splitEnv,
@@ -378,7 +376,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(c2.status).toBe(0)
     const c2Body = JSON.parse(c2.stdout) as { userId: string; committed: boolean; auditRecorded: boolean }
     const admin2Id = c2Body.userId
-    expect(admin2Id).not.toBe(winnerId)
+    expect(admin2Id).not.toBe(firstAdminId)
     expect(c2Body.committed).toBe(true)
     expect(c2Body.auditRecorded).toBe(true)
     expect(
@@ -422,21 +420,19 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
   }, 20_000)
 
   it('manages per-admin API keys and disable/enable lifecycle without logging plaintext credentials', async () => {
-    expect(winnerEmail).toBeTruthy()
-    const cliEnv = {
-      NUXT_POSTGRES_AUTH_URL: fixture.url,
-      NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
-      NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
-    }
+    const cliEnv = fixture.env
 
-    // Create API keys for both admins via CLI
+    const firstEmail = 'admin1@example.com'
+    const secondEmail = 'admin2@example.com'
+    await provisionAdmin('bootstrap', firstEmail, 'AdminOnePass#2026')
+    await provisionAdmin('create-admin', secondEmail, 'AdminTwoPass#2026')
     const [k1Res, k2Res] = await Promise.all([
       runCliWithPassword(
-        ['create-api-key', '--email', winnerEmail, '--name', 'k1', '--preset', 'mcp_readonly', '--expires-days', '30'],
+        ['create-api-key', '--email', firstEmail, '--name', 'k1', '--preset', 'mcp_readonly', '--expires-days', '30'],
         cliEnv,
       ),
       runCliWithPassword(
-        ['create-api-key', '--email', 'admin2@example.com', '--name', 'k2', '--preset', 'rest_readonly'],
+        ['create-api-key', '--email', secondEmail, '--name', 'k2', '--preset', 'rest_readonly'],
         cliEnv,
       ),
     ])
@@ -448,7 +444,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     const k2 = JSON.parse(k2Res.stdout) as { id: string; key: string }
 
     // Disable admin1 -> revokes admin1's key without affecting admin2's key
-    const dis = await runCliWithPassword(['disable-admin', '--email', winnerEmail], cliEnv)
+    const dis = await runCliWithPassword(['disable-admin', '--email', firstEmail], cliEnv)
     expect(dis.status).toBe(0)
 
     const db = usePostgresAuthDb()
@@ -458,7 +454,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(key2Row?.enabled).toBe(true)
 
     // Re-enable admin1
-    const ena = await runCliWithPassword(['enable-admin', '--email', winnerEmail], cliEnv)
+    const ena = await runCliWithPassword(['enable-admin', '--email', firstEmail], cliEnv)
     expect(ena.status).toBe(0)
 
     // Verify audit logs in runtime_logs.log_events contain source='auth' and zero plaintext credentials
@@ -472,13 +468,12 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
 
   it('resolves principals deterministically with conflict detection, rate-limit 429 Retry-After, expiry, and action 403', async () => {
     const db = usePostgresAuthDb()
-    const [admin2] = await db.select().from(authUser).where(eq(authUser.email, 'admin2@example.com'))
-    expect(admin2).toBeTruthy()
+    const adminId = await provisionAdmin('bootstrap', 'principal@example.com', 'PrincipalPass#2026')
 
     const auth = createStandaloneBetterAuth({ secret: TEST_SECRET }) as unknown as BetterAuthRuntimeLike & Parameters<typeof createAdminApiKey>[0]
 
     const mcpReadKey = await createAdminApiKey(auth, {
-      userId: admin2!.id,
+      userId: adminId,
       name: 'mcp-read',
       preset: 'mcp_readonly',
       expiresInSeconds: 86_400,
@@ -515,7 +510,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     try {
       const tightAuth = createStandaloneBetterAuth({ secret: TEST_SECRET }) as unknown as BetterAuthRuntimeLike & Parameters<typeof createAdminApiKey>[0]
       const tightKey = await createAdminApiKey(tightAuth, {
-        userId: admin2!.id,
+        userId: adminId,
         name: 'tight-rl',
         preset: 'rest_readonly',
         expiresInSeconds: 86_400,
@@ -564,9 +559,5 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(cleaned).toBe(1)
     const remaining = await db.select({ id: authVerification.id }).from(authVerification)
     expect(remaining.map(r => r.id)).toEqual(['ver-active'])
-
-    // 7. Clean up unused execFileAsync lint check
-    expect(typeof execFileAsync).toBe('function')
-    expect(authSession).toBeTruthy()
   })
 })
