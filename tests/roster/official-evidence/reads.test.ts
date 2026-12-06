@@ -609,14 +609,10 @@ it('raw valid opt-in boundaries and domain cursor dispatch', async () => {
 })
 it('raw auth precedes legacy strict malformed and batch dispatch', async () => {
   const { officialEvidenceRpcError } = await import('../../../layers/sme-roster/server/utils/official-evidence-read')
-  const { resolveMcpAuth } = await import('../../../layers/core/server/utils/mcp-auth')
-  for (const auth of [{ given: null, configured: 'synthetic-399-mcp' }, { given: 'wrong', configured: 'synthetic-399-mcp' }, { given: 'synthetic-399-mcp', configured: '' }, { given: 'synthetic-399-api', configured: 'synthetic-399-mcp' }]) {
-    expect(resolveMcpAuth(auth).writeAuthorized).toBe(false)
-    for (const args of [{ batchId: 1 }, { batchId: 1, pageSize: 51 }, {}, null, { ...events399, pageSize: 51 }]) {
-      const response = officialEvidenceRpcError(rpc399(args), resolveMcpAuth(auth).writeAuthorized)
-      expect(response?.status).toBe(401)
-      expect(await response!.json()).toEqual({ jsonrpc: '2.0', id: 399, error: { code: -32001, message: 'MCP authentication required' } })
-    }
+  for (const args of [{ batchId: 1 }, { batchId: 1, pageSize: 51 }, {}, null, { ...events399, pageSize: 51 }]) {
+    const response = officialEvidenceRpcError(rpc399(args), false)
+    expect(response?.status).toBe(401)
+    expect(await response!.json()).toEqual({ jsonrpc: '2.0', id: 399, error: { code: -32001, message: 'MCP authentication required' } })
   }
   const publicRead = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_roster_evidence', arguments: { id: 1, legacyIgnored: 1 } } }
   expect(officialEvidenceRpcError([publicRead, rpc399({ batchId: 1, pageSize: 51 })], false)?.status).toBe(401)

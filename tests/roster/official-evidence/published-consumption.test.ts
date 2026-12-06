@@ -19,6 +19,7 @@ import { listPostgresCurrentQualified } from '../../../layers/sme-roster/lib/ros
 import type { CurrentQualifiedResult } from '../../../layers/sme-roster/lib/roster/current-qualified-page'
 import { usePostgresRosterDb } from '../../../layers/sme-roster/server/utils/postgres-roster-db'
 import { startHttpFixture, type FixtureRequest } from '../../support/http'
+import { fixturePrincipal } from '../../support/admin-auth'
 import { minimalPdf } from '../../support/minimal-pdf'
 import * as official from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 
@@ -64,7 +65,7 @@ async function fixture() {
     ...Object.fromEntries((['preflight', 'commit'] as const).map(action => ['/correction/' + action, (input: FixtureRequest) => handlePostgresEvidenceCorrectionWrite({ ...input, action }, { authorized: input.headers.authorization === 'Bearer ' + apiToken, filesDir })])),
     '/detail': async input => ({ status: 200, body: await readPostgresRosterEnterpriseDetail(db, Number(input.query.id)) }),
     '/current': async input => ({ status: 200, body: await listPostgresCurrentQualified(db, { titleCode: 'specialized_sme', pageSize: Number(input.query.pageSize ?? 25), page: Number(input.query.page ?? 1) }) }),
-    '/exact': input => handlePostgresOfficialEvidenceRead({ ...input, kind: 'evidence', action: 'get', id: input.query.id, query: { official: 'latest' } }, { db, apiToken }),
+    '/exact': input => handlePostgresOfficialEvidenceRead({ ...input, kind: 'evidence', action: 'get', id: input.query.id, query: { official: 'latest' } }, { db, authorized: input.headers.authorization === 'Bearer ' + apiToken }),
   } }); closes.push(server.close)
   const trace: unknown[] = []; closes.push(() => writeFileSync(join(dir, 'public-commands.json'), JSON.stringify(trace, null, 2)))
   const http = async (path: string, body?: unknown) => {
@@ -289,7 +290,12 @@ it("reads actual H3 routes and MCP handlers through the same serialized DTO whil
   router.get('/api/roster/enterprises/:id',(await import('../../../layers/sme-roster/server/api/roster/enterprises/[id].get')).default)
   router.get('/api/roster/current-enterprises',(await import('../../../layers/sme-roster/server/api/roster/current-enterprises.get')).default)
   router.get('/api/roster/evidence/:id',(await import('../../../layers/sme-roster/server/api/roster/evidence/[id].get')).default)
-  const server = createServer(h3.toNodeListener(h3.createApp().use(router)))
+  const app = h3.createApp().use(h3.defineEventHandler(event => {
+    if (h3.getHeader(event, 'authorization') === 'Bearer synthetic-356-api') {
+      event.context.authPrincipal = fixturePrincipal
+    }
+  })).use(router)
+  const server = createServer(h3.toNodeListener(app))
   await new Promise<void>((resolve,reject) => { server.once('error',reject);server.listen(0,'127.0.0.1',resolve) })
   closes.push(() => new Promise<void>((resolve,reject) => server.close(error => error ? reject(error) : resolve())))
   const address=server.address();if(!address || typeof address==='string')throw Error('Missing owned listener')

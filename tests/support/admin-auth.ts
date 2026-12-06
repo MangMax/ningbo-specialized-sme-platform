@@ -1,7 +1,7 @@
 import { defaultKeyHasher } from '@better-auth/api-key'
 import { hashPassword } from 'better-auth/crypto'
 import type pg from 'pg'
-import { AUTH_API_KEY_PRESETS, type AuthApiKeyPreset } from '../../layers/core/server/utils/auth-contract'
+import { AUTH_API_KEY_PRESETS, type AdminPrincipal, type AuthApiKeyPreset } from '../../layers/core/server/utils/auth-contract'
 
 const SYNTHETIC_ADMIN_ID = 'fixture-admin-u1'
 export const SYNTHETIC_ADMIN_EMAIL = 'fixture-admin@example.com'
@@ -11,6 +11,16 @@ export const fixtureKeyActor = { type: 'agent', id: `admin:${SYNTHETIC_ADMIN_ID}
 export const fixtureKeyTextActor = `admin:${SYNTHETIC_ADMIN_ID}:key:${SYNTHETIC_KEY_ID}`
 export const fixtureSessionActor = { type: 'user', id: `admin:${SYNTHETIC_ADMIN_ID}` } as const
 export const fixtureSessionTextActor = `admin:${SYNTHETIC_ADMIN_ID}`
+
+export const fixturePrincipal: AdminPrincipal = {
+  type: 'admin',
+  id: 'fixture-admin-u1',
+  name: 'Fixture Admin',
+  email: 'fixture-admin@example.com',
+  via: 'api_key',
+  keyId: 'fixture-admin-k1',
+  permissions: AUTH_API_KEY_PRESETS.rest_automation.permissions,
+}
 
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
   const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)

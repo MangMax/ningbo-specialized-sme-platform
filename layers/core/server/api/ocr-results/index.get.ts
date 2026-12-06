@@ -17,7 +17,7 @@ import { describeOcrFile, fileRefFromQuery, readOcrFileResults, resolveOcrFileTa
  * 通路 a 直写模型返回的 markdown,模型完全可能把「第 N 页」当标题输出。
  * 所以这里直接回**库里那一行**,不再经过「拼起来再切开」。
  *
- * 只读。**不鉴权** —— 与 `/api/jobs`、`/api/files` 一致的读口口径。
+ * 需要 files:read 权限。
  */
 defineRouteMeta({
   openAPI: {
@@ -26,7 +26,7 @@ defineRouteMeta({
     description:
       '按 `file`(相对文件库根的路径)或 `fileId`(恰给其一)查。给 `page` 时只报那一页。' +
       '默认只给元数据;`markdown=1` 时每页附 `markdown` 正文(页面校对用,取自库里那一行,不经整份拼接)。' +
-      '整份导出见 `GET /api/ocr-results/markdown`。只读,不需要 token。',
+      '整份导出见 `GET /api/ocr-results/markdown`。需要 files:read 权限。',
     parameters: [
       {
         name: 'file',

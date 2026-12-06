@@ -1,5 +1,5 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
-import { getHeader, getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
+import { getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
 import { getEventAuthPrincipal } from '../../../core/server/utils/auth-principal'
 import { injectEvidenceCorrectionActors } from './roster-import-actor'
 import { handlePostgresOfficialEvidenceRead } from './official-evidence-read-postgres'
@@ -18,14 +18,14 @@ export function evidenceCorrectionRoute(action: 'get' | 'audit' | 'batch' | 'pre
     const config = useRuntimeConfig()
     const principal = getEventAuthPrincipal(event)
     const authorized = Boolean(principal)
-    const headers = { authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }, query = getQuery(event)
+    const query = getQuery(event)
     const injectedBody = action === 'preflight'
       ? injectEvidenceCorrectionActors(body, principal)
       : action === 'commit' && body && typeof body === 'object' && 'request' in body
         ? { ...body, request: injectEvidenceCorrectionActors(body.request, principal) }
         : body
     const output = action !== 'preflight' && action !== 'commit'
-      ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), headers, query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), apiToken: config.apiToken, authorized })
+      ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), authorized })
       : await handlePostgresEvidenceCorrectionWrite({ action, method: getMethod(event), body: injectedBody }, { authorized, filesDir: config.filesDir })
     setResponseStatus(event, output.status)
     for (const [name, value] of Object.entries(output.headers)) setHeader(event, name, value)

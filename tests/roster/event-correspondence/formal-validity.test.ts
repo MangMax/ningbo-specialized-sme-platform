@@ -19,10 +19,9 @@ async function fixture() {
   const fact = { evidenceId: evidence.id, sourceSha256: sha, statementPages: [2], interval: { validFrom: '2023-11-01', validThrough: '2026-10-31' } }
   const request = (value: unknown) => ({ idempotencyKey: 'validity', sourceIdentity: 'owned:notice', actor: { type: 'agent', id: 'test' }, basis: 'Independent expected from 2024 notice page2; business year remains2023', operations: [{ eventId: event.id, recordId: record.id, enterpriseId: enterprise.id, expectedRevision: 1, patch: { formalValidity: value } as { formalValidity?: unknown; year?: number } }] })
   const call = (action: 'preflight' | 'commit' | 'get' | 'audit', body?: unknown) => {
-    const headers = { authorization: 'Bearer synthetic' }
     return action === 'preflight' || action === 'commit'
-      ? handlePostgresEventCorrectionWrite(action, { method: 'POST', body, headers, apiToken: 'synthetic' })
-      : handlePostgresOfficialEvidenceRead({ kind: 'event', action, method: 'GET', id: event.id, headers }, { db, apiToken: 'synthetic' })
+      ? handlePostgresEventCorrectionWrite(action, { method: 'POST', body, authorized: true })
+      : handlePostgresOfficialEvidenceRead({ kind: 'event', action, method: 'GET', id: event.id }, { db, authorized: true })
   }
   return { db, event: { ...event, formalValidity: null }, fact, request, call }
 }

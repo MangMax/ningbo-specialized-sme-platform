@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handlePlatformBatchRequest } from '../../../layers/sme-roster/server/utils/platform-batch-http'
 import { MAX_BATCH_ATTEMPTS } from '../../../layers/sme-roster/lib/platform/batch-query'
-import { AUTH_API_KEY_PRESETS, type AdminPrincipal } from '../../../layers/core/server/utils/auth-contract'
-import { registerFixtureAdmin } from '../../support/admin-auth'
+import { fixturePrincipal, registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { runningJobRunner, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
@@ -26,20 +25,11 @@ beforeEach(async () => {
 })
 
 const uscc = '91330211255994457P'
-const fixturePrincipal: AdminPrincipal = {
-  type: 'admin',
-  id: 'fixture-admin-u1',
-  name: 'Fixture Admin',
-  email: 'fixture-admin@example.com',
-  via: 'api_key',
-  keyId: 'fixture-admin-k1',
-  permissions: AUTH_API_KEY_PRESETS.rest_automation.permissions,
-}
 const invoke = (action: 'submit' | 'status' | 'item' | 'retry', body?: unknown, batchId?: string, itemId?: string, authorized = true) =>
   handlePlatformBatchRequest(
     action,
-    { body, batchId, itemId, headers: authorized ? { authorization: `Bearer ${token}` } : {} },
-    { apiToken: token, principal: authorized ? fixturePrincipal : undefined, filesDir: dir },
+    { body, batchId, itemId },
+    { principal: authorized ? fixturePrincipal : undefined, filesDir: dir },
   )
 function response(grid: string, rows: Record<string, string>[], page = 1, total = rows.length) {
   // Recognized queries require size metadata; legacy fixtures leave it optional.
@@ -329,7 +319,7 @@ it('all batches singles and legacy retry backoff share the process-wide maximum 
 })
 it('MCP batch submit status item and retry return schema-valid equivalent REST business results', async () => {
   const request = (action: 'status' | 'item', batchId: string, itemId?: string) =>
-    handlePlatformBatchRequest(action, { batchId, itemId }, { apiToken: token, filesDir: dir })
+    handlePlatformBatchRequest(action, { batchId, itemId }, { filesDir: dir })
   try {
     await updatePostgresCredentialState(usePostgresDirectoryDb(), { 'sme-roster.miitCookie': cookie })
     vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))

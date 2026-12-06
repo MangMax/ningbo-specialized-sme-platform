@@ -1,31 +1,6 @@
-import { tokenMatches } from './mcp-auth'
+import { createHash, timingSafeEqual } from 'node:crypto'
 
-/**
- * HTTP 能力面的**鉴权判据**(票 19)。
- *
- * ── 口径 ────────────────────────────────────────────────────────────────
- * **读不鉴权,写/任务类鉴权。** 与 MCP 面(票 18)同一套分法:查询是读,提交任务 /
- * 取消任务是**改库 + 占资源**(一次 `render-pages` 能把 CPU 钉住几秒到几分钟),
- * 两者风险不对称,不该共用一个开关。
- *
- * **token 未配置 ⇒ 写入整体关闭**(而不是「无 token 也能写」)。反向的默认
- * (空 = 放行)会让一次忘记配置变成一次静默的公开写入口。与 `NUXT_MCP_TOKEN`
- * 同一条反向默认,理由见 `server/utils/mcp-auth.ts` 顶部。
- *
- * ── 为什么是**另一个** env 变量(`NUXT_API_TOKEN`)──────────────────────────
- * 两个面各有一把钥匙,可以各自吊销:代理的 HTTP 技能失效时,不必连带停掉 MCP 的写入。
- * 想把两把设成同一个值是完全可以的(`.env.example` 里就是这么写的),但那是**配置时的
- * 选择**,不该由代码替人决定。反过来若共用一个变量,「只想给 curl 开个口子」就得连
- * MCP 一起开 —— 权限只会变宽,不会变窄。
- *
- * ── 与 RSS/CSRF 的关系 ──────────────────────────────────────────────────
- * 本仓是**单机开发工具**(SPA + 本地 Nitro),没有跨用户的会话概念;这个 token 挡的是
- * 「本机上的别的程序 / 页面上跑的脚本顺手提交任务」。它不是多用户鉴权 —— 别把它当
- * 生产环境的身份系统用(生产暴露面前必读 `.env.example` 的警告)。
- */
-
-/** 认这两种头。`Authorization: Bearer <t>` 是 HTTP 惯例;`X-API-Token` 给不方便改
- *  `Authorization` 的客户端留的退路(与 MCP 面的 `X-MCP-Token` 同一个用意)。 */
+// Still used by the logging adapter until its migration.
 export const API_TOKEN_HEADERS = ['authorization', 'x-api-token'] as const
 
 export type ApiAuthReason =
@@ -44,16 +19,6 @@ export interface ApiAuthState {
   reason: ApiAuthReason
 }
 
-/**
- * 从请求头里取 token。认 `Bearer <token>`(大小写不敏感)、裸 token、`X-API-Token`。
- *
- * 与 `readMcpToken`(票 18)**逐行同构**,只是换了一组头名 —— 照抄而不是抽公共件,
- * 理由同 `server/utils/pdf-pages.ts` 的 `sha256Of`:抽公共件要改票 18 的文件,
- * 而这个文件本身只有十几行。合流留给后续清理。
- *
- * 只写了 `Bearer` 而没有值 → 当**没带**:否则「Bearer」会被当成一个 token 去比对,
- * 报出来的错会是「token 不匹配」而不是「未带」,误导排查。
- */
 export function readApiToken(
   headers: Record<string, string | undefined> | undefined,
 ): string | null {
@@ -70,7 +35,12 @@ export function readApiToken(
   return null
 }
 
-/** 把「请求带来的 token」与「服务端配置的 token」折成鉴权状态。 */
+function tokenMatches(given: string | null, configured: string | null | undefined): boolean {
+  if (!given || !configured) return false
+  const a = createHash('sha256').update(given, 'utf8').digest()
+  const b = createHash('sha256').update(configured, 'utf8').digest()
+  return timingSafeEqual(a, b)
+}
 export function resolveApiAuth(input: {
   given: string | null
   configured: string | null | undefined

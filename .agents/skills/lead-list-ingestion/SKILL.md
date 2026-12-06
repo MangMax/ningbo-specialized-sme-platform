@@ -21,7 +21,7 @@ description: '用于本应用的名单分流、线索名单版本登记、名单
 
 ## 二、线索版本登记与行导入
 
-写入前查看运行中应用的 `/_openapi.json` 核对当前字段与写鉴权（`NUXT_API_TOKEN`）；只读模式（`NUXT_DB_READONLY=1`）下停止写入。
+写入前查看运行中应用的 `/_openapi.json` 核对当前字段与写鉴权。自动化写入使用归属管理员签发的 `rest_automation` API Key；只读模式（`NUXT_DB_READONLY=1`）下停止写入。
 
 1. **上传原件**：通过平台通用文件上传（tus `/api/uploads`）将原件登记入文件库，取得稳定的 `fileId`。线索版本通过 `fileId` 贡献文件引用数，防止原件被误隔离。
 2. **核对字典**：通过 `GET /api/lead-lists/versions` 或 `GET /api/core/dictionaries/{kind}` 读取合法的来源渠道（`channel`）与名单类型（`listType`）；如需新增字典项，先通过 `POST /api/core/dictionaries/{kind}` 维护。

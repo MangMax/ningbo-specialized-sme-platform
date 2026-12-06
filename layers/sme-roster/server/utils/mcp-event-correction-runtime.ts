@@ -27,8 +27,7 @@ export function isEventCorrectionMcpResult(value: unknown): value is McpToolValu
 }
 
 export async function dispatchPostgresEventCorrectionMcp(action: 'preflight' | 'commit', args: Record<string, unknown>) {
-  const apiToken = 'mcp-event-internal'
-  const output = await handlePostgresEventCorrectionWrite(action, { method: 'POST', body: args, headers: { authorization: 'Bearer ' + apiToken }, apiToken })
+  const output = await handlePostgresEventCorrectionWrite(action, { method: 'POST', body: args, authorized: true })
   return eventCorrectionMcpResult(action, args, output)
 }
 

@@ -15,7 +15,7 @@ import { formatOcrMarkdown } from '../../utils/ocr-result-contract'
  * 导出与**回传**必须闭环:拿这份文件再 `POST /api/ocr-results` 传回来,
  * `splitMarkdown` 切出的页与导出前**逐字节相同**(测试里钉死了这条)。
  *
- * 只读,不鉴权。
+ * 需要 files:read 权限。
  */
 defineRouteMeta({
   openAPI: {
@@ -23,7 +23,7 @@ defineRouteMeta({
     summary: '导出 OCR 结果 markdown(整份 / 单页)',
     description:
       '按 `file` 或 `fileId`(恰给其一)导出。不带 `page` 导整份(按页升序、每页一行 `<!-- page: N -->` 页标记);' +
-      '带 `page` 导那一页。响应是 `text/markdown`。只读,不需要 token。',
+      '带 `page` 导那一页。响应是 `text/markdown`。需要 files:read 权限。',
     parameters: [
       { name: 'file', in: 'query', schema: { type: 'string' } },
       { name: 'fileId', in: 'query', schema: { type: 'integer' } },
