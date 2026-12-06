@@ -1,4 +1,6 @@
-import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
+import { createRosterMcpHttpHandler } from '../../../server/mcp-http-handler'
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
+import { fixtureSessionActor } from '../../support/admin-auth'
 import { singlePostgresFixtureRow, useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { failEventUpdate } from './fixtures/postgres'
@@ -79,7 +81,7 @@ async function fixture() {
   const db = createDatabase()
   for (const key of ['MIIT_COOKIE', 'NUXT_OCR_TOKEN', 'PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN', 'NUXT_API_TOKEN', 'NUXT_MCP_TOKEN']) vi.stubEnv(key, '')
   vi.stubGlobal('defineEventHandler', defineEventHandler)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'issue304-synthetic', mcpToken: 'issue304-synthetic' }))
+  const { middleware, cookie } = await fixtureRestSession()
   const enterprise = singlePostgresFixtureRow(await db.insert(schema.enterprise).values({ name: '合成多轮复核企业', nameNorm: '合成多轮复核企业' }).returning())
   const record = singlePostgresFixtureRow(await db.insert(schema.record).values({ enterpriseId: enterprise.id, titleCode: 'specialized_sme', source: 'jxj' }).returning())
   const seed = async (decidedYear: number | null, fields: Partial<typeof schema.recordEvent.$inferInsert> = {}) => {
@@ -104,19 +106,20 @@ async function fixture() {
     import('../../../layers/sme-roster/server/mcp/tools/get_official_event'),
     import('../../../layers/sme-roster/server/mcp/tools/get_event_correction_audit'),
   ])
-  router.all('/mcp', fixtureMcpEndpoint([preflight, commit, get, auditTool], 'issue304-synthetic'))
-  const server = createServer(toNodeListener(app.use(router)))
+  router.all('/mcp', createRosterMcpHttpHandler({ server: createMcpHandler({ tools: [preflight, commit, get, auditTool] }) }))
+  const server = createServer(toNodeListener(app.use(middleware).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const headers = { cookie, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
   const http = async (path: string, body?: unknown) => {
-    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer issue304-synthetic' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     return { status: response.status, body: await response.json() }
   }
   const post = (action: string, body: unknown) => http(`/api/roster/events/corrections/${action}`, body)
   const read = (id: number) => http(`/api/roster/events/${id}`)
   const audit = (id: number) => http(`/api/roster/events/${id}/audit`)
   const rpc = async (name: string, args: unknown) => {
-    const response = await fetch(base + '/mcp', { method: 'POST', headers: { authorization: 'Bearer issue304-synthetic', 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+    const response = await fetch(base + '/mcp', { method: 'POST', headers: { ...headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
     const raw = await response.text()
     expect(response.status, raw).toBe(200)
     const wire = JSON.parse(raw)
@@ -128,7 +131,7 @@ async function fixture() {
     expect(result.isError).not.toBe(true)
     return JSON.parse(result.content[0].text)
   }
-  return { db, base, enterprise, record, seed, first, second, request, op, http, post, read, audit, rpc, call, close: async () => {
+  return { db, base, headers, enterprise, record, seed, first, second, request, op, http, post, read, audit, rpc, call, close: async () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
   } }
 }
@@ -148,7 +151,7 @@ it('corrects both 2018-origin review rounds through HTTP with stable IDs and app
     expect(await f.post('commit', { request, planHash: plan.body.planHash })).toEqual(receipt)
     for (const source of [first, second]) {
       expect((await f.read(source.event.id)).body).toMatchObject({ event: { ...source.event, reviewOutcome: 'passed', revision: 2 }, evidence: [source.evidence] })
-      expect((await f.audit(source.event.id)).body).toMatchObject({ total: 1, rows: [{ eventId: source.event.id, before: source.event, after: { ...source.event, reviewOutcome: 'passed', revision: 2 }, evidence: [source.evidence] }] })
+      expect((await f.audit(source.event.id)).body).toMatchObject({ total: 1, rows: [{ eventId: source.event.id, actorType: fixtureSessionActor.type, actorId: fixtureSessionActor.id, before: source.event, after: { ...source.event, reviewOutcome: 'passed', revision: 2 }, evidence: [source.evidence] }] })
     }
     const next = f.request('first-round-followup', [f.op(first.event.id, { reviewOutcome: 'failed' }, 2)])
     const nextPlan = await f.post('preflight', next)
@@ -245,16 +248,21 @@ it('rejects an invalid committed MCP receipt as an internal error without swallo
     for (const authorized of [false, true]) {
       const response = await fetch(f.base + '/mcp', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? { authorization: 'Bearer issue304-synthetic' } : {}) },
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(authorized ? f.headers : {}) },
         body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
       })
+      if (!authorized) {
+        expect(response.status).toBe(401)
+        expect(await response.json()).toMatchObject({ error: { code: 'unauthorized' } })
+        continue
+      }
       expect(response.status).toBe(200)
       const { result } = await response.json()
-      expect(result.tools.some((tool: { name: string }) => tool.name === 'preflight_event_corrections')).toBe(authorized)
+      expect(result.tools.some((tool: { name: string }) => tool.name === 'preflight_event_corrections')).toBe(true)
     }
     // A malformed historical receipt is not a new business decision or a reason to rewrite it.
     await f.db.$client.query('UPDATE import_batch SET summary = NULL WHERE id = $1', [receipt.batchId])
-    await expect(dispatchPostgresEventCorrectionMcp('commit', args)).rejects.toThrowError(expect.objectContaining({ code: 'internal_error', statusCode: 500, message: 'Invalid event correction MCP result' }))
+    await expect(dispatchPostgresEventCorrectionMcp('commit', { ...args, request: { ...request, actor: fixtureSessionActor } })).rejects.toThrowError(expect.objectContaining({ code: 'internal_error', statusCode: 500, message: 'Invalid event correction MCP result' }))
     const rejected = await f.rpc('commit_event_corrections', args)
     expect(rejected).toEqual({ isError: true, content: [{ type: 'text', text: 'Invalid event correction MCP result' }] })
     expect(await f.read(f.first.event.id)).toEqual(before)
@@ -314,7 +322,7 @@ it('preserves exact REST and MCP result bytes for preflight commit replay event 
   try {
     const request = f.request('mcp-result-bytes', [f.op(f.first.event.id, { reviewOutcome: 'passed' })])
     const compare = async (path: string, name: string, args: Record<string, unknown>, body?: unknown) => {
-      const response = await fetch(f.base + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer issue304-synthetic' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      const response = await fetch(f.base + path, { method: body === undefined ? 'GET' : 'POST', headers: f.headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
       expect(response.status).toBe(200)
       const bytes = await response.text(), wire = await f.rpc(name, args)
       expect(wire.isError).not.toBe(true)
