@@ -105,7 +105,7 @@ async function seedLoadCandidates(count: number) {
 function warmRead(path: string) {
   // Open a fresh connection before the timed requests.
   return new Promise<number | undefined>((resolve, reject) => {
-    const request = get(url(path), { agent: false }, response => {
+    const request = get(url(path), { agent: false, headers }, response => {
       response.once('error', reject)
       response.once('end', () => resolve(response.statusCode))
       response.resume()
@@ -233,7 +233,7 @@ it('万行快照与普通请求响应', async () => {
   await confirmCurrentExportExclusion(service.baseUrl,headers,last.id,'snapshot-typed-exclusion')
   const latencies:number[]=[]
   for(let i=0;i<4;i++) for(const path of [listPath,detailPath,'/api/files?limit=20']) {
-    const t=performance.now(), response=await fetch(url(path));await response.arrayBuffer()
+    const t=performance.now(), response=await fetch(url(path),{headers});await response.arrayBuffer()
     latencies.push(performance.now()-t);expect(response.status).toBe(200)
   }
   expect(Math.max(...latencies)).toBeLessThan(2000)
