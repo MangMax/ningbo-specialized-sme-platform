@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { storedLogRows } from '../fixtures/runtime'
-import { spawnOwnedChild as spawn, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { startMiniOcrApi, type ModelApiFixture } from '../../files/ocr/fixtures/provider-api'
 
@@ -16,7 +16,7 @@ const privateText = 'PRIVATE186_OCR_BODY'
 const privatePath = 'PRIVATE186_SOURCE.pdf'
 const fixture: ModelApiFixture = { pages: [privateText], failOnPage: { page: 2, message: 'PRIVATE186_PROVIDER_FAILURE' + 'x'.repeat(30_000) } }
 let api: Awaited<ReturnType<typeof startMiniOcrApi>>
-let child: ReturnType<typeof spawn>
+let child: ReturnType<typeof spawnCompiledApp>
 let origin: string
 let output = ''
 let sequence = 0
@@ -65,9 +65,9 @@ async function register(pages = 3) {
 async function start() {
   const port = await reserveLoopbackPort()
   origin = `http://127.0.0.1:${port}`
-  child = spawn(process.execPath, ['.output/server/index.mjs'], {
+  child = spawnCompiledApp(port, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...runtime.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'production', NUXT_BUILD_DIR: join(dir, 'nuxt'), NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_API_TOKEN: 'PRIVATE186_API_TOKEN', NUXT_MCP_TOKEN: 'PRIVATE186_MCP_TOKEN', NUXT_OCR_TOKEN: 'PRIVATE186_OCR_TOKEN', NUXT_OCR_BASE_URL: api.origin, NUXT_OCR_POLL_TIMEOUT_MS: '20', PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN: '', MIIT_COOKIE: '', MIIT_COOKIE_FILE: '', PADDLEOCR_MCP_AISTUDIO_BASE_URL: '', NUXT_PLATFORM_COOKIE: '' },
+    env: { ...runtime.env, NUXT_BUILD_DIR: join(dir, 'nuxt'), NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: join(dir, 'incoming'), NUXT_API_TOKEN: 'PRIVATE186_API_TOKEN', NUXT_MCP_TOKEN: 'PRIVATE186_MCP_TOKEN', NUXT_OCR_TOKEN: 'PRIVATE186_OCR_TOKEN', NUXT_OCR_BASE_URL: api.origin, NUXT_OCR_POLL_TIMEOUT_MS: '20', PADDLEOCR_MCP_AISTUDIO_ACCESS_TOKEN: '', MIIT_COOKIE: '', MIIT_COOKIE_FILE: '', PADDLEOCR_MCP_AISTUDIO_BASE_URL: '', NUXT_PLATFORM_COOKIE: '' },
   })
   child.stdout!.on('data', chunk => { output += chunk })
   child.stderr!.on('data', chunk => { output += chunk })

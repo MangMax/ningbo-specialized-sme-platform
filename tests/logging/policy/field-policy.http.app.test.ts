@@ -10,7 +10,7 @@ import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { storedLogRows } from '../fixtures/runtime'
 import { businessDigest } from '../fixtures/business-state'
 import { hashBuiltServer } from '../fixtures/build-artifact'
-import { spawnOwnedChild as spawn, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { spawnOwnedChild as spawn, spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { LOG_LEVELS } from '../../../layers/core/lib/logging/contract'
 import { LOG_FIELD_PROFILES, defaultFieldControls } from '../../../layers/core/lib/logging/field-controls'
 
@@ -61,7 +61,7 @@ beforeAll(async () => {
   beforeDbHash = businessDigest(runtime)
   for (const name of ['files', 'incoming']) mkdirSync(join(root, name))
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); baseUrl = `http://127.0.0.1:${port}`
-  const child = spawn(process.execPath, ['.output/server/index.mjs'], { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...runtime.env, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), NUXT_DB_READONLY: '1', NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'), NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } }); children.push(child)
+  const child = spawnCompiledApp(port, { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '1', NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'), NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } }); children.push(child)
   child.stdout!.on('data', c => { output += c }); child.stderr!.on('data', c => { output += c })
   await waitForHttp(baseUrl + '/api/health', { child })
   const boundaryChild = spawn(process.execPath, ['tests/logging/policy/fixtures/stream-boundary-server.mjs'], { cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: { ...process.env, ...boundaryRuntime.env } }); children.push(boundaryChild)

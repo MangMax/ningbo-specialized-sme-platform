@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { spawnOwnedChild as spawn, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { storedLogRows } from '../fixtures/runtime'
 import { businessDigest } from '../fixtures/business-state'
@@ -19,7 +19,7 @@ const root = mkdtempSync(join(tmpdir(), 'log-usability-180-http-'))
 const token = 'synthetic-log180-api', mcpToken = 'synthetic-log180-mcp'
 const PRIVATE = 'PRIVATE180_HTTP_NONCE'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
-let child: ReturnType<typeof spawn>, baseUrl = '', output = ''
+let child: ReturnType<typeof spawnCompiledApp>, baseUrl = '', output = ''
 
 const apiHeaders = { authorization: `Bearer ${token}` }
 const url = (path: string) => baseUrl + path
@@ -61,11 +61,11 @@ beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir: root })
   const port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
-  child = spawn(process.execPath, ['.output/server/index.mjs'], {
+  child = spawnCompiledApp(port, {
     cwd: resolve(import.meta.dirname, '../../..'),
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
-      ...process.env, ...runtime.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'production',
+      ...runtime.env,
       NUXT_DB_READONLY: '0',
       NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'),
       NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken,

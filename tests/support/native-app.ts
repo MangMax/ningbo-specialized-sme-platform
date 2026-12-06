@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 import { postgresRuntimeFixture } from './postgres-fixture.mjs'
-import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild } from './owned-process.mjs'
+import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from './owned-process.mjs'
 
 type Launch = (context: { cwd: string; port: number }) => {
   args: string[]
@@ -70,10 +70,8 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       if (!externalUrl) await prepare()
       const child = spawnOwnedChild(process.execPath, command.args, {
         cwd, stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
+        env: withTestAuthSecret(process.env, {
           NUXT_BUILD_DIR: join(dir, 'build'), NUXT_DB_READONLY: '0',
-          NUXT_BETTER_AUTH_SECRET: 'synthetic-test-only-better-auth-secret-32chars-min',
           NUXT_ROSTER_EXPORT_DIR: exportsDir(),
           NUXT_API_TOKEN: token, NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'),
           ...command.env,
@@ -82,7 +80,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
             NUXT_POSTGRES_LOG_URL: command.env?.NUXT_POSTGRES_LOG_URL || externalUrl,
             NUXT_POSTGRES_LOG_SCHEMA: command.env?.NUXT_POSTGRES_LOG_SCHEMA || 'runtime_logs',
           }),
-        },
+        }),
       })
       processId = child.pid
       for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-12000) })

@@ -10,7 +10,7 @@ import { businessDigest } from '../fixtures/business-state'
 import { hashBuiltServer } from '../fixtures/build-artifact'
 import { LOG_LEVELS } from '../../../layers/core/lib/logging/contract'
 import { LOG_FIELD_PROFILES } from '../../../layers/core/lib/logging/field-controls'
-import { spawnOwnedChild as spawn, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { spawnCompiledApp, reserveLoopbackPort, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 
 // Only this checkout's already-built artifact; caller records its frozen tree.
 // No production TUS callback, request hook, storage or logger is replaced.
@@ -48,7 +48,7 @@ beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir: root }); beforeHash = businessDigest(runtime)
   mkdirSync(files); mkdirSync(incoming)
   const port = await reserveLoopbackPort(); expect(port).not.toBe(50055); url = `http://127.0.0.1:${port}`
-  child = spawn(process.execPath, ['.output/server/index.mjs'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...runtime.env, HOST: '127.0.0.1', PORT: String(port), NODE_ENV: 'production', NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: incoming, NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } })
+  child = spawnCompiledApp(port, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...runtime.env, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: files, NUXT_INCOMING_DIR: incoming, NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: mcpToken, NUXT_RECONCILE_PATH: join(root, 'reconcile.json') } })
   child.stdout!.on('data', c => { output += c }); child.stderr!.on('data', c => { output += c })
   const ready = await waitForHttp(url + '/api/health', { child }); initialHealth = await ready.json()
   observations.push({ root, url, pid: child.pid, beforeHash, artifactHash: hashBuiltServer() })

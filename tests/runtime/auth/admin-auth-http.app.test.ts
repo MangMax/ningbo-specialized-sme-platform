@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { openSync, closeSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { hashPassword } from 'better-auth/crypto'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { reserveLoopbackPort, spawnOwnedChild, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
@@ -55,14 +56,10 @@ async function startBuiltServer(options: {
   const port = await reserveLoopbackPort()
   const baseUrl = `http://127.0.0.1:${port}`
   let output = ''
-  const child = spawnOwnedChild(process.execPath, [join(ROOT, '.output/server/index.mjs')], {
+  const child = spawnCompiledApp(port, {
     cwd: ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      HOST: '127.0.0.1',
-      PORT: String(port),
       NUXT_PUBLIC_SITE_URL: baseUrl,
       NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
       NUXT_POSTGRES_DIRECTORY_URL: options.directoryUrl,
@@ -463,3 +460,42 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     await rm(dir, { recursive: true, force: true })
   }
 }, 120_000)
+
+it('refuses to start the compiled production server when no Better Auth signing secret is configured', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'admin-auth-missing-secret-'))
+  const fixture = await postgresRuntimeFixture({ dir })
+  const port = await reserveLoopbackPort()
+  let output = ''
+  const child = spawnCompiledApp(port, {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      NUXT_BETTER_AUTH_SECRET: undefined,
+      BETTER_AUTH_SECRET: undefined,
+      BETTER_AUTH_SECRETS: undefined,
+      NUXT_APP_SECRET: undefined,
+      NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
+      NUXT_POSTGRES_AUTH_URL: fixture.url,
+      NUXT_POSTGRES_LOG_URL: fixture.url,
+      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
+      NUXT_FILES_DIR: join(dir, 'files'),
+      NUXT_INCOMING_DIR: join(dir, 'incoming'),
+      NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'),
+    },
+  })
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', chunk => { output = (output + chunk.toString('utf8')).slice(-12000) })
+  }
+  try {
+    const [code] = await Promise.race([
+      once(child, 'exit') as Promise<[number | null, NodeJS.Signals | null]>,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Server stayed running without auth secret:\n${output}`)), 15_000)),
+    ])
+    expect(code).not.toBe(0)
+    expect(output.toLowerCase()).toMatch(/secret|better_auth/)
+  } finally {
+    await stopOwnedChild(child)
+    fixture.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30_000)

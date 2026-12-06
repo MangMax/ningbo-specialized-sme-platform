@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import pg from 'pg'
-import { spawnOwnedChild as spawn, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
+import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 // Actual Nuxt HTTP and its native subprocess/drain. Only setup/fault injection
@@ -18,7 +18,7 @@ const headers = { authorization: `Bearer ${token}`, 'content-type': 'application
 const endpoint = '/api/roster/exports/current/specialized-sme'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let postgres: pg.Pool
-let child: ReturnType<typeof spawn>, baseUrl = '', output = ''
+let child: ReturnType<typeof spawnCompiledApp>, baseUrl = '', output = ''
 const url = (path: string) => baseUrl + path
 async function json(response: Response) { return response.json() as Promise<any> }
 // Event details are immutable. Poll only for new rows, rather than rereading
@@ -111,13 +111,12 @@ async function postgresCandidate(client: Pick<pg.ClientBase, 'query'>, name: str
 async function start() {
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
-  child = spawn(process.execPath, ['.output/server/index.mjs'], {
+  child = spawnCompiledApp(port, {
     cwd, stdio: ['ignore', 'pipe', 'pipe'], env: {
-      ...process.env, NUXT_BUILD_DIR: join(root, 'build'), NUXT_ROSTER_EXPORT_DIR: exportDir, ...runtime.env,
+      NUXT_BUILD_DIR: join(root, 'build'), NUXT_ROSTER_EXPORT_DIR: exportDir, ...runtime.env,
       NUXT_API_TOKEN: token, NUXT_MCP_TOKEN: 'synthetic-mcp-188', NUXT_OCR_TOKEN: 'synthetic-ocr-188',
       NUXT_BROWSER_TASKS_ENABLED: 'false',
       NUXT_FILES_DIR: join(root, 'files'), NUXT_INCOMING_DIR: join(root, 'incoming'),
-      HOST: '127.0.0.1', PORT: String(port), NITRO_HOST: '127.0.0.1', NITRO_PORT: String(port),
     },
   })
   for (const stream of [child.stdout!, child.stderr!]) stream.on('data', data => { output += data.toString() })

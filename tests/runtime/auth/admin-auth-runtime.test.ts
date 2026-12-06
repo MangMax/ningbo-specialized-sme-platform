@@ -288,7 +288,15 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     ])
   })
 
-  it('enforces bootstrap concurrency lock, supports multi-admin CLI lifecycle, and never logs plaintext credentials', async () => {
+  let winnerEmail = ''
+  let winnerId = ''
+  const roleUrl = (name: string) => {
+    const u = new URL(fixture.url)
+    u.username = name
+    return u.href
+  }
+
+  it('enforces bootstrap concurrency lock and rejects unsafe or premature CLI operations', async () => {
     const cliEnv = {
       NUXT_POSTGRES_AUTH_URL: fixture.url,
       NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
@@ -325,8 +333,12 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(failures).toHaveLength(1)
     expect(failures[0]!.stderr).toContain('create-admin')
 
-    const winnerEmail = b1.status === 0 ? 'admin1@example.com' : 'admin1-race@example.com'
-    const winnerId = JSON.parse(successes[0]!.stdout).userId as string
+    winnerEmail = b1.status === 0 ? 'admin1@example.com' : 'admin1-race@example.com'
+    winnerId = JSON.parse(successes[0]!.stdout).userId as string
+  }, 20_000)
+
+  it('supports split-privilege multi-admin creation and surfaces audit log failures without leaking credentials', async () => {
+    expect(winnerId).toBeTruthy()
 
     // Split-privilege CLI audit test: auth_only role writes ONLY 5 auth tables; log_writer role writes runtime_logs
     fixture.psql([
@@ -348,11 +360,6 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA runtime_logs TO cli_log_writer;
       `,
     ])
-    const roleUrl = (name: string) => {
-      const u = new URL(fixture.url)
-      u.username = name
-      return u.href
-    }
     const splitEnv = {
       NUXT_POSTGRES_AUTH_URL: roleUrl('cli_auth_only'),
       NUXT_POSTGRES_DIRECTORY_URL: roleUrl('cli_biz_ro'),
@@ -412,20 +419,31 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(auditFailDenied.status).toBe(1)
     expect(auditFailDenied.stderr).toContain('no auth change was committed')
     expect(auditFailDenied.stderr).not.toContain('DupSecret#2026')
+  }, 20_000)
+
+  it('manages per-admin API keys and disable/enable lifecycle without logging plaintext credentials', async () => {
+    expect(winnerEmail).toBeTruthy()
+    const cliEnv = {
+      NUXT_POSTGRES_AUTH_URL: fixture.url,
+      NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
+      NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
+    }
 
     // Create API keys for both admins via CLI
-    const k1Res = await runCliWithPassword(
-      ['create-api-key', '--email', winnerEmail, '--name', 'k1', '--preset', 'mcp_readonly', '--expires-days', '30'],
-      cliEnv,
-    )
+    const [k1Res, k2Res] = await Promise.all([
+      runCliWithPassword(
+        ['create-api-key', '--email', winnerEmail, '--name', 'k1', '--preset', 'mcp_readonly', '--expires-days', '30'],
+        cliEnv,
+      ),
+      runCliWithPassword(
+        ['create-api-key', '--email', 'admin2@example.com', '--name', 'k2', '--preset', 'rest_readonly'],
+        cliEnv,
+      ),
+    ])
     expect(k1Res.status).toBe(0)
     const k1 = JSON.parse(k1Res.stdout) as { id: string; key: string }
     expect(k1.key.startsWith('nbmcp_')).toBe(true)
 
-    const k2Res = await runCliWithPassword(
-      ['create-api-key', '--email', 'admin2@example.com', '--name', 'k2', '--preset', 'rest_readonly'],
-      cliEnv,
-    )
     expect(k2Res.status).toBe(0)
     const k2 = JSON.parse(k2Res.stdout) as { id: string; key: string }
 
@@ -450,7 +468,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(logDump).not.toContain('AdminTwoPass#2026')
     expect(logDump).not.toContain(k1.key)
     expect(logDump).not.toContain(k2.key)
-  })
+  }, 20_000)
 
   it('resolves principals deterministically with conflict detection, rate-limit 429 Retry-After, expiry, and action 403', async () => {
     const db = usePostgresAuthDb()
