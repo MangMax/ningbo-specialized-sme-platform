@@ -89,7 +89,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-12000) })
       baseUrl = `http://127.0.0.1:${port}`
       stop = () => stopOwnedChild(child)
-      await waitForHttp(url(externalUrl ? '/api/jobs/kinds' : '/api/health'), { timeoutMs: 60000, child })
+      await waitForHttp(url('/api/health'), { timeoutMs: 60000, child })
       if (externalUrl) postgresUrl = externalUrl
     } catch (error) {
       await stopRuntime()
@@ -100,8 +100,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
   async function terminal(id: string) {
     const deadline = Date.now() + 30000
     while (Date.now() < deadline) {
-      // Job progress is public; deliberately do not attach export credentials.
-      const response = await fetch(url('/api/jobs/' + id))
+      const response = await request('/api/jobs/' + id)
       if (response.status !== 200) throw new Error('Job progress HTTP ' + response.status)
       const job = await response.json()
       if (['done', 'failed', 'cancelled'].includes(job.state)) return job

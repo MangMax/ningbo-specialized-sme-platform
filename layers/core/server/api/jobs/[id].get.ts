@@ -1,3 +1,4 @@
+import { setHeader } from 'h3'
 import { postgresJobReadProjector } from '../../utils/job-read-postgres'
 import { useJobsDb } from '../../utils/postgres-jobs'
 import { getJobDetail, getJobSummary } from '../../utils/job-store-postgres'
@@ -74,6 +75,7 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'no-store')
   registerJobSpecs()
   const id = getRouterParam(event, 'id')
   // 形状先判:把「id 写错了」(400)与「查无此任务」(404)分开,

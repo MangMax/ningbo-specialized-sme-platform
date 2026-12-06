@@ -1,25 +1,35 @@
 import { defineEventHandler, readBody, getQuery, createError, setResponseStatus, setHeader } from 'h3'
 import { useRuntimeConfig } from 'nitro/runtime-config'
 import type { CurrentTitle } from '../../lib/roster/current-qualification'
-import { startJobs } from '../../../core/server/public'
-import { requireTaskCenterAccess } from '../../../core/server/utils/task-center-access'
+import { jobInitiatorFromAdmin, startJobs } from '../../../core/server/public'
+import { getEventAuthPrincipal } from '../../../core/server/utils/auth-principal'
+import { requireJobsWritable } from '../../../core/server/utils/postgres-jobs'
 import { getJobSpec } from '../../../core/server/utils/job-spec-registry'
 import { registerJobSpecs } from '../../../../server/utils/job-specs'
 import { appLog, requestLogContext } from '../../../core/lib/logging'
 /** Dedicated routes fix the title; only their OpenAPI descriptions differ. */
 export function currentExportRoute(titleCode: CurrentTitle) {
   return defineEventHandler(async event => {
+    setHeader(event, 'cache-control', 'no-store')
     const logContext = requestLogContext(event)
     let operation = 'export.current.submission'
     try {
-    requireTaskCenterAccess(event)
+    const principal = getEventAuthPrincipal(event)
+    if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
+    requireJobsWritable()
     registerJobSpecs()
     const body = await readBody(event).catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body) || 'titleCode' in body || Object.keys(getQuery(event)).length) throw createError({statusCode:400,message:'需要JSON对象；不接收称号覆盖或日期参数'})
     const parsed = getJobSpec('current-roster-export')!.parse({...body,titleCode})
     if (!parsed.ok) throw createError({statusCode:400,message:parsed.message})
     if (parsed.params.regenerateOf) operation = 'export.current.regenerate'
-    const input = {kind:'current-roster-export',params:parsed.params,filesDir:useRuntimeConfig().filesDir,logContext}
+    const input = {
+      kind: 'current-roster-export',
+      params: parsed.params,
+      initiator: jobInitiatorFromAdmin(principal),
+      filesDir: useRuntimeConfig().filesDir,
+      logContext,
+    }
     const runtime = startJobs(input.filesDir)
     if (!runtime) throw createError({ statusCode: 503, message: '需要启用 PostgreSQL 任务中心' })
     const job = await runtime.runner.submit(input)

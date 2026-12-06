@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handlePlatformBatchRequest } from '../../../layers/sme-roster/server/utils/platform-batch-http'
 import { MAX_BATCH_ATTEMPTS } from '../../../layers/sme-roster/lib/platform/batch-query'
+import { AUTH_API_KEY_PRESETS, type AdminPrincipal } from '../../../layers/core/server/utils/auth-contract'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { runningJobRunner, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
@@ -24,7 +26,21 @@ beforeEach(async () => {
 })
 
 const uscc = '91330211255994457P'
-const invoke = (action: 'submit' | 'status' | 'item' | 'retry', body?: unknown, batchId?: string, itemId?: string, authorized = true) => handlePlatformBatchRequest(action, { body, batchId, itemId, headers: authorized ? { authorization: `Bearer ${token}` } : {} }, { apiToken: token, filesDir: dir })
+const fixturePrincipal: AdminPrincipal = {
+  type: 'admin',
+  id: 'fixture-admin-u1',
+  name: 'Fixture Admin',
+  email: 'fixture-admin@example.com',
+  via: 'api_key',
+  keyId: 'fixture-admin-k1',
+  permissions: AUTH_API_KEY_PRESETS.rest_automation.permissions,
+}
+const invoke = (action: 'submit' | 'status' | 'item' | 'retry', body?: unknown, batchId?: string, itemId?: string, authorized = true) =>
+  handlePlatformBatchRequest(
+    action,
+    { body, batchId, itemId, headers: authorized ? { authorization: `Bearer ${token}` } : {} },
+    { apiToken: token, principal: authorized ? fixturePrincipal : undefined, filesDir: dir },
+  )
 function response(grid: string, rows: Record<string, string>[], page = 1, total = rows.length) {
   // Recognized queries require size metadata; legacy fixtures leave it optional.
   return { ok: true, status: 200, text: async () => JSON.stringify({ zrarData: { grid: { [grid]: { pageSet: rows, page, ...(grid === 'businessGrid' ? { pageSize: 1 } : {}), maxCount: total, maxPage: Math.max(1, total) } } } }) }
@@ -36,6 +52,7 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   vi.stubEnv('MIIT_COOKIE', '')
   vi.stubEnv('MIIT_COOKIE_FILE', '')
+  await registerFixtureAdmin(usePostgresDirectoryDb().$client, token)
 }, 30_000)
 afterAll(async () => {
   await stopJobs()
@@ -326,7 +343,8 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
       const n = Number(new URLSearchParams(init.body).get('pageNum'))
       return failing && n === 2 ? { ok: false, status: 503, text: async () => '' } : response('applyGrid', [{ qymc: '合成多关系', relation: String(n), tyshxydm: uscc }], n, 2)
     })
-    const { result: wire } = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] })
+    const mcpEvent = { context: { authPrincipal: fixturePrincipal } }
+    const { result: wire } = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] }, mcpEvent)
     const receipt = wire.structuredContent
     expect(JSON.parse(wire.content[0].text)).toEqual(receipt)
     expect(submit.outputSchema.safeParse(receipt).success).toBe(true)
@@ -340,7 +358,7 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
     const individual = (await item.handler({ batchId: receipt.batchId, itemId: receipt.itemIds[0] })).result.structuredContent
     expect(individual).toEqual((await request('item', receipt.batchId, receipt.itemIds[0])).body)
     failing = false
-    await retry.handler({ batchId: receipt.batchId, itemIds: receipt.itemIds })
+    await retry.handler({ batchId: receipt.batchId, itemIds: receipt.itemIds }, mcpEvent)
     await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent).toMatchObject({ completeness: 'complete', attempt: 2 })
   } finally {
     await whenIdle()

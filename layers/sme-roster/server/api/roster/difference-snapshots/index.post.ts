@@ -1,3 +1,5 @@
+import { setHeader } from 'h3'
+import { requestLogContext } from '../../../../../core/lib/logging'
 import { snapshotRuntimeOperation } from '../../../utils/difference-snapshot'
 import { authorizePrincipal, requireRestAdminPrincipal } from '../../../../../core/server/utils/auth-principal'
 
@@ -27,7 +29,8 @@ export default defineEventHandler(async event => {
     return { error: { code: branch.code, message: branch.message } }
   }
 
-  const row = await snapshotRuntimeOperation(useRuntimeConfig().filesDir, body)
+  const row = await snapshotRuntimeOperation(useRuntimeConfig().filesDir, body, auth.principal, requestLogContext(event))
+  setHeader(event, 'cache-control', 'no-store')
   setResponseStatus(event, action === 'read' ? 200 : 202)
   return row
 })

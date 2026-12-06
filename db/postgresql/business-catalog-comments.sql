@@ -243,6 +243,11 @@ COMMENT ON COLUMN business.job.claim_token IS '领取令牌，用于并发领取
 COMMENT ON COLUMN business.job.cancel_requested IS '是否已请求取消。';
 COMMENT ON COLUMN business.job.request_key IS '幂等请求键。';
 COMMENT ON COLUMN business.job.input_snapshot IS '任务输入快照。';
+COMMENT ON COLUMN business.job.initiated_by_type IS '首次发起主体类型：admin 或 service；历史未归属行保持 NULL。';
+COMMENT ON COLUMN business.job.initiated_by_id IS '首次发起主体标识（管理员 userId 或 scheduler:<kind>）；历史未归属行保持 NULL。';
+COMMENT ON COLUMN business.job.initiated_via IS '首次发起渠道：session、api_key 或 nitro_schedule；历史未归属行保持 NULL。';
+COMMENT ON COLUMN business.job.last_reopened_by_id IS '最近一次原地重试授权的管理员 userId；未重试行保持 NULL。';
+COMMENT ON COLUMN business.job.last_reopened_via IS '最近一次原地重试授权渠道：session 或 api_key；未重试行保持 NULL。';
 
 COMMENT ON TABLE business.platform_batch_segment IS '平台批量查询任务的分段结果。';
 COMMENT ON COLUMN business.platform_batch_segment.job_id IS '所属任务 ID，任务删除时级联删除。';

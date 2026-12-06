@@ -11,7 +11,7 @@ import { runPlatformLiveQuery } from './platform-live-query'
 import { appLog, newLogContext, type LogContext } from '../../../core/lib/logging'
 import { logPlatformResult, platformOperation } from '../../lib/platform/logging'
 import { resolvePostgresCredential } from '../../../core/server/utils/credential-state-postgres'
-import { getJob, reopenJob } from '../../../core/server/public'
+import { getJob, reopenJob, type JobReopener } from '../../../core/server/public'
 import type { JobRow } from '../../../core/server/utils/job-contract'
 import { summarizePostgresBatches } from './jobs/batch-summary-postgres'
 import {
@@ -150,7 +150,7 @@ export const batchSpec: JobSpec = {
     allowBrowserCancel: true,
     taskCenter: {
       summaries: summarizePostgresBatches,
-      retry: (db, task, context) => retryPostgresPlatformBatch(db, { batchId: task.id, itemIds: task.capabilities.retryItemIds }, context),
+      retry: (db, task, context, reopenedBy) => retryPostgresPlatformBatch(db, { batchId: task.id, itemIds: task.capabilities.retryItemIds }, context, reopenedBy),
     },
     prepare: preparePostgresBatch,
     async run(ctx, params, inputSnapshot) {
@@ -218,7 +218,13 @@ export async function getPostgresPlatformBatchItem(db: NodePgDatabase, input: un
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
 }
 
-export async function retryPostgresPlatformBatch(db: NodePgDatabase, input: unknown, logContext?: LogContext) {
+export async function retryPostgresPlatformBatch(
+  db: NodePgDatabase,
+  input: unknown,
+  logContext?: LogContext,
+  reopenedBy?: JobReopener,
+) {
+  if (!reopenedBy) return platformBatchFailure(401, 'Platform batch retry requires an authenticated administrator')
   const parsed = platformBatchRetrySchema.safeParse(input)
   if (!parsed.success) return platformBatchFailure(400, 'Invalid batch retry parameters')
   const retry = parsed.data
@@ -231,11 +237,21 @@ export async function retryPostgresPlatformBatch(db: NodePgDatabase, input: unkn
     if (row.state === 'queued' || row.state === 'running') return platformBatchFailure(409, 'Platform batch is still active')
     const params = { ...row.params, retryItemIds: retry.itemIds }
     const snapshot = await preparePostgresBatch(tx, params)
-    const reopened = await reopenJob(tx, row.id, row.kind, { state: row.state, claimToken }, params, snapshot)
+    const reopened = await reopenJob(tx, row.id, row.kind, { state: row.state, claimToken }, params, snapshot, reopenedBy)
     if (!reopened) return platformBatchFailure(409, 'Platform batch is still active')
     return { batchId: batch.batchId, itemIds: batch.itemIds, state: 'queued' as const }
   })
-  appLog({ module: 'sme-roster', source: 'platform', operation: 'platform.batch.retry', outcome: 'started', counts: { total: retry.itemIds.length } },
-    { ...logContext, taskId: receipt.batchId, batchId: receipt.batchId })
+  appLog(
+    {
+      module: 'sme-roster',
+      source: 'task',
+      operation: 'platform.batch.retry',
+      outcome: 'started',
+      counts: { total: retry.itemIds.length },
+      resourceType: 'admin',
+      resourceId: reopenedBy.id,
+    },
+    { ...logContext, taskId: receipt.batchId, batchId: receipt.batchId },
+  )
   return receipt
 }

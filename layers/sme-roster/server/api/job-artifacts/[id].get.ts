@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream'
 import { isJobId } from '../../../../core/lib/job'
-import { requireTaskCenterAccess } from '../../../../core/server/utils/task-center-access'
+import { getEventAuthPrincipal } from '../../../../core/server/utils/auth-principal'
 import { getJob, useJobsDb } from '../../../../core/server/public'
 import { artifactStream, currentArtifact, EXPORT_MIME, postgresExportDirectory } from '../../utils/current-export-artifact'
 import { appLog, requestLogContext } from '../../../../core/lib/logging'
@@ -14,7 +14,7 @@ export default defineEventHandler(async event => {
     appLog({ module: 'sme-roster', source: 'export', operation: 'export.artifact.download', outcome, statusCode, level: outcome === 'failure' ? 'error' : outcome === 'success' ? 'info' : 'warn', errorCode, ...(taskId ? { taskId, resourceType: 'export_artifact', resourceId: taskId } : {}) }, logContext)
   }
   try {
-  requireTaskCenterAccess(event)
+  if (!getEventAuthPrincipal(event)) throw createError({statusCode:401,message:'需要管理员登录或有效 API 密钥'})
   const id = getRouterParam(event,'id')
   if (!isJobId(id)) throw createError({statusCode:400,message:'产物ID非法'})
   const postgres = useJobsDb()

@@ -1,6 +1,7 @@
 import { requestLogContext } from '#core/lib/logging'
-import { requireTaskCenterAccess } from '#core/server/utils/task-center-access'
-import { startJobs } from '#core/server/public'
+import { getEventAuthPrincipal } from '#core/server/utils/auth-principal'
+import { requireJobsWritable } from '#core/server/utils/postgres-jobs'
+import { jobInitiatorFromAdmin, startJobs } from '#core/server/public'
 import { LEAD_LIST_EXPORT, leadListExportInput } from '../../../../lib/export-contract'
 
 defineRouteMeta({ openAPI: {
@@ -13,10 +14,19 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  requireTaskCenterAccess(event)
+  setHeader(event, 'cache-control', 'no-store')
+  const principal = getEventAuthPrincipal(event)
+  if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
+  requireJobsWritable()
   const parsed = leadListExportInput.safeParse(await readBody(event))
   if (!parsed.success) throw createError({ statusCode: 400, message: '请提交版本编号和请求 UUID' })
-  const input = { kind: LEAD_LIST_EXPORT, params: parsed.data, filesDir: useRuntimeConfig().filesDir, logContext: requestLogContext(event) }
+  const input = {
+    kind: LEAD_LIST_EXPORT,
+    params: parsed.data,
+    initiator: jobInitiatorFromAdmin(principal),
+    filesDir: useRuntimeConfig().filesDir,
+    logContext: requestLogContext(event),
+  }
   const runtime = startJobs(input.filesDir)
   if (!runtime) throw createError({ statusCode: 503, message: '需要启用 PostgreSQL 任务中心' })
   const task = await runtime.runner.submit(input)

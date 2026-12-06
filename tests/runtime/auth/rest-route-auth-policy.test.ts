@@ -21,9 +21,36 @@ it('classifies public health, unmatched API paths, and #948/#951/#952/#953 passt
   expect(matchRestRouteAuthPolicy('POST', '/mcp')).toEqual({ kind: 'passthrough', owner: '#951' })
   expect(matchRestRouteAuthPolicy('POST', '/api/uploads')).toEqual({ kind: 'passthrough', owner: 'tus-middleware' })
   expect(matchRestRouteAuthPolicy('PATCH', '/api/uploads/abc123')).toEqual({ kind: 'passthrough', owner: 'tus-middleware' })
-  expect(matchRestRouteAuthPolicy('GET', '/api/jobs')).toEqual({ kind: 'passthrough', owner: '#952' })
-  expect(matchRestRouteAuthPolicy('GET', '/api/task-center/events')).toEqual({ kind: 'passthrough', owner: '#952' })
-  expect(matchRestRouteAuthPolicy('GET', '/api/job-artifacts/job1')).toEqual({ kind: 'passthrough', owner: '#952' })
+  expect(matchRestRouteAuthPolicy('GET', '/api/jobs')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:read' },
+    csrf: false,
+  })
+  expect(matchRestRouteAuthPolicy('POST', '/api/jobs')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:write' },
+    csrf: true,
+  })
+  expect(matchRestRouteAuthPolicy('GET', '/api/task-center/events')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:read' },
+    csrf: false,
+  })
+  expect(matchRestRouteAuthPolicy('GET', '/api/job-artifacts/job1')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:read' },
+    csrf: false,
+  })
+  expect(matchRestRouteAuthPolicy('POST', '/api/task-center/job1/retry')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:write' },
+    csrf: true,
+  })
+  expect(matchRestRouteAuthPolicy('GET', '/api/scheduled-tasks')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'jobs:read' },
+    csrf: false,
+  })
   expect(matchRestRouteAuthPolicy('POST', '/api/logs/client')).toEqual({ kind: 'passthrough', owner: '#953' })
   expect(matchRestRouteAuthPolicy('GET', '/api/logs')).toEqual({ kind: 'passthrough', owner: '#953' })
   expect(matchRestRouteAuthPolicy('GET', '/login')).toEqual({ kind: 'passthrough', owner: 'non-rest' })

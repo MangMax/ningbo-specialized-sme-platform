@@ -1,9 +1,10 @@
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
+import { jobReopenerFromAdmin } from '../../utils/job-contract'
 import { postgresJobReadProjector } from '../../utils/job-read-postgres'
 import { requireJobsWritable, useJobsDb } from '../../utils/postgres-jobs'
 import { cancelPostgresJob, getJobDetail } from '../../utils/job-store-postgres'
 import { requestLogContext } from '../../../lib/logging'
 import { isJobId } from '#core/lib/job'
-import { requireApiToken } from '../../utils/api-guard'
 import { registerJobSpecs } from '../../../../../server/utils/job-specs'
 
 /**
@@ -44,7 +45,9 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  requireApiToken(event)
+  setHeader(event, 'cache-control', 'no-store')
+  const principal = getEventAuthPrincipal(event)
+  if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
   registerJobSpecs()
 
   const id = getRouterParam(event, 'id')
@@ -54,7 +57,7 @@ export default defineEventHandler(async (event) => {
   requireJobsWritable()
   const config = useRuntimeConfig()
   const project = await postgresJobReadProjector(db, config)
-  const cancelled = await cancelPostgresJob(db, id, requestLogContext(event))
+  const cancelled = await cancelPostgresJob(db, id, requestLogContext(event), jobReopenerFromAdmin(principal))
   if (!cancelled) throw createError({ statusCode: 404, message: `任务不存在:${id}` })
   const { state: _stateAtCancellation, ...outcome } = cancelled
   const job = await getJobDetail(db, id)

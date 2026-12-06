@@ -35,7 +35,7 @@ db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
 db/postgresql/bootstrap.sql	FrLBf7Gt4kMFXJF35GgCujpOtXns37_tziydjUZHN3g4	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	FxAfWGOn5b4TPtW_UYSw7CM9Fpp-_QUG6uOZCHO_zvp0	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/business-catalog-comments.sql	FS40OCAFybSfKBCidQEk1Xo9adWwkTHBcYYRxl8TD_Og	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
 db/postgresql/economic-indicator-comments.sql	F8w0PER7vhSVsj5OA8AXAn4n3h1jaDHCqNUoDHOz9KFM	以 PostgreSQL 目录注释描述指标及采用历史，同一份文件供新建及升级复用。
@@ -47,7 +47,7 @@ db/postgresql/enterprise-identity-schema.sql	Fv6xxbFLLDvNGsXK5SxmK8wwAZ7qHf36JjF
 db/postgresql/file-and-lead-list-schema.sql	FfXOu1vhToXSZT8QXs6czouoi8-tlfNbjLKvaYTWkKoE	Define the shared file audit, lead list and OCR tables and their indexes.
 db/postgresql/file-audit-triggers.sql	FwH8QVt2mxUSfYEwbcyt0FR7gDtvIMgdDyqhsxEwFqSA	Enforce append-only file audit history after historical import.
 db/postgresql/job-integrity.sql	FnrxDae3sNmfpid4GWL4T3iKXby5VHYj5N19ajXyc6iw	Install shared job defaults, indexes and notifications after historical import.
-db/postgresql/job-schema.sql	FapCqZLJ6cRBJDhLb3IgFfbJk2J1BH1qKVtpkZyd1_SM	Define the shared job table before assigning its runtime claim default.
+db/postgresql/job-schema.sql	FEUPMhKpnXlmuoO4Tqb4HRlmtnsE5b94MKDu0R6EMfJs	Define the shared job table with approved initiator/reopener attribution columns and CHECK constraints.
 db/postgresql/official-evidence-tables.ts	TALU0iapPUQJjT1BnN4eZdOPgPJWm_w-6JRSZl1WWOWY	Return the exact PostgreSQL JSON scalar without decoding U+0000 into text.
 db/postgresql/platform-batch-segments.sql	FdsAnK_90YSFhqE48uo-PmaFYCoDqa3rQzzXlsDNSGNQ	Define the PostgreSQL segment table and its composite key, foreign key and check constraint. Drizzle query builders do not install DDL.
 db/postgresql/platform-capture-retention.sql	FVM_SUk2UAi2E_QU-EaJnBX1bvz-wllnTIZ61dDbqw40	Drizzle 无 PL/pgSQL 函数及触发器 DDL 构造器。保留函数在同一事务内处理差异依据及采集保留。
@@ -93,6 +93,8 @@ layers/core/server/utils/file-store-postgres.ts	Tc8LKUDOTLyjn-vD3KOicalFaM0oaKWQ
 layers/core/server/utils/file-store-postgres.ts	TuFfaPLzCcLOe5HZTc_53ISGOk8jnB_lGgV0nfrW-sJM	Drizzle 0.45.4 无 ASCII translate/COLLATE 表达式，避免 SQLite LIKE 折叠范围扩大。
 layers/core/server/utils/job-runner-postgres.ts	TMpznVwwyLxOTRUlZ9prSiO-_R9fxMT73F0fwU8pDhPU	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
 layers/core/server/utils/job-runner-postgres.ts	TZSJDjn6RaJjV8OcZBMeczoes6UIRQUo07S0NzMlq5x4	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
+layers/core/server/utils/job-store-postgres.ts	TQXpq6y8Xz_o_TismXn4v5O2_Bk7AdCTQGTC6PxpdyLs	Drizzle 0.45.4 无 CASE 表达式构造器，恢复阶段在单条写语句中区分身份缺失与重启中断错误。
+layers/core/server/utils/job-store-postgres.ts	Tql6x8Fqz4mJUmGtMzrHuTMq8JUlmWWz7sh2V1HfId5U	Drizzle 0.45.4 在 RETURNING 中投影布尔表达式需用 sql 模板，用于区分恢复任务的身份缺失。
 layers/core/server/utils/job-store-postgres.ts	T66-l8MFHYJ25jDMqx7Jd45yLpnXiV4JdnlEL3ztx5es	Drizzle 0.45.4 无 IS NOT DISTINCT FROM 或原生 NULL 谓词参数构造器；保留任务认领及 request key 原三值语义。
 layers/core/server/utils/job-store-postgres.ts	TCMFMY8kiOT0MTPJD501rRW9SU8HXuIU3F1g2bkgdzQ8	Drizzle 0.45.4 无 IS NOT DISTINCT FROM 或原生 NULL 谓词参数构造器；保留任务认领及 request key 原三值语义。
 layers/core/server/utils/job-store-postgres.ts	TfvUW7cgtCGxOF0_SNuOZEiw_vJ-S9pJ-cilnH4a3YS0	Drizzle 0.45.4 没有 PostgreSQL 文本 JSON 检查、提取、类型转换或聚合构造器，保留旧文本语义与数据库侧有界投影。
@@ -525,3 +527,4 @@ tools/legacy-baseline/dbx-client.ts	C_zGi1ykLHGDnvug80az3q7BOJ8FlTfXswI8wR4Qwp80
 tools/legacy-baseline/dbx-client.ts	LeBIrTTQrH6lvQDVg5vpapcKXwlh2dqv0fIFRN9Qdqa0	离线只读 DBX 客户端按自增主键键集分页读取冻结旧库副本表。
 scripts/admin-auth.mjs	TWu097bl0XY7k5C02u6UJywf3HQAdNaIS8zEDckWVHA0	首位管理员 bootstrap 在事务内获取 pg_advisory_xact_lock 防止冷启动并发双建。
 upgrade/pg/2026-12-admin-auth/apply.sql	Fk1hcZhiqB9WVJPF3oOT5nTpiie4ocaEUbrfCDbWb1LM	已获批的 #948 存量 PG19 升级脚本，幂等创建五张 business.auth_* 表。
+upgrade/pg/2026-12-job-initiator/apply.sql	FdnURyMOYfqoOfghGowsMWen9Qr1GYwQCetQtUuQaNN0	已获批的 #952 存量 PG19 升级脚本，幂等为 business.job 新增 5 个发起/重试归属列与 2 项 CHECK 约束。

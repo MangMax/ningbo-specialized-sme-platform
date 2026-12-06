@@ -11,7 +11,10 @@ import { stageJob } from '../../../layers/core/server/utils/job-runner-postgres'
 import { getJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { startJobs, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+
+const fixtureInitiator = { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' } as const
 
 let root: string, pool: pg.Pool
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
@@ -22,6 +25,7 @@ beforeAll(async () => {
   for (const [key, value] of Object.entries(postgres.env)) vi.stubEnv(key, value)
   vi.stubEnv('NUXT_DB_READONLY', '0')
   pool = new pg.Pool({ connectionString: postgres.url })
+  await registerFixtureAdmin(pool, 'fixture-main-sync-token')
   initializeWorkerLogging()
 }, 90_000)
 afterEach(async () => {
@@ -68,7 +72,7 @@ it('adopts persisted jobs with an immutable own task context and does not reattr
   })
   const context = { requestId: 'request-adopt-main-sync', traceId: 'trace-main-sync', taskId: 'parent-task' }
   const runner = startJobs(root)!.runner
-  const input = { kind: 'adopt-context', params: { clientRequestId: 'one-adoption' } }
+  const input = { kind: 'adopt-context', params: { clientRequestId: 'one-adoption' }, initiator: fixtureInitiator }
   const row = await runner.submit({ ...input, logContext: context })
   try {
     expect((await runner.submit({ ...input, logContext: { requestId: 'wrong-duplicate' } })).id).toBe(row.id)
@@ -80,7 +84,7 @@ it('adopts persisted jobs with an immutable own task context and does not reattr
   expect((await runner.submit(input)).id).toBe(row.id)
   const rolledBackId = newJobId()
   await expect(runner.trackSubmission(remember => db().transaction(async tx => {
-    const { row: pending } = await stageJob(tx, { id: rolledBackId, kind: input.kind, params: { clientRequestId: 'rolled-back' } })
+    const { row: pending } = await stageJob(tx, { id: rolledBackId, kind: input.kind, params: { clientRequestId: 'rolled-back' }, initiator: fixtureInitiator })
     remember([pending])
     throw new Error('fixture rollback')
   }), context)).rejects.toThrow('fixture rollback')
@@ -94,7 +98,7 @@ it('adopts legacy queued jobs without inventing request identity', async () => {
     kind: 'legacy-adopt', status: 'ready', summary: 'synthetic', parse: params => ({ ok: true, params }),
     postgres: { async run(ctx) { expect(ctx.logContext).toEqual({ module: null, taskId: id }); return { result: null } } },
   })
-  await db().transaction(tx => stageJob(tx, { id, kind: 'legacy-adopt', params: {} }))
+  await db().transaction(tx => stageJob(tx, { id, kind: 'legacy-adopt', params: {}, initiator: fixtureInitiator }))
   startJobs(root)
   expect((await terminal(id)).state).toBe('done')
   await applicationLogs().flush()

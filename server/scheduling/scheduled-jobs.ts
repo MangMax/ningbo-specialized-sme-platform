@@ -1,8 +1,9 @@
 import { Cron } from 'croner'
-import { and, desc, eq, like } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import { job as pgJob } from '../../db/postgresql/job-tables'
 import { getAppModules } from '../../lib/app-modules'
 import { jobSchedules } from '../../lib/job-schedules'
+import { scheduledJobInitiator } from '../../layers/core/server/utils/job-contract'
 import { getJobSpec } from '../../layers/core/server/utils/job-spec-registry'
 import { jobsEnabled, startJobs, useJobsDb } from '../../layers/core/server/utils/postgres-jobs'
 
@@ -18,7 +19,7 @@ export async function dispatchScheduledJob(kind: string, filesDir: string, now =
   const parse = spec.postgres?.parse || spec.parse
   const parsed = parse({ clientRequestId: `schedule:${slot.toISOString()}` })
   if (!parsed.ok) throw new Error(parsed.message)
-  const input = { kind, params: parsed.params, filesDir }
+  const input = { kind, params: parsed.params, initiator: scheduledJobInitiator(kind) }
   const runtime = startJobs(filesDir)
   if (!runtime) throw new Error('PostgreSQL 任务执行器不可用')
   return { jobId: (await runtime.runner.submit(input)).id }
@@ -26,7 +27,12 @@ export async function dispatchScheduledJob(kind: string, filesDir: string, now =
 
 async function lastScheduledRun(kind: string, postgres: ReturnType<typeof useJobsDb>) {
   const [row] = await postgres.select({ id: pgJob.id, status: pgJob.state, createdAt: pgJob.createdAt, finishedAt: pgJob.finishedAt })
-    .from(pgJob).where(and(eq(pgJob.kind, kind), like(pgJob.requestKey, 'schedule:%')))
+    .from(pgJob)
+    .where(and(
+      eq(pgJob.kind, kind),
+      eq(pgJob.initiatedByType, 'service'),
+      eq(pgJob.initiatedVia, 'nitro_schedule'),
+    ))
     .orderBy(desc(pgJob.createdAt), desc(pgJob.id)).limit(1)
   return row
 }

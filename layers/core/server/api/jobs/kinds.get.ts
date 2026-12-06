@@ -1,3 +1,4 @@
+import { setHeader } from 'h3'
 import { jobsEnabled } from '../../utils/postgres-jobs'
 import { postgresJobHandler } from '../../utils/job-runner-postgres'
 import { jobSpecs } from '../../utils/job-spec-registry'
@@ -55,7 +56,8 @@ defineRouteMeta({
   },
 })
 
-export default defineEventHandler(() => {
+export default defineEventHandler((event) => {
+  setHeader(event, 'cache-control', 'no-store')
   registerJobSpecs()
   const writable = jobsEnabled()
   return {

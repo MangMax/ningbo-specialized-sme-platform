@@ -386,6 +386,12 @@ describe('render-pages 的 run(真 pdfium + sharp)', () => {
     const snapshot = await db.transaction(tx => handler.prepare!(tx, params))
     return handler.run({
       db, jobId: 'render-test', filesDir: root, signal: new AbortController().signal, logContext: {},
+      executionPrincipal: {
+        type: 'job_worker',
+        id: 'worker:render-pages',
+        via: 'job_runner',
+        initiatedBy: { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' },
+      },
       checkpoint: async () => undefined, trackSubmissions: async task => task(() => undefined),
       ...hooks,
     }, params, snapshot)

@@ -1,3 +1,4 @@
+import { setHeader } from 'h3'
 import { postgresJobReadProjector } from '../../utils/job-read-postgres'
 import { useJobsDb } from '../../utils/postgres-jobs'
 import { listPostgresJobs, listPostgresJobSummaries } from '../../utils/job-store-postgres'
@@ -107,6 +108,7 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'no-store')
   registerJobSpecs()
   const q = getQuery(event)
   if (q.view !== undefined && q.view !== 'full' && q.view !== 'summary') {

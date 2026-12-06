@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { defineApplicationMcpTool } from '../../../../core/server/utils/define-application-mcp-tool'
+import { getEventAuthPrincipal } from '../../../../core/server/utils/auth-principal'
+import { jobInitiatorFromAdmin } from '../../../../core/server/public'
 import { toolResult } from '@nuxtjs/mcp-toolkit/server'
 import { platformBatchInputSchema, platformBatchReceiptShape } from '../../../lib/platform/batch-query'
 import { platformBatchRuntime } from '../../utils/platform-batch-runtime'
@@ -10,7 +12,12 @@ export default defineApplicationMcpTool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   inputSchema: platformBatchInputSchema, outputSchema: z.object(platformBatchReceiptShape),
   handler: async (input, event) => {
-    const result = await platformBatchRuntime(useRuntimeConfig().filesDir).submit(input, requestLogContext(event))
+    const principal = getEventAuthPrincipal(event)
+    const result = await platformBatchRuntime(useRuntimeConfig().filesDir).submit(
+      input,
+      requestLogContext(event),
+      principal ? jobInitiatorFromAdmin(principal) : undefined,
+    )
     return toolResult({ structuredContent: { ...result }, content: [{ type: 'text' as const, text: JSON.stringify(result) }] })
   },
 })

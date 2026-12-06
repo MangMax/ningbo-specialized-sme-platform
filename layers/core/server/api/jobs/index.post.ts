@@ -1,8 +1,9 @@
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
+import { jobInitiatorFromAdmin } from '../../utils/job-contract'
 import { postgresJobHandler } from '../../utils/job-runner-postgres'
 import { requireJobsWritable, submitWritableJob } from '../../utils/postgres-jobs'
 import { requestLogContext } from '../../../lib/logging'
 import { normalizeJobParams } from '#core/lib/job'
-import { requireApiToken } from '../../utils/api-guard'
 import { getJobSpec, jobSpecs } from '../../utils/job-spec-registry'
 import { registerJobSpecs } from '../../../../../server/utils/job-specs'
 
@@ -76,7 +77,9 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  requireApiToken(event)
+  setHeader(event, 'cache-control', 'no-store')
+  const principal = getEventAuthPrincipal(event)
+  if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
   registerJobSpecs()
 
   const body = await readBody(event).catch(() => null)
@@ -117,6 +120,7 @@ export default defineEventHandler(async (event) => {
 
   const input = {
     kind,
+    initiator: jobInitiatorFromAdmin(principal),
     logContext: requestLogContext(event),
     params: parsed.params,
   }
