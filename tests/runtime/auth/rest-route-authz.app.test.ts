@@ -37,6 +37,19 @@ it('publishes the credentials and permissions accepted by file parse operations'
     .toEqual(['parts', 'inputRef', 'expectedVersion', 'idempotencyKey', 'reason'])
 }, 90_000)
 
+it('documents business read access for roster write status, events and evidence', async () => {
+  const { paths } = await readDevelopmentDiscovery()
+  for (const path of ['/api/roster/browser-context', '/api/roster/events/{id}', '/api/roster/evidence/{id}']) {
+    const operation = paths[path].get
+    expect(operation.description).toContain('business:read')
+    expect(operation.security).toEqual(expect.arrayContaining([
+      { bearerAuth: [] }, { apiKeyHeader: [] }, { adminSession: [] }, { localAdminSession: [] },
+    ]))
+    expect(operation.responses).toHaveProperty('401')
+    expect(operation.responses).toHaveProperty('403')
+  }
+}, 90_000)
+
 const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
 const AUTH_SECRET = 'synthetic-rest-authz-secret-must-be-at-least-32-chars'
 // Minimal valid 1x1 PNG bytes for testing GET /api/pdf-pages?page=1
@@ -288,6 +301,14 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
 
     // 6. rest_readonly Key: allowed on reads, match-candidates, difference-snapshots(read), files/PDF/exports; 403 on writes & credentials
     const roHeaders = { authorization: `Bearer ${restReadonly.key}` }
+    for (const path of [
+      '/api/roster/browser-context',
+      '/api/roster/events/40', '/api/roster/events/40?official=latest',
+      '/api/roster/evidence/50', '/api/roster/evidence/50?official=latest', '/api/roster/evidence/50?official=history',
+    ]) {
+      expect((await fetch(base + path)).status, path).toBe(401)
+      expect((await fetch(base + path, { headers: roHeaders })).status, path).toBe(200)
+    }
     expect((await fetch(`${base}/api/core/enterprises`, { headers: roHeaders })).status).toBe(200)
     expect((await fetch(`${base}/api/core/enterprises/match-candidates`, {
       method: 'POST',
