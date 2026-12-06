@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PdfPreview from '../../../layers/core/app/components/preview/PdfPreview.vue'
 import PdfEngine from '../../../layers/core/app/components/preview/PdfEngine.vue'
 import { clientLibraryReporterKey } from '../../../layers/core/lib/client-logging/library-reporter'
+import { registerProtectedApiUnauthorizedHandler } from '../../../layers/core/lib/admin-auth-client'
 const resource = vi.hoisted(() => ({ create: vi.fn(), destroy: vi.fn() }))
 vi.mock('@embedpdf/engines/pdfium-worker-engine', () => ({ createPdfiumEngine: resource.create }))
 const Core = defineComponent({ name: 'EmbedPDF', setup: () => () => h('div', { 'data-core': '' }) })
@@ -15,6 +16,26 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(new Uint8Array([0,97,115,109,1,0,0,0])))))
 })
 afterEach(() => vi.unstubAllGlobals())
+it('expires the session when PDF content is denied after a successful range read', async () => {
+  const expired = vi.fn()
+  const unregister = registerProtectedApiUnauthorizedHandler(expired)
+  const src = '/api/files/fixture.pdf'
+  const fetchFile = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(new Uint8Array([37]), { status: 206 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetchFile)
+  const wrapper = mount(PdfEngine, { props: { src, tools: false } })
+  try {
+    await flushPromises()
+    expect(fetchFile.mock.calls.map(([url, options]) => [url, new Headers(options?.headers).get('range')]))
+      .toEqual([[src, 'bytes=0-0'], [src, null]])
+    expect(expired).toHaveBeenCalledWith(src, 401, location.origin)
+    expect(resource.create).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    unregister()
+  }
+})
 it('does not create a late worker after the reader has closed', async () => {
   const wrapper = reader()
   wrapper.unmount()

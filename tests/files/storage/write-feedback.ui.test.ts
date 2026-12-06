@@ -206,6 +206,22 @@ describe('文件页写路径操作反馈', () => {
     expect(toastRetryButton(), '失败 toast 必须带「重试」动作').toBeTruthy()
   })
 
+  it('retains the last file row but suspends writes after a denied sort until retry succeeds', async () => {
+    expect(button(view, '上传文件').attributes('disabled')).toBeUndefined()
+    fetch.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }))
+    await view.findComponent({ name: 'TableSortHeading' }).get('button').trigger('click')
+    await flushPromises()
+    expect(view.get('tbody').text()).toContain('公告一')
+    expect(view.get('[data-testid="table-failure-title"]').text()).toContain('无权')
+    expect(button(view, '上传文件').attributes('disabled')).toBeDefined()
+    expect(button(view, '恢复隔离文件').attributes('disabled')).toBeDefined()
+    expect(view.find('[data-testid="file-library-readonly-notice"]').exists()).toBe(false)
+    await view.get('[data-testid="table-failure-state"] button').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-testid="table-failure-state"]').exists()).toBe(false)
+    expect(button(view, '上传文件').attributes('disabled')).toBeUndefined()
+  })
+
   it('只读模式禁用上传、恢复与行写入口，仅显示一次只读原因且保留预览，并区分未知/403/网络失败', async () => {
     fetch.mockImplementation(async () => ({ rows: [file(1, '只读公告')], total: 1, writeEnabled: false }))
     view.unmount()

@@ -172,7 +172,7 @@ function refresh() {
 }
 
 const writeCapability = computed<'writable' | 'readonly' | 'unknown'>(() => {
-  const value = displayedResult.value?.writeEnabled
+  const value = !error.value && !isLoading.value ? data.value?.writeEnabled : undefined
   if (value === true) return 'writable'
   if (value === false) return 'readonly'
   return 'unknown'

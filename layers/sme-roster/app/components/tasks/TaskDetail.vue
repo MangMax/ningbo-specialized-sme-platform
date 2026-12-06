@@ -35,7 +35,7 @@ const emit = defineEmits<{ close: []; changed: [] }>()
 const { $clientErrors } = useNuxtApp()
 const key = computed(() => props.id)
 const headers = { 'x-task-center-browser': '1' }
-const { data, sourceKey, loading, failed, refresh: reload } = useTaskSnapshot(
+const { data, sourceKey, loading, failed, error, refresh: reload } = useTaskSnapshot(
   key,
   signal => $fetch<TaskSummary>(`/api/task-center/${encodeURIComponent(props.id)}`, { headers, signal }),
   taskArtifactExpiry,
@@ -145,7 +145,7 @@ async function act(action: 'cancel' | 'retry') {
         </div>
       </CardHeader>
       <CardContent class="flex min-w-0 flex-col gap-4 px-0 pb-0">
-        <TableFailureState v-if="failed" title="详情加载失败或任务不存在" :compact="!!data" :pending="loading" description="已保留请求的任务编号。可重试；旧详情不会用于当前任务的操作。" @retry="refresh" />
+        <TableFailureState v-if="failed" :error="error" title="详情加载失败或任务不存在" :compact="!!data" :pending="loading" description="已保留请求的任务编号。可重试；旧详情不会用于当前任务的操作。" @retry="refresh" />
         <p v-else-if="loading && !data" role="status">正在读取任务详情…</p>
 
         <template v-if="data">

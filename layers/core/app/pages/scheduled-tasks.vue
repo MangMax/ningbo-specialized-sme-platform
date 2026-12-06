@@ -31,7 +31,7 @@ interface ScheduleSnapshot {
 
 useHead({ title: '定时任务' })
 
-const { data, loading, failed, refresh } = useTaskSnapshot<ScheduleSnapshot>(
+const { data, loading, failed, error, refresh } = useTaskSnapshot<ScheduleSnapshot>(
   ref('scheduled-tasks'),
   signal => $fetch<ScheduleSnapshot>('/api/scheduled-tasks', { signal }),
   snapshot => Math.min(...snapshot.items.map(item => item.nextRunAt ?? Infinity)),
@@ -87,6 +87,7 @@ function formatTime(value: number) {
 
         <TableFailureState
           v-if="failed"
+          :error="error"
           title="定时任务加载失败"
           :compact="data !== null"
           :description="data ? undefined : '可重新加载定时任务。'"
