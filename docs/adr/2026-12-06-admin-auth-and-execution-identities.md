@@ -1,6 +1,6 @@
 # 管理员认证、同步执行身份与存量凭证切换 ADR
 
-状态：修订待复审与存储审批（[#947](https://github.com/MangMax/ningbo-specialized-sme-platform/issues/947)，父票 [#942](https://github.com/MangMax/ningbo-specialized-sme-platform/issues/942)，基于独立评审意见修订）；2026-12-06。
+状态：存储范围已批准，进入实施（[#947](https://github.com/MangMax/ningbo-specialized-sme-platform/issues/947)，父票 [#942](https://github.com/MangMax/ningbo-specialized-sme-platform/issues/942)，基于独立评审意见修订）；2026-12-06。
 
 > [!IMPORTANT]
 > 本文仅冻结架构契约、主体验证边界、动作级权限模型、逐入口权限口径与拟建存储清单，**不授权**在复审与第 7 节存储清单获用户明确批准前实施 `#948`–`#954`、创建数据库表或执行迁移。
@@ -334,14 +334,14 @@
 
 ## 7. 拟建表结构、列变更、索引与最终存储审批清单
 
-严格依据 [存储与表结构约束](../agents/storage-restraint.md)：**以下 5 张新表（`business.auth_*`）均须获得用户明确批准后，方可在 `#948` 编写与执行迁移**；`business.job` 新增 5 列未超过「单表 5 列」阈值，一并纳入本批存储审批清单随批确认。所有表名均采用业务术语，无 Issue 编号后缀，无 `legacy_*`/`witness_*` 过渡表，不启用 Better Auth 核心数据库限流表（无第 6 张表）。
+严格依据 [存储与表结构约束](../agents/storage-restraint.md)：**以下 5 张新表（`business.auth_*`）已获用户明确批准，由 `#948` 实施迁移**；`business.job` 新增 5 列未超过「单表 5 列」阈值，已随本批清单批准，由 `#952` 实施。所有表名均采用业务术语，无 Issue 编号后缀，无 `legacy_*`/`witness_*` 过渡表，不启用 Better Auth 核心数据库限流表（无第 6 张表）。
 
 > **通用映射约定**：
 > - 所有 `id` 主键为 `text PRIMARY KEY`。
 > - 所有日期时间列在 PostgreSQL 中统一采用 `timestamptz`（上游 Drizzle 生成器默认 `timestamp`；本项目选 `timestamptz` 以消除时区漂移，读写统一 UTC 并在 `#948` 覆盖会话与 API Key 到期边界测试）。
 > - 列名后的 `?` 表示物理表允许 `NULL`；标 `NOT NULL` 表示物理表非空；**【项目约束】** 标注本项目在上游基础上的额外约束；物理 `DEFAULT` 与插件/适配器创建期赋值逐列显式区分。
 
-### 7.1 拟新增表（5 张，归属 `core` layer、`business` schema — **待用户逐表批准**）
+### 7.1 拟新增表（5 张，归属 `core` layer、`business` schema — **已获用户批准**）
 
 | 序号 | 表名 / 逻辑模型 | 完整物理列、类型与上游/项目约束 | 索引 | 实际读写 UI / API / CLI 路径 |
 |---|---|---|---|---|
@@ -364,7 +364,7 @@
 - **核心数据库限流表**：**不新建**（不启用 Better Auth 核心 `rateLimit.storage = 'database'`）。
 - **`scripts/shared-schema-table-owners.json`**：在 `#948` 落地迁移时将 5 张 `business.auth_*` 表登记到 `core` 名下，确保 `pnpm verify:module-boundaries` 通过。
 
-### 7.4 简明最终存储审批清单（提请用户统一批准）
+### 7.4 简明最终存储审批清单（用户已统一批准）
 
 | 对象 | 变更类型 | 列数 / 索引数 | 核心约束与用途 |
 |---|---|---|---|
@@ -384,7 +384,7 @@
 
 ## 8. 后续子票实施切分与验收入口（`#948`–`#954`）
 
-待 `#947` 独立复审通过且用户明确批准第 7 节存储清单后，按以下切分实施：
+第 7 节存储清单经独立复核及用户批准，按以下切分实施：
 
 - **`#948`**：安装锁定版本 `@nuxtjs/better-auth@0.3.19`、`better-auth@1.7.29`、`@better-auth/api-key@1.7.29`；落地 5 张 `business.auth_*` 迁移并登记表归属；实现 `usePostgresAuthDb()`、`server/auth.config.ts`（显式 5 表 Drizzle 映射、无 `admin()` 插件、无单管理员唯一索引、`/api/auth/**` 分派层方法/路径允许清单 + `disabledPaths`、`change-password` 服务端强制 `revokeOtherSessions: true`、API Key 600 req/min 限流）、`layers/core/server/utils/auth-principal.ts`（`verifyApiKey` 不二次 `JSON.parse`、`tryAgainIn` ms→s 换算 `Retry-After`）、受控 `/api/settings/api-keys` 端点（按当前登录管理员 `reference_id` 归属隔离、服务端直调 `createApiKey` 不转发浏览器头）与 `scripts/admin-auth.mjs`（区分首位 `bootstrap` 锁内计数检查与后续 `create-admin`，按目标 `--email` 封禁/解封/改密/撤会话）。隔离库验证多管理员独立账号、会话/封禁/撤销/到期边界、`NUXT_DB_READONLY=1` 登录读写隔离、401/403/429 与完整 MCP 额度。
 - **`#949`**：配置分离后的 `routeRules`（`'/api/**': { auth: false }`、`'/mcp': { auth: false }`）、`/login` 页面（遵循 `DESIGN.md`）、`sanitizeLocalRedirect`、会话失效清缓存与只读/`403`/`401` 差异响应。真实浏览器桌面 + 390px 验证深链、刷新、错密重试、登出后退、开放重定向拦截（及未来 SSR 验收契约），核验生产态不含 `/api/_better-auth/*` 与 `/__better-auth-devtools`。
@@ -396,7 +396,7 @@
 
 ---
 
-## 9. 已确认决策与待用户审批项
+## 9. 已确认决策与存储审批记录
 
 ### 9.1 已确认冻结的业务与工程决策
 
@@ -404,6 +404,6 @@
 2. **每人独立实名管理员账号**：删除全库单管理员唯一索引，保留 `email UNIQUE`；区分首位初始化 `bootstrap`（事务锁内判空）与后续受控 `create-admin`，无用户管理页面、无新角色、无新列。
 3. **精简插件与高敏入口**：不启用 `admin()` 插件（改用服务端受控 `role`/`banned` 字段）；外部凭据管理/明文展示、API Key 管理、日志清理与策略修改严格仅限管理员浏览器会话（API Key 一律 `403`）。
 
-### 9.2 待用户明确批准项（批准前不实施 `#948`–`#954`）
+### 9.2 用户审批记录（2026-12-06）
 
 - **第 7 节最终存储审批清单**：批准新增 5 张 `business.auth_*` 表（`auth_user`、`auth_session`、`auth_account`、`auth_verification`、`auth_api_key`）及修改 `business.job` 新增 5 列（`initiated_by_type`、`initiated_by_id`、`initiated_via`、`last_reopened_by_id`、`last_reopened_via`）与 2 项 `CHECK` 约束。
