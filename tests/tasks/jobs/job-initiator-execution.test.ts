@@ -244,7 +244,7 @@ it('allows already-queued jobs to complete after revoking a single API key, but 
     expect(executed.map(e => e.id)).not.toContain(bannedJobId)
 
     await applicationLogs().flush()
-    const deniedLogs = (await applicationLogs().list({ taskId: bannedJobId })).rows
+    const deniedLogs = (await applicationLogs().list({ taskId: bannedJobId, source: 'auth' })).rows
     expect(deniedLogs.some(r => r.operation === 'task.authorization.denied' && r.errorCode === 'initiator_revoked')).toBe(true)
   } finally {
     await runner.stop()
@@ -290,7 +290,7 @@ it('blocks historical NULL-initiator rows during both recovery and claim without
 
     await applicationLogs().flush()
     for (const id of [histRunningId, histQueuedId]) {
-      const logs = (await applicationLogs().list({ taskId: id })).rows
+      const logs = (await applicationLogs().list({ taskId: id, source: 'auth' })).rows
       expect(logs.some(r => r.operation === 'task.authorization.denied' && r.errorCode === 'initiator_unknown')).toBe(true)
     }
   } finally {
@@ -431,6 +431,9 @@ it('supports in-place reopen on platform-query-batch and difference-snapshot pre
     const blocked = (await getJob(db, blockedReopenId))!.row
     expect(blocked.state).toBe('failed')
     expect(blocked.error).toContain('停用')
+    await applicationLogs().flush()
+    const { rows } = await applicationLogs().list({ taskId: blockedReopenId, source: 'auth' })
+    expect(rows).toMatchObject([{ operation: 'task.authorization.denied', outcome: 'denied', errorCode: 'initiator_revoked' }])
   } finally {
     await runner.stop()
   }

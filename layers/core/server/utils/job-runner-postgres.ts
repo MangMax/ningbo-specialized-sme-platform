@@ -272,7 +272,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
       if (!locked) return
       for (const row of await recoverPostgresJobs(connection)) {
         appLog({
-          module: jobLogModule(row.kind), source: 'task',
+          module: jobLogModule(row.kind), source: row.identityMissing ? 'auth' : 'task',
           operation: row.identityMissing ? 'task.authorization.denied' : 'task.recovered',
           outcome: row.identityMissing ? 'denied' : 'failure',
           level: row.identityMissing ? 'warn' : 'error',
@@ -303,7 +303,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
           admitted.delete(row.id)
           const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(row.kind), taskId: row.id })
           appLog({
-            source: 'task', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
+            source: 'auth', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
             taskId: row.id, errorCode: claimed.errorCode,
           }, logContext)
           appLog({
