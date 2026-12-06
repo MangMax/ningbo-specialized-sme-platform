@@ -1,16 +1,14 @@
-import { spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
+import { cookieHeader, runAdminCli, startAuthServer, TEST_AUTH_SECRET } from './fixtures'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
-import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 
-const ROOT = resolve(import.meta.dirname, '../../..')
 
 it('publishes the credentials and permissions accepted by file parse operations', async () => {
   const spec = await readDevelopmentDiscovery()
@@ -50,90 +48,12 @@ it('documents business read access for roster write status, events and evidence'
   }
 }, 90_000)
 
-const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
-const AUTH_SECRET = 'synthetic-rest-authz-secret-must-be-at-least-32-chars'
 // Minimal valid 1x1 PNG bytes for testing GET /api/pdf-pages?page=1
 const MINIMAL_PNG = Buffer.from(
   '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc000000301010018dd8db00000000049454e44ae426082',
   'hex',
 )
 const MINIMAL_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8')
-
-function runCli(args: string[], env: NodeJS.ProcessEnv, password?: string, dir?: string): Promise<{ status: number; stdout: string; stderr: string }> {
-  return new Promise(async (resolvePromise) => {
-    let pwPath: string | undefined
-    let pwFd: number | undefined
-    const finalArgs = [...args]
-    const stdio: Array<'ignore' | 'pipe' | number> = ['ignore', 'pipe', 'pipe']
-    if (password !== undefined && dir) {
-      pwPath = join(dir, `pw-${Math.random().toString(36).slice(2)}.txt`)
-      await writeFile(pwPath, password + '\n', { mode: 0o600 })
-      pwFd = openSync(pwPath, 'r')
-      stdio.push(pwFd)
-      finalArgs.push('--password-fd', '3')
-    }
-    const child = spawn(process.execPath, [CLI_PATH, ...finalArgs], {
-      cwd: ROOT,
-      env: { ...process.env, ...env },
-      stdio,
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', chunk => { stdout += chunk.toString('utf8') })
-    child.stderr?.on('data', chunk => { stderr += chunk.toString('utf8') })
-    child.on('close', async (code) => {
-      if (pwFd !== undefined) closeSync(pwFd)
-      if (pwPath) await rm(pwPath, { force: true })
-      resolvePromise({ status: code ?? 1, stdout, stderr })
-    })
-  })
-}
-
-function cookiePair(setCookies: string[]): string {
-  return setCookies.map(c => c.split(';', 1)[0]!).join('; ')
-}
-
-async function startBuiltServer(options: {
-  dir: string
-  directoryUrl: string
-  authUrl: string
-  readOnly?: boolean
-  legacyApiToken?: string
-}) {
-  const port = await reserveLoopbackPort()
-  const baseUrl = `http://127.0.0.1:${port}`
-  let output = ''
-  const child = spawnCompiledApp(port, {
-    cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      NUXT_PUBLIC_SITE_URL: baseUrl,
-      NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
-      NUXT_POSTGRES_DIRECTORY_URL: options.directoryUrl,
-      NUXT_POSTGRES_AUTH_URL: options.authUrl,
-      NUXT_POSTGRES_LOG_URL: options.directoryUrl,
-      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
-      NUXT_DB_READONLY: options.readOnly ? '1' : '0',
-      NUXT_FILES_DIR: join(options.dir, 'files'),
-      NUXT_INCOMING_DIR: join(options.dir, 'incoming'),
-      NUXT_ROSTER_EXPORT_DIR: join(options.dir, 'exports'),
-      ...(options.legacyApiToken ? { NUXT_API_TOKEN: options.legacyApiToken } : {}),
-    },
-  })
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on('data', chunk => { output = (output + chunk.toString('utf8')).slice(-12000) })
-  }
-  try {
-    await waitForHttp(`${baseUrl}/api/health`, { timeoutMs: 30_000, child })
-  } catch (error) {
-    await stopOwnedChild(child)
-    throw new Error(`Built server failed to start: ${String(error)}\n${output}`, { cause: error })
-  }
-  return {
-    baseUrl,
-    stop: () => stopOwnedChild(child),
-  }
-}
 
 it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injection across audit groups, and read-only mode', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rest-route-authz-'))
@@ -166,21 +86,21 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
   const cliEnv = {
     NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
     NUXT_POSTGRES_AUTH_URL: fixture.url,
-    NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
+    NUXT_BETTER_AUTH_SECRET: TEST_AUTH_SECRET,
   }
   const query = (sql: string) => fixture.psql(['-At', '-c', sql]).trim()
 
-  let server: Awaited<ReturnType<typeof startBuiltServer>> | undefined
-  let roServer: Awaited<ReturnType<typeof startBuiltServer>> | undefined
+  let server: Awaited<ReturnType<typeof startAuthServer>> | undefined
+  let roServer: Awaited<ReturnType<typeof startAuthServer>> | undefined
 
   try {
     // 1. Provision admin + preset API keys via CLI
-    expect((await runCli(['bootstrap', '--email', 'admin@example.com', '--name', 'Admin One'], cliEnv, 'AdminPass#2026', dir)).status).toBe(0)
+    expect((await runAdminCli(['bootstrap', '--email', 'admin@example.com', '--name', 'Admin One'], cliEnv, 'AdminPass#2026')).status).toBe(0)
     const adminId = query(`SELECT id FROM business.auth_user WHERE email = 'admin@example.com'`)
     expect(adminId).toBeTruthy()
 
     const issueKey = async (name: string, preset: string) => {
-      const res = await runCli(['create-api-key', '--email', 'admin@example.com', '--name', name, '--preset', preset], cliEnv)
+      const res = await runAdminCli(['create-api-key', '--email', 'admin@example.com', '--name', name, '--preset', preset], cliEnv)
       expect(res.status, res.stderr).toBe(0)
       return JSON.parse(res.stdout) as { id: string; key: string; preset: string }
     }
@@ -247,7 +167,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
 
     // 3. Start compiled app (writable mode) with a legacy NUXT_API_TOKEN set to prove it is NOT accepted
     const legacyToken = 'legacy-static-token-must-fail'
-    server = await startBuiltServer({
+    server = await startAuthServer({
       dir,
       directoryUrl: fixture.url,
       authUrl: fixture.url,
@@ -389,7 +309,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       body: JSON.stringify({ email: 'admin@example.com', password: 'AdminPass#2026' }),
     })
     expect(signInRes.status).toBe(200)
-    let sessionCookie = cookiePair(signInRes.headers.getSetCookie())
+    let sessionCookie = cookieHeader(signInRes.headers.getSetCookie())
     const sessionWriteHeaders = () => ({
       cookie: sessionCookie,
       origin: base,
@@ -482,7 +402,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
     expect(renewedRes.status).toBe(200)
     const renewedCookies = renewedRes.headers.getSetCookie()
     expect(renewedCookies.length).toBeGreaterThan(0)
-    sessionCookie = cookiePair(renewedCookies)
+    sessionCookie = cookieHeader(renewedCookies)
 
     // 8. Historical audit readback (Groups A/C/D) preserves legacy values with zero JSON.parse errors
     const legacyProfileHistory = await fetch(`${base}/api/roster/enterprises/10/profile-history`, { headers: roHeaders })
@@ -667,7 +587,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       .toBe(expectedSessionText)
 
     // 10. Revoking API key immediately yields 401 on business, file download, PDF page PNG, and tus
-    expect((await runCli(['revoke-api-key', '--id', restReadonly.id], cliEnv)).status).toBe(0)
+    expect((await runAdminCli(['revoke-api-key', '--id', restReadonly.id], cliEnv)).status).toBe(0)
     expect((await fetch(`${base}/api/core/enterprises`, { headers: roHeaders })).status).toBe(401)
     expect((await fetch(`${base}/api/files/${pdfRelPath}`, { headers: roHeaders })).status).toBe(401)
     expect((await fetch(`${base}/api/pdf-pages?file=${encodeURIComponent(pdfRelPath)}&page=1`, { headers: roHeaders })).status).toBe(401)
@@ -676,7 +596,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
     server = undefined
 
     // 11. Read-only deployment (NUXT_DB_READONLY=1): login + reads succeed, writes rejected
-    roServer = await startBuiltServer({
+    roServer = await startAuthServer({
       dir,
       directoryUrl: fixture.url,
       authUrl: fixture.url,
@@ -689,7 +609,7 @@ it('enforces REST action authz, CSRF, file/PDF/tus guards, trusted actor injecti
       body: JSON.stringify({ email: 'admin@example.com', password: 'AdminPass#2026' }),
     })
     expect(roSignIn.status).toBe(200)
-    const roCookie = cookiePair(roSignIn.headers.getSetCookie())
+    const roCookie = cookieHeader(roSignIn.headers.getSetCookie())
     const roSessionWrite = { cookie: roCookie, origin: roBase, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
 
     expect((await fetch(`${roBase}/api/core/enterprises`, { headers: { cookie: roCookie } })).status).toBe(200)

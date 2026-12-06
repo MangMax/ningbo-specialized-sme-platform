@@ -9,7 +9,6 @@ import {
   resolveAuthTrustedOrigins,
   verifySameOriginCsrf,
 } from '../layers/core/server/utils/auth-contract'
-import { extractSetCookieHeaders } from '../layers/core/server/utils/auth-principal'
 
 const MAX_AUTH_BODY_BYTES = 16 * 1024
 
@@ -32,19 +31,9 @@ function normalizeAuthSubpath(pathname: string): string {
   return tail.length > 1 && tail.endsWith('/') ? tail.slice(0, -1) : tail
 }
 
-function buildProjectedResponse(subpath: string, upstream: Response, projectedBody: string | null): Response {
-  const headers = new Headers()
-  upstream.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') return
-    if (projectedBody !== null && key.toLowerCase() === 'content-length') return
-    headers.append(key, value)
-  })
-  const setCookies = typeof upstream.headers.getSetCookie === 'function'
-    ? upstream.headers.getSetCookie()
-    : []
-  for (const cookie of setCookies) {
-    headers.append('set-cookie', cookie)
-  }
+function buildProjectedResponse(upstream: Response, projectedBody: string | null): Response {
+  const headers = new Headers(upstream.headers)
+  if (projectedBody !== null) headers.delete('content-length')
   headers.set('cache-control', 'no-store')
   if (projectedBody !== null) {
     headers.set('content-type', 'application/json; charset=utf-8')
@@ -112,7 +101,7 @@ export default defineHandler(async (event) => {
       .limit(1)
 
     if (!target) {
-      const renewalCookies = extractSetCookieHeaders(sessionResult.headers)
+      const renewalCookies = sessionResult.headers.getSetCookie()
       return jsonResponse(404, { error: { code: 'not_found', message: 'Session not found' } }, renewalCookies)
     }
 
@@ -121,10 +110,10 @@ export default defineHandler(async (event) => {
       body: { token: target.token },
       returnHeaders: true,
     })
-    const revokeCookies = extractSetCookieHeaders(revoked.headers)
+    const revokeCookies = revoked.headers.getSetCookie()
     const responseCookies = target.id === current.session.id
       ? revokeCookies
-      : [...extractSetCookieHeaders(sessionResult.headers), ...revokeCookies]
+      : [...sessionResult.headers.getSetCookie(), ...revokeCookies]
     return jsonResponse(200, { status: Boolean(revoked.response?.status) }, responseCookies)
   }
 
@@ -163,18 +152,18 @@ export default defineHandler(async (event) => {
     && (subpath === '/sign-in/email' || subpath === '/get-session' || subpath === '/change-password')
 
   if (!shouldProject) {
-    return buildProjectedResponse(subpath, upstream, null)
+    return buildProjectedResponse(upstream, null)
   }
 
   const text = await upstream.text()
   if (!text) {
-    return buildProjectedResponse(subpath, upstream, text)
+    return buildProjectedResponse(upstream, text)
   }
   try {
     const parsed = JSON.parse(text)
     const projected = projectAuthHttpBody(subpath, parsed)
-    return buildProjectedResponse(subpath, upstream, JSON.stringify(projected))
+    return buildProjectedResponse(upstream, JSON.stringify(projected))
   } catch {
-    return buildProjectedResponse(subpath, upstream, text)
+    return buildProjectedResponse(upstream, text)
   }
 })

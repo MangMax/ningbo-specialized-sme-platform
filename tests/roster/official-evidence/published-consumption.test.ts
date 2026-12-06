@@ -18,7 +18,7 @@ import { readPostgresRosterEnterpriseDetail } from '../../../layers/sme-roster/l
 import { listPostgresCurrentQualified } from '../../../layers/sme-roster/lib/roster/current-qualified-query-postgres'
 import type { CurrentQualifiedResult } from '../../../layers/sme-roster/lib/roster/current-qualified-page'
 import { usePostgresRosterDb } from '../../../layers/sme-roster/server/utils/postgres-roster-db'
-import { startHttpFixture } from '../../support/http'
+import { startHttpFixture, type FixtureRequest } from '../../support/http'
 import { minimalPdf } from '../../support/minimal-pdf'
 import * as official from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 
@@ -60,8 +60,8 @@ async function fixture() {
     await execute("INSERT INTO roster_file_classification(file_id,source,kind) VALUES($1,'jxj','announcement')", index + 1)
   }
   const server = await startHttpFixture({ routes: {
-    ...Object.fromEntries((['preflight', 'commit'] as const).map(action => ['/import/' + action, (input: Parameters<typeof handlePostgresRosterImportRequest>[1]) => handlePostgresRosterImportRequest(action, input, { apiToken, filesDir })])),
-    ...Object.fromEntries((['preflight', 'commit'] as const).map(action => ['/correction/' + action, (input: Parameters<typeof handlePostgresRosterImportRequest>[1]) => handlePostgresEvidenceCorrectionWrite({ ...input, action }, { apiToken, filesDir })])),
+    ...Object.fromEntries((['preflight', 'commit'] as const).map(action => ['/import/' + action, (input: FixtureRequest) => handlePostgresRosterImportRequest(action, input, { authorized: input.headers.authorization === 'Bearer ' + apiToken, filesDir })])),
+    ...Object.fromEntries((['preflight', 'commit'] as const).map(action => ['/correction/' + action, (input: FixtureRequest) => handlePostgresEvidenceCorrectionWrite({ ...input, action }, { authorized: input.headers.authorization === 'Bearer ' + apiToken, filesDir })])),
     '/detail': async input => ({ status: 200, body: await readPostgresRosterEnterpriseDetail(db, Number(input.query.id)) }),
     '/current': async input => ({ status: 200, body: await listPostgresCurrentQualified(db, { titleCode: 'specialized_sme', pageSize: Number(input.query.pageSize ?? 25), page: Number(input.query.page ?? 1) }) }),
     '/exact': input => handlePostgresOfficialEvidenceRead({ ...input, kind: 'evidence', action: 'get', id: input.query.id, query: { official: 'latest' } }, { db, apiToken }),

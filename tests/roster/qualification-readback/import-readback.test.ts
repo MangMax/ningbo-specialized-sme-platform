@@ -16,7 +16,6 @@ import { useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 const schema = { enterprise, record, recordEvent, recordEvidence, importBatch, importReceipt }
 const openCase = useIsolatedPostgresCases()
 const NOW = Date.parse('2026-01-15T00:00:00.000Z')
-const TOKEN = 'synthetic-import-token'
 let db: NodePgDatabase
 beforeEach(() => {
   db = openCase()
@@ -37,8 +36,7 @@ const award: RosterImportEvent = { eventType: 'award', year: 2025, decidedYear: 
 const review: RosterImportEvent = { eventType: 'review', year: 2022, decidedYear: 2025, batchSeq: 1, reviewOutcome: 'passed',
   evidence: [{ sourceFile: 'synthetic/notice.txt', attachment: '附件2', listNo: 1 }] }
 async function post(action: 'preflight' | 'commit', body: RosterImportRequest, authorized = true) {
-  const result = await handlePostgresRosterImportRequest(action, { method: 'POST', body,
-    headers: authorized ? { authorization: 'Bearer ' + TOKEN } : {} }, { apiToken: TOKEN })
+  const result = await handlePostgresRosterImportRequest(action, { method: 'POST', body }, { authorized })
   return { status: result.status, body: await completeInProcessPostgresIntake(db, result.body, body) as any }
 }
 async function get(path: string) {

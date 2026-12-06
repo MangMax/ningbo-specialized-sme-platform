@@ -54,9 +54,8 @@ beforeAll(async () => {
   for (const name of ['defineEventHandler', 'getQuery', 'getRouterParam', 'createError', 'readBody', 'setResponseStatus', 'setHeader', 'getRequestURL', 'getHeader'] as const) {
     vi.stubGlobal(name, h3[name])
   }
-  const { createCredentialsHandler, credentialRevealHandler } = await import('../../../layers/core/server/utils/credentials-route')
+  const { credentialsHandler: settings, credentialRevealHandler } = await import('../../../layers/core/server/utils/credentials-route')
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
-  const settings = createCredentialsHandler()
   const router = h3.createRouter()
     .get('/api/settings/credentials', settings)
     .patch('/api/settings/credentials', settings)

@@ -1,8 +1,7 @@
-import { spawn } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { openSync, closeSync } from 'node:fs'
+import { runAdminCli } from './fixtures'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { closePostgresAuthDb, usePostgresAuthDb } from '../../../db/postgresql/auth-client'
@@ -28,47 +27,7 @@ import {
 import { createAdminApiKey } from '../../../layers/core/server/utils/auth-api-keys'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
-const ROOT = resolve(import.meta.dirname, '../../..')
-const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
 const TEST_SECRET = 'synthetic-runtime-auth-test-secret-32-chars-minimum'
-
-function runCliWithPassword(
-  args: string[],
-  env: NodeJS.ProcessEnv,
-  password?: string,
-  dir?: string,
-): Promise<{ status: number; stdout: string; stderr: string }> {
-  return new Promise(async (resolvePromise) => {
-    let pwPath: string | undefined
-    let pwFd: number | undefined
-    const finalArgs = [...args]
-    const stdio: Array<'ignore' | 'pipe' | number> = ['ignore', 'pipe', 'pipe']
-
-    if (password !== undefined && dir) {
-      pwPath = join(dir, `pw-${Math.random().toString(36).slice(2)}.txt`)
-      await writeFile(pwPath, password + '\n', { mode: 0o600 })
-      pwFd = openSync(pwPath, 'r')
-      stdio.push(pwFd)
-      finalArgs.push('--password-fd', '3')
-    }
-
-    const child = spawn(process.execPath, [CLI_PATH, ...finalArgs], {
-      cwd: ROOT,
-      env: { ...process.env, ...env },
-      stdio,
-    })
-
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', chunk => { stdout += chunk.toString('utf8') })
-    child.stderr?.on('data', chunk => { stderr += chunk.toString('utf8') })
-    child.on('close', async (code) => {
-      if (pwFd !== undefined) closeSync(pwFd)
-      if (pwPath) await rm(pwPath, { force: true })
-      resolvePromise({ status: code ?? 1, stdout, stderr })
-    })
-  })
-}
 
 describe('auth contract pure helpers', () => {
   it('projects auth HTTP responses without exposing session token or ip/ua', () => {
@@ -171,7 +130,7 @@ describe('auth contract pure helpers', () => {
     const cookie2 = '__Secure-better-auth.session_meta=meta1; Path=/; HttpOnly; Secure; SameSite=Lax'
     const makeAuth = (role: string, banned: boolean): BetterAuthRuntimeLike => ({
       api: {
-        getSession: async ({ returnHeaders }) => {
+        getSession: async () => {
           const headers = new Headers()
           headers.append('set-cookie', cookie1)
           headers.append('set-cookie', cookie2)
@@ -179,7 +138,7 @@ describe('auth contract pure helpers', () => {
             session: { id: 's-1', userId: 'u-1' },
             user: { id: 'u-1', email: 'a@example.com', name: 'Admin', role, banned },
           }
-          return returnHeaders ? { headers, response } : response
+          return { headers, response }
         },
         verifyApiKey: async () => ({ valid: false, error: null, key: null }),
       },
@@ -287,7 +246,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
   })
 
   async function provisionAdmin(command: 'bootstrap' | 'create-admin', email: string, password: string, env: NodeJS.ProcessEnv = fixture.env) {
-    const result = await runCliWithPassword([command, '--email', email, '--name', email], env, password, dir)
+    const result = await runAdminCli([command, '--email', email, '--name', email], env, password)
     expect(result.status).toBe(0)
     const { userId } = JSON.parse(result.stdout) as { userId: string }
     expect(userId).toBeTruthy()
@@ -304,7 +263,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     const cliEnv = fixture.env
 
     // Reject plaintext --password flag
-    const rejected = await runCliWithPassword(
+    const rejected = await runAdminCli(
       ['bootstrap', '--email', 'bad@example.com', '--name', 'Bad', '--password', 'plaintext123'],
       cliEnv,
     )
@@ -312,11 +271,10 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(rejected.stderr).toContain('forbidden')
 
     // create-admin MUST be rejected before initial bootstrap completes
-    const earlyCreate = await runCliWithPassword(
+    const earlyCreate = await runAdminCli(
       ['create-admin', '--email', 'early@example.com', '--name', 'Early'],
       cliEnv,
       'EarlyPass#2026',
-      dir,
     )
     expect(earlyCreate.status).toBe(1)
     expect(earlyCreate.stderr).toContain('bootstrap')
@@ -324,8 +282,8 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
 
     // Concurrent bootstrap race: exactly one succeeds, the other fails idempotently
     const [b1, b2] = await Promise.all([
-      runCliWithPassword(['bootstrap', '--email', 'admin1@example.com', '--name', 'Admin One'], cliEnv, 'AdminOnePass#2026', dir),
-      runCliWithPassword(['bootstrap', '--email', 'admin1-race@example.com', '--name', 'Admin Race'], cliEnv, 'AdminRacePass#2026', dir),
+      runAdminCli(['bootstrap', '--email', 'admin1@example.com', '--name', 'Admin One'], cliEnv, 'AdminOnePass#2026'),
+      runAdminCli(['bootstrap', '--email', 'admin1-race@example.com', '--name', 'Admin Race'], cliEnv, 'AdminRacePass#2026'),
     ])
     const successes = [b1, b2].filter(r => r.status === 0)
     const failures = [b1, b2].filter(r => r.status !== 0)
@@ -367,11 +325,10 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     }
 
     const firstAdminId = await provisionAdmin('bootstrap', 'admin1@example.com', 'AdminOnePass#2026', splitEnv)
-    const c2 = await runCliWithPassword(
+    const c2 = await runAdminCli(
       ['create-admin', '--email', 'admin2@example.com', '--name', 'Admin Two'],
       splitEnv,
       'AdminTwoPass#2026',
-      dir,
     )
     expect(c2.status).toBe(0)
     const c2Body = JSON.parse(c2.stdout) as { userId: string; committed: boolean; auditRecorded: boolean }
@@ -391,11 +348,10 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
       NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
       NUXT_BETTER_AUTH_SECRET: TEST_SECRET,
     }
-    const auditFailCommitted = await runCliWithPassword(
+    const auditFailCommitted = await runAdminCli(
       ['create-admin', '--email', 'admin3@example.com', '--name', 'Admin Three'],
       brokenAuditEnv,
       'AdminThreeSecret#2026',
-      dir,
     )
     expect(auditFailCommitted.status).toBe(2)
     expect(auditFailCommitted.stderr).toContain('ALREADY COMMITTED')
@@ -408,11 +364,10 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(auditFailBody.auditError).toBe('audit_log_unavailable')
 
     // Audit failure on denied (uncommitted) operation accurately reports no auth change committed
-    const auditFailDenied = await runCliWithPassword(
+    const auditFailDenied = await runAdminCli(
       ['bootstrap', '--email', 'dup@example.com', '--name', 'Dup'],
       brokenAuditEnv,
       'DupSecret#2026',
-      dir,
     )
     expect(auditFailDenied.status).toBe(1)
     expect(auditFailDenied.stderr).toContain('no auth change was committed')
@@ -427,11 +382,11 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     await provisionAdmin('bootstrap', firstEmail, 'AdminOnePass#2026')
     await provisionAdmin('create-admin', secondEmail, 'AdminTwoPass#2026')
     const [k1Res, k2Res] = await Promise.all([
-      runCliWithPassword(
+      runAdminCli(
         ['create-api-key', '--email', firstEmail, '--name', 'k1', '--preset', 'mcp_readonly', '--expires-days', '30'],
         cliEnv,
       ),
-      runCliWithPassword(
+      runAdminCli(
         ['create-api-key', '--email', secondEmail, '--name', 'k2', '--preset', 'rest_readonly'],
         cliEnv,
       ),
@@ -444,7 +399,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     const k2 = JSON.parse(k2Res.stdout) as { id: string; key: string }
 
     // Disable admin1 -> revokes admin1's key without affecting admin2's key
-    const dis = await runCliWithPassword(['disable-admin', '--email', firstEmail], cliEnv)
+    const dis = await runAdminCli(['disable-admin', '--email', firstEmail], cliEnv)
     expect(dis.status).toBe(0)
 
     const db = usePostgresAuthDb()
@@ -454,7 +409,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
     expect(key2Row?.enabled).toBe(true)
 
     // Re-enable admin1
-    const ena = await runCliWithPassword(['enable-admin', '--email', firstEmail], cliEnv)
+    const ena = await runAdminCli(['enable-admin', '--email', firstEmail], cliEnv)
     expect(ena.status).toBe(0)
 
     // Verify audit logs in runtime_logs.log_events contain source='auth' and zero plaintext credentials

@@ -130,7 +130,6 @@ export function createStandaloneBetterAuth(
   const secret = authOverrides.secret
     ?? process.env.NUXT_BETTER_AUTH_SECRET
     ?? process.env.BETTER_AUTH_SECRET
-    ?? (process.env.BETTER_AUTH_SECRETS ? undefined : undefined)
   const baseURL = authOverrides.baseURL
     ?? process.env.NUXT_PUBLIC_SITE_URL
     ?? 'http://127.0.0.1:3000'

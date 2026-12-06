@@ -72,10 +72,4 @@ describe('列表页 min-w 收敛为推导值', () => {
     const current = readPage('layers/sme-roster/app/pages/current-enterprises.vue')
     expect(current).toContain('min-w-[850px]')
   })
-
-  it('历年名单按可见列求和计算最小宽度', () => {
-    const table = readPage('layers/sme-roster/app/components/EnterpriseListTable.vue')
-    expect(table).toContain('min-w-(--ledger-min-width)')
-    expect(table).toContain('visible.value.reduce')
-  })
 })

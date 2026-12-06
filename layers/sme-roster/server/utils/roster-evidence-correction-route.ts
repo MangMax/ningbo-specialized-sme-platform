@@ -25,7 +25,7 @@ export function evidenceCorrectionRoute(action: 'get' | 'audit' | 'batch' | 'pre
         : body
     const output = action !== 'preflight' && action !== 'commit'
       ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), headers, query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), apiToken: config.apiToken, authorized })
-      : await handlePostgresEvidenceCorrectionWrite({ action, method: getMethod(event), headers, body: injectedBody }, { apiToken: config.apiToken, authorized, filesDir: config.filesDir })
+      : await handlePostgresEvidenceCorrectionWrite({ action, method: getMethod(event), body: injectedBody }, { authorized, filesDir: config.filesDir })
     setResponseStatus(event, output.status)
     for (const [name, value] of Object.entries(output.headers)) setHeader(event, name, value)
     return output.body

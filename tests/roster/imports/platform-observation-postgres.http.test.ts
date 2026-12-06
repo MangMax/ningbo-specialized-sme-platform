@@ -18,7 +18,6 @@ describe('native PostgreSQL platform collection references and import receipts',
   let root: string
   let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
   let client: pg.Client
-  const token = 'isolated-platform-observation-test'
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'platform-observation-pg-'))
     runtime = await postgresRuntimeFixture({ dir: root })
@@ -60,8 +59,7 @@ describe('native PostgreSQL platform collection references and import receipts',
   }
 
   const http = (action: 'commit' | 'preflight' | 'replay', body: RosterImportRequest) =>
-    handlePostgresRosterImportRequest(action, { method: 'POST', headers: { authorization: 'Bearer ' + token }, body },
-      { apiToken: token })
+    handlePostgresRosterImportRequest(action, { method: 'POST', body }, { authorized: true })
 
   const mcp = (action: 'commit' | 'preflight', body: RosterImportRequest) =>
     submitRosterImportMcp(action, { ...body, sourceSha256: body.sourceSha256 ?? undefined, payload: { ...body.payload } }, {})

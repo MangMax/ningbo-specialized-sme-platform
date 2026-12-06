@@ -169,11 +169,11 @@ export function runPostgresMixedImport(action: 'preflight' | 'commit' | 'replay'
   if (announcement && action === 'commit') {
     return validateRosterImportPageCounts(request, filesDir).then(errors=>stagePostgresAnnouncement(request,errors))
   }
-  const steps = createPostgresImportSteps(action,request,filesDir)
+  const steps = createPostgresImportSteps(request, filesDir)
   return executePostgresRosterImport(db, action, request, (tx,batch) => executePostgresImportSteps(tx,batch,action,steps), context)
 }
 
-export function createPostgresImportSteps(action: PostgresImportAction, request: RosterImportRequest,
+export function createPostgresImportSteps(request: RosterImportRequest,
   filesDir?: string, afterAnnouncement = false): ImportStep[] {
   const { aliases, exportSnapshot, usccBackfills, platformQueries, differences, merges } = request.payload
   const announcement = hasAnnouncementRows(request)

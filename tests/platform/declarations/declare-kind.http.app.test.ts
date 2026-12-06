@@ -14,11 +14,9 @@ const dir = mkdtempSync(join(tmpdir(), 'declare-kind-249-'))
 const token = 'synthetic-declare-kind-249'
 const app = nativeAppAdapter({ dir, token })
 let pool: pg.Pool | undefined
-let baseUrl: string
 let client: ReturnType<typeof createRosterImportClient>
 beforeAll(async () => {
   await app.start()
-  baseUrl = app.url('')
   pool = new pg.Pool({ connectionString: app.postgresUrl!, options: '-c search_path=business,public -c default_transaction_read_only=on' })
   const contract = await readDevelopmentDiscovery()
   expect(contract.paths['/api/roster/import/preflight'].post).toBeDefined()
@@ -26,7 +24,7 @@ beforeAll(async () => {
   expect(contract.paths['/api/platform/queries'].get).toBeDefined()
   expect(contract.paths['/api/platform/queries/{queryId}/evidence']).toBeUndefined()
   expect(JSON.stringify(contract.paths['/api/platform/queries'].get)).not.toContain('includeRawResponse')
-  client = createRosterImportClient({ baseUrl: baseUrl, token })
+  client = createRosterImportClient({ baseUrl: app.url(''), token })
 }, 90000)
 afterAll(async () => {
   await pool?.end()
@@ -37,13 +35,12 @@ afterAll(async () => {
 function input(label: string, source: 'apply_list' | 'business_list', relations: NonNullable<NonNullable<RosterImportRequest['payload']['platformQueries']>[number]['relations']>): RosterImportRequest {
   return { idempotencyKey: `249:${label}`, sourceKind: 'alias_evidence', sourceIdentity: `synthetic:249:${label}`, payload: { platformQueries: [{ interface: source, queryKey: `synthetic:249:${label}`, queriedAt: '2026-10-23T00:00:00.000Z', status: 'success', rawResponse: '原始响应 🙂\n', relations }] } }
 }
-async function read(label: string) {
-  const response = await fetch(`${baseUrl}/api/platform/queries?queryKey=${encodeURIComponent(`synthetic:249:${label}`)}`)
-  expect(response.status).toBe(200)
-  return response.json()
+function read(label: string) {
+  return api(`/api/platform/queries?queryKey=${encodeURIComponent(`synthetic:249:${label}`)}`)
 }
+
 async function api(path: string, body?: unknown, method = 'POST') {
-  const response = await fetch(baseUrl + path, { method: body ? method : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const response = await app.request(path, body === undefined ? {} : { method, body: JSON.stringify(body) })
   expect(response.status).toBe(200)
   return response.json()
 }

@@ -98,7 +98,7 @@ defineRouteMeta({
   },
 })
 
-export default defineEventHandler(event => createCoreRouteHandler(handlePostgresEvidencePagesRequest, () => {
-  const config = useRuntimeConfig()
-  return { apiToken: config.apiToken, authorized: Boolean(getEventAuthPrincipal(event)), filesDir: config.filesDir }
-})(event))
+export default createCoreRouteHandler((request, event) => handlePostgresEvidencePagesRequest(request, {
+  authorized: Boolean(getEventAuthPrincipal(event)),
+  filesDir: useRuntimeConfig().filesDir,
+}))

@@ -32,7 +32,7 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
  *   `/api/job-artifacts/:id`, `/api/lead-lists/exports/**`, and `/api/roster/exports/current/**`.
  * - `#953` owns `/api/logs/**`.
  */
-export const REST_AUTH_RULES: readonly RestRouteRule[] = [
+const REST_AUTH_RULES: readonly RestRouteRule[] = [
   // #948 auth & API key management (self-guarded)
   { methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], pattern: '/api/auth', passthroughOwner: '#948' },
   { methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], pattern: '/api/auth/**', passthroughOwner: '#948' },

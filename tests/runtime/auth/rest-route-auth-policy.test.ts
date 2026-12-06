@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { matchRestRouteAuthPolicy, REST_AUTH_RULES } from '../../../layers/core/server/utils/rest-auth-policy'
+import { matchRestRouteAuthPolicy } from '../../../layers/core/server/utils/rest-auth-policy'
 import {
   injectNestedRequestStructuredActor,
   injectStructuredActor,
@@ -105,7 +105,6 @@ it('maps #950 REST routes to exact surface, action permissions, session-only, CS
     requirement: { surface: 'rest', permission: 'files:read' },
     csrf: false,
   })
-  expect(REST_AUTH_RULES.length).toBeGreaterThan(120)
 })
 
 it('overrides spoofed client actor with trusted session or API key actor before preflight and commit', () => {

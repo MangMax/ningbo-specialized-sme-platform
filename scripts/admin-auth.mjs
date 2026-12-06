@@ -3,7 +3,7 @@ import { readFileSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { hashPassword } from 'better-auth/crypto'
-import { and, count, eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 const BOOTSTRAP_LOCK_ID = 742094801
 
@@ -223,10 +223,6 @@ function emitSuccessResult(payload, audit, { committed = true } = {}) {
   }
 }
 
-async function acquireAdminBootstrapLock(tx) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_ID})`)
-}
-
 async function findAdminByEmail(db, email) {
   const [user] = await db
     .select({ id: authUser.id, email: authUser.email, name: authUser.name, role: authUser.role, banned: authUser.banned })
@@ -245,24 +241,21 @@ async function run() {
   const noopLogger = { logQuery() {} }
   const db = usePostgresAuthDb(noopLogger)
 
-  if (command === 'bootstrap') {
+  if (command === 'bootstrap' || command === 'create-admin') {
+    const bootstrap = command === 'bootstrap'
+    const operation = bootstrap ? 'auth.cli.bootstrap' : 'auth.cli.create_admin'
     const email = normalizeEmail(flags.get('email'))
     const name = normalizeName(flags.get('name'))
-    const password = await readPassword(flags)
-    const passwordHash = await hashPassword(password)
+    const passwordHash = await hashPassword(await readPassword(flags))
     const now = new Date()
     const userId = randomUUID()
-    const accountId = randomUUID()
 
-    const outcome = await db.transaction(async (tx) => {
-      await acquireAdminBootstrapLock(tx)
-      const [existing] = await tx
-        .select({ total: count() })
-        .from(authUser)
-        .where(eq(authUser.role, 'admin'))
-      if (Number(existing?.total ?? 0) > 0) {
-        return { created: false }
-      }
+    const created = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_ID})`)
+      const [admin] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.role, 'admin')).limit(1)
+      const firstAdmin = admin === undefined
+      if (bootstrap !== firstAdmin) return false
+
       await tx.insert(authUser).values({
         id: userId,
         name,
@@ -275,7 +268,7 @@ async function run() {
         banned: false,
       })
       await tx.insert(authAccount).values({
-        id: accountId,
+        id: randomUUID(),
         accountId: userId,
         providerId: 'credential',
         userId,
@@ -283,71 +276,21 @@ async function run() {
         createdAt: now,
         updatedAt: now,
       })
-      return { created: true, userId }
+      return true
     })
 
-    if (!outcome.created) {
-      await writeAuditLog({ operation: 'auth.cli.bootstrap', outcome: 'denied', errorCode: 'admin_already_exists', committed: false })
-      process.stderr.write('Administrator already exists; use `create-admin` to provision additional admin accounts.\n')
+    if (!created) {
+      const errorCode = bootstrap ? 'admin_already_exists' : 'bootstrap_required'
+      await writeAuditLog({ operation, outcome: 'denied', errorCode, committed: false })
+      process.stderr.write(bootstrap
+        ? 'Administrator already exists; use `create-admin` to provision additional admin accounts.\n'
+        : 'Initial administrator has not been bootstrapped yet; run `bootstrap` first.\n')
       process.exitCode = 1
       return
     }
 
-    const audit = await writeAuditLog({ operation: 'auth.cli.bootstrap', outcome: 'success', userId, committed: true })
-    emitSuccessResult({ command, userId }, audit, { committed: true })
-    return
-  }
-
-  if (command === 'create-admin') {
-    const email = normalizeEmail(flags.get('email'))
-    const name = normalizeName(flags.get('name'))
-    const password = await readPassword(flags)
-    const passwordHash = await hashPassword(password)
-    const now = new Date()
-    const userId = randomUUID()
-    const accountId = randomUUID()
-
-    const outcome = await db.transaction(async (tx) => {
-      await acquireAdminBootstrapLock(tx)
-      const [existing] = await tx
-        .select({ total: count() })
-        .from(authUser)
-        .where(eq(authUser.role, 'admin'))
-      if (Number(existing?.total ?? 0) === 0) {
-        return { created: false, reason: 'bootstrap_required' }
-      }
-      await tx.insert(authUser).values({
-        id: userId,
-        name,
-        email,
-        emailVerified: true,
-        image: null,
-        createdAt: now,
-        updatedAt: now,
-        role: 'admin',
-        banned: false,
-      })
-      await tx.insert(authAccount).values({
-        id: accountId,
-        accountId: userId,
-        providerId: 'credential',
-        userId,
-        password: passwordHash,
-        createdAt: now,
-        updatedAt: now,
-      })
-      return { created: true, userId }
-    })
-
-    if (!outcome.created) {
-      await writeAuditLog({ operation: 'auth.cli.create_admin', outcome: 'denied', errorCode: 'bootstrap_required', committed: false })
-      process.stderr.write('Initial administrator has not been bootstrapped yet; run `bootstrap` first.\n')
-      process.exitCode = 1
-      return
-    }
-
-    const audit = await writeAuditLog({ operation: 'auth.cli.create_admin', outcome: 'success', userId, committed: true })
-    emitSuccessResult({ command, userId }, audit, { committed: true })
+    const audit = await writeAuditLog({ operation, outcome: 'success', userId, committed: true })
+    emitSuccessResult({ command, userId }, audit)
     return
   }
 

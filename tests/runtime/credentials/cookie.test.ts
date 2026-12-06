@@ -49,7 +49,7 @@ it('rejects invalid Cookie and mixed invalid requests without changing either sa
   await storage.update({ [key]: 'session=synthetic-kept', 'core.ocrToken': 'synthetic-ocr-kept' })
   for (const miitCookie of [' ', '\r\nsession=bad', null, 42, 'x'.repeat(65537)]) {
     const response = await handleCredentialsRequest('state', {
-      method: 'PATCH', headers: {}, body: { 'core.ocrToken': 'synthetic-not-written', [key]: miitCookie },
+      method: 'PATCH', body: { 'core.ocrToken': 'synthetic-not-written', [key]: miitCookie },
     }, ctx, storage)
     expect(response.status).toBe(400)
     expect((await resolveRuntimeCredential(key, ctx)).value).toBe('session=synthetic-kept')

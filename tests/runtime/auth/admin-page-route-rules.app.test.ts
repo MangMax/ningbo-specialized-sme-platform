@@ -1,41 +1,17 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
-
-const ROOT = resolve(import.meta.dirname, '../../..')
-const AUTH_SECRET = 'synthetic-app-auth-test-secret-must-be-at-least-32-chars'
+import { startAuthServer } from './fixtures'
 
 it('keeps /api/health and /mcp outside page auth redirects, serves anonymous SPA shell without business data, and omits dev-only better-auth endpoints in production build', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'admin-page-route-rules-'))
   const fixture = await postgresRuntimeFixture({ dir })
-  const port = await reserveLoopbackPort()
-  const baseUrl = `http://127.0.0.1:${port}`
-  let output = ''
-  const child = spawnCompiledApp(port, {
-    cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      NUXT_PUBLIC_SITE_URL: baseUrl,
-      NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
-      NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
-      NUXT_POSTGRES_AUTH_URL: fixture.url,
-      NUXT_POSTGRES_LOG_URL: fixture.url,
-      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
-      NUXT_DB_READONLY: '0',
-      NUXT_FILES_DIR: join(dir, 'files'),
-      NUXT_INCOMING_DIR: join(dir, 'incoming'),
-      NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'),
-    },
-  })
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on('data', chunk => { output = (output + chunk.toString('utf8')).slice(-12000) })
-  }
-
+  let server: Awaited<ReturnType<typeof startAuthServer>> | undefined
   try {
-    await waitForHttp(`${baseUrl}/api/auth/ok`, { timeoutMs: 30_000, child })
+    server = await startAuthServer({ dir, directoryUrl: fixture.url, authUrl: fixture.url })
+    const { baseUrl } = server
 
     // 1. Anonymous initial HTML response for protected deep link is SPA shell (ssr: false),
     //    never redirects to external origin and contains no business data or SSR payload.
@@ -84,10 +60,8 @@ it('keeps /api/health and /mcp outside page auth redirects, serves anonymous SPA
       const res = await fetch(`${baseUrl}${devPath}`, { redirect: 'manual' })
       expect(res.status, `expected 404 for ${devPath}`).toBe(404)
     }
-  } catch (error) {
-    throw new Error(`${String(error)}\n--- server output ---\n${output}`, { cause: error })
   } finally {
-    await stopOwnedChild(child)
+    await server?.stop()
     await fixture.close()
     await rm(dir, { recursive: true, force: true })
   }

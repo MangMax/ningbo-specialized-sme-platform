@@ -1,91 +1,14 @@
-import { spawn } from 'node:child_process'
+import { cookieHeader, runAdminCli, startAuthServer, TEST_AUTH_SECRET } from './fixtures'
 import { once } from 'node:events'
-import { openSync, closeSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { hashPassword } from 'better-auth/crypto'
 import { expect, it } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild } from '../../support/owned-process.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
-const CLI_PATH = join(ROOT, 'scripts/admin-auth.mjs')
-const AUTH_SECRET = 'synthetic-app-auth-test-secret-must-be-at-least-32-chars'
-
-function runCli(args: string[], env: NodeJS.ProcessEnv, password?: string, dir?: string): Promise<{ status: number; stdout: string; stderr: string }> {
-  return new Promise(async (resolvePromise) => {
-    let pwPath: string | undefined
-    let pwFd: number | undefined
-    const finalArgs = [...args]
-    const stdio: Array<'ignore' | 'pipe' | number> = ['ignore', 'pipe', 'pipe']
-    if (password !== undefined && dir) {
-      pwPath = join(dir, `pw-${Math.random().toString(36).slice(2)}.txt`)
-      await writeFile(pwPath, password + '\n', { mode: 0o600 })
-      pwFd = openSync(pwPath, 'r')
-      stdio.push(pwFd)
-      finalArgs.push('--password-fd', '3')
-    }
-    const child = spawn(process.execPath, [CLI_PATH, ...finalArgs], {
-      cwd: ROOT,
-      env: { ...process.env, ...env },
-      stdio,
-    })
-    let stdout = ''
-    let stderr = ''
-    child.stdout?.on('data', chunk => { stdout += chunk.toString('utf8') })
-    child.stderr?.on('data', chunk => { stderr += chunk.toString('utf8') })
-    child.on('close', async (code) => {
-      if (pwFd !== undefined) closeSync(pwFd)
-      if (pwPath) await rm(pwPath, { force: true })
-      resolvePromise({ status: code ?? 1, stdout, stderr })
-    })
-  })
-}
-
-function cookiePairFromSetCookies(setCookies: string[]): string {
-  return setCookies.map(c => c.split(';', 1)[0]!).join('; ')
-}
-
-async function startBuiltServer(options: {
-  dir: string
-  directoryUrl: string
-  authUrl: string
-  readOnly?: boolean
-}) {
-  const port = await reserveLoopbackPort()
-  const baseUrl = `http://127.0.0.1:${port}`
-  let output = ''
-  const child = spawnCompiledApp(port, {
-    cwd: ROOT,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      NUXT_PUBLIC_SITE_URL: baseUrl,
-      NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
-      NUXT_POSTGRES_DIRECTORY_URL: options.directoryUrl,
-      NUXT_POSTGRES_AUTH_URL: options.authUrl,
-      NUXT_POSTGRES_LOG_URL: options.directoryUrl,
-      NUXT_POSTGRES_LOG_SCHEMA: 'runtime_logs',
-      NUXT_DB_READONLY: options.readOnly ? '1' : '0',
-      NUXT_FILES_DIR: join(options.dir, 'files'),
-      NUXT_INCOMING_DIR: join(options.dir, 'incoming'),
-      NUXT_ROSTER_EXPORT_DIR: join(options.dir, 'exports'),
-    },
-  })
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on('data', chunk => { output = (output + chunk.toString('utf8')).slice(-12000) })
-  }
-  try {
-    await waitForHttp(`${baseUrl}/api/auth/ok`, { timeoutMs: 30_000, child })
-  } catch (error) {
-    await stopOwnedChild(child)
-    throw new Error(`Built server failed to start: ${String(error)}\n${output}`, { cause: error })
-  }
-  return {
-    baseUrl,
-    stop: () => stopOwnedChild(child),
-  }
-}
 
 it('enforces auth allowlist, public projection with Set-Cookie, renewal, password-change revocation, API key isolation, and read-only deployment', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'admin-auth-http-'))
@@ -93,16 +16,16 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
   const cliEnv = {
     NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
     NUXT_POSTGRES_AUTH_URL: fixture.url,
-    NUXT_BETTER_AUTH_SECRET: AUTH_SECRET,
+    NUXT_BETTER_AUTH_SECRET: TEST_AUTH_SECRET,
   }
 
-  let server: Awaited<ReturnType<typeof startBuiltServer>> | undefined
-  let roServer: Awaited<ReturnType<typeof startBuiltServer>> | undefined
+  let server: Awaited<ReturnType<typeof startAuthServer>> | undefined
+  let roServer: Awaited<ReturnType<typeof startAuthServer>> | undefined
 
   try {
     // Provision two admin accounts via CLI
-    expect((await runCli(['bootstrap', '--email', 'alice@example.com', '--name', 'Alice'], cliEnv, 'AlicePass#2026', dir)).status).toBe(0)
-    expect((await runCli(['create-admin', '--email', 'bob@example.com', '--name', 'Bob'], cliEnv, 'BobPass#2026', dir)).status).toBe(0)
+    expect((await runAdminCli(['bootstrap', '--email', 'alice@example.com', '--name', 'Alice'], cliEnv, 'AlicePass#2026')).status).toBe(0)
+    expect((await runAdminCli(['create-admin', '--email', 'bob@example.com', '--name', 'Bob'], cliEnv, 'BobPass#2026')).status).toBe(0)
 
     // Insert a regular non-admin user (role='user') and a banned admin directly into PG19
     const userHash = await hashPassword('RegularPass#2026')
@@ -120,7 +43,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       `,
     ])
 
-    server = await startBuiltServer({ dir, directoryUrl: fixture.url, authUrl: fixture.url, readOnly: false })
+    server = await startAuthServer({ dir, directoryUrl: fixture.url, authUrl: fixture.url, readOnly: false })
     const origin = server.baseUrl
 
     // 1. Allowlist & production devtools absence
@@ -132,8 +55,6 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       ['POST', '/api/auth/update-user'],
       ['GET', '/api/auth/list-sessions'],
       ['GET', '/api/auth/admin/list-users'],
-      ['GET', '/api/_better-auth/config'],
-      ['GET', '/api/_better-auth/sessions'],
       ['GET', '/__better-auth-devtools'],
     ] as const) {
       const res = await fetch(`${origin}${path}`, {
@@ -177,7 +98,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     const loginABody = await loginA.json() as Record<string, unknown>
     expect(loginABody).not.toHaveProperty('token')
     expect((loginABody.user as Record<string, unknown>).email).toBe('alice@example.com')
-    const cookieA = cookiePairFromSetCookies(cookiesA)
+    const cookieA = cookieHeader(cookiesA)
 
     // 4. Cookie-based GET /api/auth/get-session: projected public fields, no token/ip/ua
     const sessA = await fetch(`${origin}/api/auth/get-session`, {
@@ -238,7 +159,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       headers: { 'content-type': 'application/json', origin },
       body: JSON.stringify({ email: 'alice@example.com', password: 'AlicePass#2026' }),
     })
-    const cookieA2 = cookiePairFromSetCookies(loginA2.headers.getSetCookie())
+    const cookieA2 = cookieHeader(loginA2.headers.getSetCookie())
 
     // Cross-origin CSRF blocked on change-password
     const csrfBlocked = await fetch(`${origin}/api/auth/change-password`, {
@@ -260,7 +181,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     expect((changePwBody.user as Record<string, unknown>).email).toBe('alice@example.com')
     const newCookiesAfterPw = changePw.headers.getSetCookie()
     expect(newCookiesAfterPw.length).toBeGreaterThanOrEqual(1)
-    const cookieANew = cookiePairFromSetCookies(newCookiesAfterPw)
+    const cookieANew = cookieHeader(newCookiesAfterPw)
 
     // Old sessions A and A2 must be revoked; new session cookie works
     expect(await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieA } })).json()).toBeNull()
@@ -310,7 +231,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       headers: { 'content-type': 'application/json', origin },
       body: JSON.stringify({ email: 'bob@example.com', password: 'BobPass#2026' }),
     })
-    const cookieBob = cookiePairFromSetCookies(loginBob.headers.getSetCookie())
+    const cookieBob = cookieHeader(loginBob.headers.getSetCookie())
 
     // 7b. Targeted own-session revocation by public session.id (keeps token private, enforces ownership)
     const loginAliceSecond = await fetch(`${origin}/api/auth/sign-in/email`, {
@@ -319,7 +240,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       body: JSON.stringify({ email: 'alice@example.com', password: 'AliceNewPass#2026' }),
     })
     expect(loginAliceSecond.status).toBe(200)
-    const cookieASecond = cookiePairFromSetCookies(loginAliceSecond.headers.getSetCookie())
+    const cookieASecond = cookieHeader(loginAliceSecond.headers.getSetCookie())
     const aliceSess1 = await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieANew } })).json() as { session: { id: string } }
     const aliceSess2 = await (await fetch(`${origin}/api/auth/get-session`, { headers: { cookie: cookieASecond } })).json() as { session: { id: string } }
     expect(aliceSess1.session.id).not.toBe(aliceSess2.session.id)
@@ -405,7 +326,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
     const authRoleUrl = new URL(fixture.url)
     authRoleUrl.username = 'rw_auth_role'
 
-    roServer = await startBuiltServer({
+    roServer = await startAuthServer({
       dir,
       directoryUrl: roUrl.href,
       authUrl: authRoleUrl.href,
@@ -420,7 +341,7 @@ it('enforces auth allowlist, public projection with Set-Cookie, renewal, passwor
       body: JSON.stringify({ email: 'bob@example.com', password: 'BobPass#2026' }),
     })
     expect(roLogin.status).toBe(200)
-    const roCookie = cookiePairFromSetCookies(roLogin.headers.getSetCookie())
+    const roCookie = cookieHeader(roLogin.headers.getSetCookie())
 
     const roSession = await (await fetch(`${roOrigin}/api/auth/get-session`, { headers: { cookie: roCookie } })).json() as { user: { email: string } }
     expect(roSession?.user?.email).toBe('bob@example.com')

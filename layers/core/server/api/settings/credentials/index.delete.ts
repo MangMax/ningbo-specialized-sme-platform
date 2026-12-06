@@ -1,4 +1,4 @@
-import { createCredentialsHandler } from '../../../utils/credentials-route'
+import { credentialsHandler } from '../../../utils/credentials-route'
 
 defineRouteMeta({ openAPI: {
   tags: ['Settings'],
@@ -14,4 +14,4 @@ defineRouteMeta({ openAPI: {
     503: { description: '外置配置存储不可用' },
   },
 } })
-export default createCredentialsHandler()
+export default credentialsHandler

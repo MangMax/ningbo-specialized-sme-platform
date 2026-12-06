@@ -9,6 +9,18 @@ afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
+it('配置列后按可见列调整表格最小宽度', async () => {
+  const wrapper = mount(EnterpriseListTable, {
+    props: { rows: [], loading: false, hasError: false, selectedId: null, filtered: false },
+  })
+  mounted.push(wrapper)
+  const scroll = wrapper.get<HTMLElement>('[data-testid="enterprise-table-scroll"]').element
+  expect(scroll.style.getPropertyValue('--ledger-min-width')).toBe('612px')
+  await wrapper.setProps({ columns: ['name', 'district'] })
+  expect(wrapper.findAll('col')).toHaveLength(2)
+  expect(scroll.style.getPropertyValue('--ledger-min-width')).toBe('256px')
+})
+
 describe('企业列表的曾用名', () => {
   it.each([
     {
