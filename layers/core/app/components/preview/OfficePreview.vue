@@ -5,6 +5,7 @@ import type { LucideIcon } from '@lucide/vue'
 import PreviewStates from '#core/app/components/preview/PreviewStates.vue'
 import PreviewToolbar from '#core/app/components/preview/PreviewToolbar.vue'
 import { resolvePreviewKind, describeLoadError, type PreviewKind } from '#core/lib/preview'
+import { fetchPreviewSource } from './fetch-preview-source'
 
 /**
  * Word / Excel / PowerPoint 预览。用 @silurus/ooxml 的**滚动式**查看器:
@@ -34,7 +35,7 @@ const emit = defineEmits<{ error: [message: string] }>()
 /** 预览器对外统一的能力面:导航 + 缩放。三项都可能有,按格式支持情况填。 */
 interface ViewerHandle {
   destroy: () => void
-  load: (source: string) => Promise<unknown>
+  load: (source: ArrayBuffer) => Promise<unknown>
   getScale: () => number
   setScale: (v: number) => void
   fitWidth: () => void
@@ -177,6 +178,7 @@ function fail(err: unknown) {
 }
 
 let generation = 0
+let request: AbortController | undefined
 
 async function mount() {
   const container = host.value
@@ -188,6 +190,8 @@ async function mount() {
   }
 
   const gen = ++generation
+  const controller = new AbortController()
+  request = controller
   status.value = 'loading'
   errorMessage.value = ''
   progress.value = null
@@ -200,7 +204,10 @@ async function mount() {
     }
     viewer.value = v
 
-    await v.load(props.src)
+    const source = await fetchPreviewSource(props.src, { signal: controller.signal })
+    const bytes = await source.arrayBuffer()
+    if (gen !== generation) return
+    await v.load(bytes)
     if (gen !== generation) return
 
     // 查看器把总项数报上来之后才谈得上导航;有些格式要等布局完成。
@@ -214,6 +221,7 @@ async function mount() {
 
 function teardown() {
   generation += 1
+  request?.abort()
   viewer.value?.destroy()
   viewer.value = null
   // 查看器会在容器里留下 canvas 与滚动壳,换文件前清干净。

@@ -144,9 +144,11 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
       registeredSummary: { count: 1, declarations: [{ declarationId: 'active-declaration', active: true, sha256, pageRanges: [{ start: 1, end: 2 }] }] },
       partsBinding: { historical: 'unknown', inputLineage: { status: 'bound', inputRef: { sha256 } } },
     }] })
-    expect(await json('sme-roster/files?source=miit', 200)).toEqual({ rows: [], total: 0 })
-    expect(await json('sme-roster/files?page=2&pageSize=1', 200)).toEqual({ rows: [], total: 1 })
-    expect(await json('files?source=jxj&parseState=parsed', 200)).toEqual(filtered)
+    expect(await json('sme-roster/files?source=miit', 200)).toEqual({ rows: [], total: 0, writeEnabled: true })
+    expect(await json('sme-roster/files?page=2&pageSize=1', 200)).toEqual({ rows: [], total: 1, writeEnabled: true })
+    const { writeEnabled, ...rosterPage } = filtered
+    expect(writeEnabled).toBe(true)
+    expect(await json('files?source=jxj&parseState=parsed', 200)).toEqual(rosterPage)
     const global = await json('file-library', 200)
     expect(global.total).toBe(1)
     expect(global.rows[0]).not.toHaveProperty('categoryState')
@@ -283,14 +285,14 @@ describe.skipIf(!pgBin)('file library HTTP contract on historical PostgreSQL dat
     expect(renamed).toMatchObject({ id: 81, relPath, sha256, displayName })
     expect(await json('file-library?q=' + encodeURIComponent('\\case_Ä'), 200))
       .toMatchObject({ rows: [{ id: 81, displayName }], total: 1 })
-    expect(await json('file-library?q=' + encodeURIComponent('\\case_ä'), 200)).toEqual({ rows: [], total: 0 })
+    expect(await json('file-library?q=' + encodeURIComponent('\\case_ä'), 200)).toEqual({ rows: [], total: 0, writeEnabled: true })
     expect(await json('files/81', 200, 'PATCH', rename)).toEqual(renamed)
     await json('files/81', 409, 'PATCH', { ...rename, displayName: '不同请求' })
     await json('files/81', 409, 'PATCH', { ...controls(0, 'stale'), displayName: '旧版本' })
 
     expect(await json('files/81', 200, 'DELETE', controls(1, 'remove'))).toMatchObject({ removed: true, diskDeleted: false, referenceCount: 0 })
     expect(await tool('remove_file', { fileId: 81, ...controls(1, 'remove') })).toMatchObject({ removed: true, diskDeleted: false })
-    expect(await json('file-library?q=改名附件', 200)).toEqual({ rows: [], total: 0 })
+    expect(await json('file-library?q=改名附件', 200)).toEqual({ rows: [], total: 0, writeEnabled: true })
     expect(readFileSync(join(root, relPath))).toEqual(original)
     expect(await json('files/81/restore', 200, 'POST', controls(2, 'restore'))).toMatchObject({ id: 81, removedAt: null })
     expect(await tool('restore_file', { fileId: 81, ...controls(2, 'restore') })).toMatchObject({ file: { id: 81, removedAt: null } })

@@ -60,7 +60,7 @@ function clearFilters() {
 const browserHeaders = rosterTaskBrowserHeaders
 const params = computed(() => ({ sort: encodeTableSort(sorts.value), tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
 const key = computed(() => JSON.stringify([params.value]))
-const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<TaskList>(
+const { data, sourceKey, loading, failed, error, retryIn, refresh } = useTaskSnapshot<TaskList>(
   key,
   signal => $fetch<TaskList>('/api/task-center', { query: params.value, headers: browserHeaders, signal }),
   list => Array.isArray(list.rows) ? Math.min(...list.rows.map(taskArtifactExpiry)) : Infinity,
@@ -218,7 +218,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
       <TaskListPanel
         :sorts="sorts" :sort-labels="sortLabels" :displayed-sorts="displayedSorts" @sort="navigate({ sort: encodeTableSort($event), page: 1 })"
         :rows="rows" :data="data" :page="page" :page-size="pageSize"
-        :loading="loading" :failed="failed" :stale="stale" :failure-description="failureDescription" :dated="dated"
+        :loading="loading" :failed="failed" :error="error" :stale="stale" :failure-description="failureDescription" :dated="dated"
         @reload="reload" @open-detail="openDetail" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })"
       >
         <template #toolbar>

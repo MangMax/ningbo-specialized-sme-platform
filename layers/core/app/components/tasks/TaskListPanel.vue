@@ -30,6 +30,7 @@ defineProps<{
   pageSize: number
   loading: boolean
   failed: boolean
+  error?: unknown
   stale: boolean
   failureDescription: string
   dated: (iso: string | null | undefined) => string
@@ -85,7 +86,7 @@ const customColumns = computed(() => visible.value.join() !== fields.join())
     </template>
 
     <TableLoadingStatus :loading="loading" kind="files" label="正在读取后台任务…" />
-    <TableFailureState v-if="failed" title="任务列表加载失败" :compact="!!data" :pending="loading" :description="failureDescription" @retry="$emit('reload')" />
+    <TableFailureState v-if="failed" :error="error" title="任务列表加载失败" :compact="!!data" :pending="loading" :description="failureDescription" @retry="$emit('reload')" />
     <p v-if="stale && data && !failed" role="status" class="text-muted-foreground px-4 py-2 text-sm">正在切换筛选，暂时显示上次结果（第 {{ data.page }} 页）。</p>
     <!-- 桌面：表格；窄屏：同一份数据的摘要，状态与操作不必横向滚动 -->
     <div class="data-table-scroll" :class="customColumns ? 'block' : 'hidden sm:block'">
