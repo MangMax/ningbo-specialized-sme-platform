@@ -181,10 +181,11 @@ async function handleSubmit() {
                   placeholder="admin@example.com"
                   :disabled="submitting"
                   :aria-invalid="Boolean(emailError)"
+                  :aria-describedby="emailError ? 'login-email-error' : undefined"
                   data-testid="login-email"
                   @update:model-value="onEmailInput"
                 />
-                <FieldError v-if="emailError" data-testid="login-email-error">
+                <FieldError v-if="emailError" id="login-email-error" data-testid="login-email-error">
                   {{ emailError }}
                 </FieldError>
               </Field>
@@ -201,6 +202,7 @@ async function handleSubmit() {
                     class="pr-10"
                     :disabled="submitting"
                     :aria-invalid="Boolean(passwordError)"
+                    :aria-describedby="passwordError ? 'login-password-error' : undefined"
                     data-testid="login-password"
                     @update:model-value="onPasswordInput"
                   />
@@ -218,7 +220,7 @@ async function handleSubmit() {
                     <Eye v-else class="size-4" aria-hidden="true" />
                   </Button>
                 </div>
-                <FieldError v-if="passwordError" data-testid="login-password-error">
+                <FieldError v-if="passwordError" id="login-password-error" data-testid="login-password-error">
                   {{ passwordError }}
                 </FieldError>
               </Field>
