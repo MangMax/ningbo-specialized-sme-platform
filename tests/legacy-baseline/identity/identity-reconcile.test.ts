@@ -106,4 +106,79 @@ describe('legacy identity and lead-list reconciliation rules (#944)', () => {
     expect(byPk.get(8)?.reason).toBe('duplicate_source_uscc')
     expect(byPk.get(9)?.reason).toBe('duplicate_source_uscc')
   })
+
+  it('rejects lead-list rows with mismatched enterpriseId or source.versionId and distinguishes missing vs empty references', () => {
+    // 1. Astra counterexample: merge 2 -> 3, source.versionId=12 != row.versionId=11, row.enterpriseId=999 != 3
+    const ownershipResult = reconcileLegacyIdentityAndLeadLists({
+      sourceRows: [
+        { sourceTable: 'enterprise_zjtx_summary', sourcePk: 1, rawCreditCode: usccA, rawEnterpriseName: 'B', clueSource1: 'synthetic' },
+      ],
+      coreEnterprises: [
+        { id: 2, name: 'B', usccNorm: usccA },
+        { id: 3, name: 'C', usccNorm: null },
+      ],
+      coreMerges: [
+        { fromEnterpriseId: 2, intoEnterpriseId: 3 },
+      ],
+      leadListVersions: [
+        { id: 11, series: 's', channelCode: 'c', listTypeCode: 't', acquiredOn: '2026-01-01' },
+      ],
+      leadListSources: [
+        { id: 10, versionId: 12, fileId: 13, sourceLabel: 'wrong-version.xlsx' },
+      ],
+      leadListRows: [
+        { id: 14, versionId: 11, sourceId: 10, enterpriseId: 999, uscc: usccA, name: 'B', rowNumber: 1 },
+      ],
+    })
+
+    const linkedRow = ownershipResult.linkedRows[0]!
+    expect(linkedRow.canonicalEnterpriseId).toBe(3)
+    expect(linkedRow.leadSources).toEqual([])
+    expect(linkedRow.leadSourceStatus).toBe('lead_list_integrity_conflict')
+    expect(linkedRow.leadSourceIntegrityIssues.length).toBeGreaterThan(0)
+    expect(ownershipResult.summary.leadSourceIntegrityIssueCount).toBeGreaterThan(0)
+
+    // 2. Missing core & lead-list references must NOT be reported as unmatched_in_core or legacy_exists_pool_missing
+    const missingRefResult = reconcileLegacyIdentityAndLeadLists({
+      sourceRows: [
+        { sourceTable: 'enterprise_zjtx_summary', sourcePk: 1, rawCreditCode: usccA, rawEnterpriseName: 'B', clueSource1: '处室A' },
+      ],
+    })
+    expect(missingRefResult.summary.referenceAvailability).toEqual({
+      coreReferenceStatus: 'not_provided',
+      leadListReferenceStatus: 'not_provided',
+      legacyCluePoolStatus: 'not_provided',
+    })
+    expect(missingRefResult.pendingReviewRows[0]?.reason).toBe('core_reference_missing')
+    expect(missingRefResult.pendingReviewRows[0]?.leadSourceStatus).toBe('lead_list_reference_missing')
+
+    // 3. Provided core + verified-empty lead-list reference (like dbx_preview) + provided legacy clue pool
+    const emptyLeadListResult = reconcileLegacyIdentityAndLeadLists({
+      sourceRows: [
+        { sourceTable: 'enterprise_zjtx_summary', sourcePk: 1, rawCreditCode: usccA, rawEnterpriseName: 'B', clueSource1: '处室A' },
+      ],
+      coreEnterprises: [
+        { id: 100, name: 'B', usccNorm: usccA },
+      ],
+      leadListVersions: [],
+      leadListSources: [],
+      leadListRows: [],
+      legacyCluePoolRows: [
+        { id: 1, creditCode: usccA, enterpriseName: 'B', clueSource1: '处室A', clueSource2: '线索表' },
+      ],
+    })
+    expect(emptyLeadListResult.summary.referenceAvailability).toEqual({
+      coreReferenceStatus: 'provided',
+      leadListReferenceStatus: 'empty',
+      legacyCluePoolStatus: 'provided',
+    })
+    expect(emptyLeadListResult.linkedRows[0]?.leadSourceStatus).toBe('lead_list_reference_empty')
+    expect(emptyLeadListResult.linkedRows[0]?.inLegacyCluePool).toBe(true)
+    expect(emptyLeadListResult.summary.legacyCluePoolCoverage).toEqual({
+      provided: true,
+      poolRowCount: 1,
+      matchedSummaryRows: 1,
+      unmatchedSummaryRows: 0,
+    })
+  })
 })
