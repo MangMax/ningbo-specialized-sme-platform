@@ -12,19 +12,26 @@
 - **前端页面**：共 **24** 个现有业务/管理页面 + 新增 `/login`
 - **后台与定时任务种类**：共 **7** 类（含 1 个现存定时任务 `roster_export_cleanup`，第三批旧库同步任务沿用同一服务主体契约）
 
-## 1. 新增认证端点与前端页面入口（`#948` / `#949`）
+## 1. 新增认证端点、受控密钥管理与前端页面入口（`#948` / `#949`）
 
-| 入口 | 类型 | 身份来源 | 管理员允许动作 | 匿名预期 | 定时服务主体 | 落地票 |
+> **路由守卫分工**：`nuxt.config.ts` 的 `routeRules` 显式配置 `'/api/**': { auth: false }` 与 `'/mcp': { auth: false }`，避免 `@nuxtjs/better-auth` 的 `server/middleware/route-access.js` 先于业务守卫误拦 `/api/health`、`POST /api/logs/client` 及 API Key 请求；页面路由由 `app/middleware/auth.global.js` 保护，`/login` 设为 `only: 'guest'`。框架公开静态资产（`/_nuxt/**`、`/_fonts/**`、`/_ipx/**`、`/_scripts/assets/**`、`/api/_nuxt_icon/**`、`/favicon.svg`）保持匿名可读；开发态辅助路径（`/__nuxt_devtools__/**`、`/__better-auth-devtools`、`/__nuxt_vite_node__/**`、`/_openapi.json`、`/_scalar`）仅开发态可用（生产构建后两项由 `openapi-prod-guard` 返回 `404`）。
+
+| 入口 | 类型 | 身份来源 | 管理员允许动作 | 匿名 / 越权预期 | 定时服务主体 | 落地票 |
 |---|---|---|---|---|---|---|
-| `POST /api/auth/sign-in/email` | Better Auth | 公开（邮箱+密码） | 登录签发 `business.auth_session` Cookie | 允许提交凭据；错误密码/非 admin/封禁账号拒绝，不泄露账号存在性 | 禁止 | `#948` |
-| `POST /api/auth/sign-up/email` | Better Auth | 关闭 | 禁止（`disableSignUp: true`） | 拒绝 `403` / `404` | 禁止 | `#948` |
+| `POST /api/auth/sign-in/email` | Better Auth | 公开（邮箱+密码） | 登录前经 `databaseHooks.session.create.before` 校验 `role='admin' && !banned`，通过后写入 `business.auth_session`（走独立 `usePostgresAuthDb()`，只读部署可登录） | 允许提交凭据；错密/非 admin/封禁拒绝，不签发会话且不泄露账号存在性 | 禁止 | `#948` |
+| `POST /api/auth/sign-up/email` | Better Auth | **已关闭** | 禁止（`disableSignUp: true` + `disabledPaths` + `databaseHooks.user.create.before`） | 返回 `404` | 禁止 | `#948` |
 | `GET /api/auth/get-session` | Better Auth | Session Cookie | 返回当前管理员会话与基本资料（无密码/密钥） | 返回 `null`（`200`） | 禁止 | `#948` |
-| `POST /api/auth/sign-out` | Better Auth | Session Cookie（需同源） | 删除数据库会话并清除 Cookie | 幂等清除/无副作用 | 禁止 | `#948` |
-| `POST /api/auth/revoke-session` / `revoke-sessions` | Better Auth | 管理员 Session（需同源） | 立即删除指定或全部会话 | 拒绝 `401` | 禁止 | `#948` |
-| `/api/auth/api-key/**` | `@better-auth/api-key` | 管理员 Session（需同源） | 创建（明文仅返回一次）、列表（仅前缀/元数据）、撤销管理员 API Key | 拒绝 `401` | 禁止 | `#948` |
-| `/api/auth/admin/**` | Better Auth `admin()` | 管理员 Session（`role="admin"`） | 仅管理员可管理账号状态与会话撤销 | 拒绝 `401`/`403` | 禁止 | `#948` |
-| `GET /login` | Vue 页面 | 访客专属（`only: "guest"`） | 已登录自动跳转校验后的本地 `?redirect=` 或 `/` | 允许展示登录页，不含任何业务数据 | 不适用 | `#949` |
-| 全部 24 个现有 Vue 页面（见下表） | Vue 页面（SPA/可选 SSR） | 管理员 Session | 正常进入页面；401 自动清理缓存并带 `?redirect=` 跳 `/login` | 重定向 `/login?redirect=<localPath>`；匿名 HTML/SSR 不含敏感业务数据 | 不适用 | `#949` |
+| `POST /api/auth/sign-out` | Better Auth | Session Cookie（需同源） | 删除 `business.auth_session` 行并清除 Cookie（只读部署可用） | 幂等清除/无副作用 | 禁止 | `#948` |
+| `POST /api/auth/change-password` | Better Auth | 管理员 Session（需同源） | 修改密码并同步撤销其余会话 | 匿名 `401` | 禁止 | `#948` |
+| `POST /api/auth/revoke-session` / `revoke-sessions` | Better Auth | 管理员 Session（需同源） | 立即删除指定或全部会话 | 匿名 `401` | 禁止 | `#948` |
+| `GET /api/auth/ok` | Better Auth | 公开 | 认证模块健康探活 | 允许 `200`（无业务/账号信息） | 不适用 | `#948` |
+| `/api/auth/api-key/**` | `@better-auth/api-key` | **已关闭**（`disabledPaths`） | 原始插件 HTTP 路由关闭（防止浏览器直传 `permissions` 或调用 `update`） | 返回 `404` | 禁止 | `#948` |
+| `/api/auth/admin/**` | *(未启用 `admin()` 插件)* | **不存在** | 单管理员方案不启用 `admin()` 插件，账号禁用/恢复走运维 CLI `scripts/admin-auth.mjs` | 返回 `404` | 禁止 | `#948` |
+| `GET /api/settings/api-keys` | 受控业务管理端点 | **仅管理员浏览器 Session** | 查看已签发 API Key 列表（仅 `id`/`name`/`start`/`prefix`/权限预设/`expiresAt`/`lastRequest`/`enabled`，无明文） | 匿名 `401`；API Key 拒绝 `403` | 禁止 | `#948` |
+| `POST /api/settings/api-keys` | 受控业务管理端点 | **仅管理员浏览器 Session（需同源 CSRF）** | 按服务端预设（`mcp_readonly`/`mcp_ingestion`/`rest_readonly`/`rest_automation`/`ops_logs_read`）调用 `auth.api.createApiKey()` 签发；明文仅返回一次（`Cache-Control: no-store`） | 匿名 `401`；API Key 拒绝 `403` | 禁止 | `#948` |
+| `DELETE /api/settings/api-keys/:id` | 受控业务管理端点 | **仅管理员浏览器 Session（需同源 CSRF）** | 即时撤销指定 API Key，下一次请求立即 `401` | 匿名 `401`；API Key 拒绝 `403` | 禁止 | `#948` |
+| `GET /login` | Vue 页面 | 访客专属（`only: "guest"`） | 已登录自动跳转经 `sanitizeLocalRedirect` 校验的本地 `?redirect=` 或 `/` | 允许展示登录页，不含任何业务数据 | 不适用 | `#949` |
+| 全部 24 个现有 Vue 页面（见下表） | Vue 页面（当前 `ssr: false` SPA；兼顾按需 SSR） | 管理员 Session（`role='admin', banned=false`） | 正常进入页面；只读部署（`writable=false`）保留读并禁用写；`403` 保留已有数据行内报错；`401` 清敏感缓存并带 `?redirect=` 跳 `/login` | 重定向 `/login?redirect=<localPath>`，不发业务 API；若开启 SSR 须服务端 `302` 且匿名 HTML/Payload 零业务字段 | 不适用 | `#949` |
 
 ### 现有 24 个 Vue 页面清单（全部纳入管理员会话保护）
 
@@ -59,39 +66,39 @@
 
 ### 2.1 MCP 传输与协议方法（`/mcp`）
 
-| MCP 方法 / 入口 | 身份来源 | 管理员允许动作 | 匿名 / 失效 / 撤销 / 错 Scope 预期 | 定时服务主体 |
+| MCP 方法 / 入口 | 身份来源 | 管理员允许动作 | 匿名 / 失效 / 撤销 / 错面或越权 / 限流预期 | 定时服务主体 |
 |---|---|---|---|---|
-| `initialize` / `notifications/initialized` | `mcp` scope 管理员 API Key（`Authorization: Bearer` / `X-API-Key`）或管理员 Session | 完成协议握手并绑定服务端 `authPrincipal` | HTTP `401`（`WWW-Authenticate: Bearer realm="mcp"`, `Cache-Control: no-store`） | 禁止 |
-| `tools/list`（首页及任意 `cursor` 分页） | 同上（**每页重验**） | 返回已授权工具目录与稳定分页游标 | HTTP `401`；撤销后即使持有旧 `cursor` 亦立即拒绝 | 禁止 |
-| `tools/call`（单条与 JSON-RPC 批量） | 同上（**执行期复核**） | 校验工具存在性与权限，注入服务端 `authPrincipal` 执行（与 REST 等价接口结论一致）；客户端 `actor` 不可冒充 | HTTP `401`（未认证/撤销）或 `403`（越权）；仅知工具名不可绕过 | 禁止 |
-| `resources/list` / `resources/templates/list` | 同上（**每页重验**） | 返回已授权资源列表（当前注册数 0，规则对未来资源统一生效） | HTTP `401` | 禁止 |
-| `resources/read` | 同上（**执行期按 URI 复核**） | 按目标资源对应业务权限读取 | HTTP `401` / `403`；仅知资源 URI 不能取得额外权限 | 禁止 |
-| `prompts/list` / `prompts/get` | 同上 | 返回或读取已授权提示模板 | HTTP `401` | 禁止 |
+| `initialize` / `notifications/initialized` | 含 `surface:mcp` 的管理员 API Key（`Authorization: Bearer` / `X-API-Key`）或管理员 Session | 完成协议握手并绑定服务端 `authPrincipal` | 无效/撤销/封禁 → HTTP `401`（`WWW-Authenticate: Bearer realm="mcp"`, `Cache-Control: no-store`）；双 Key 头冲突 → `400`；仅 `rest` 面有效 Key → HTTP `403`；超 600 req/min → HTTP `429` | 禁止 |
+| `tools/list`（首页及任意 `nextCursor` 分页） | 同上（**每页使用同一凭证重验**） | 按当前主体实际动作权限过滤目录（与 `x-mcp-tools` 取交集）并返回稳定分页游标；验收逐页汇总全部工具名 | 撤销/封禁后持旧 `cursor` 立即 `401`；降权后旧 `cursor` 下一页不再返回已失权工具 | 禁止 |
+| `tools/call`（单条与 JSON-RPC 批量数组） | 同上（**逐条执行期复核**） | 批量数组中每条子请求独立校验工具动作权限（与 REST 等价接口同判）；在预检/`planHash` 前按 ADR §2.1 注入可信 `actor`；工具返回的文件/导出链接回读同步受实时鉴权约束 | 未认证/撤销 → `401`；有效主体缺动作权限（如只读 Key 调写工具、`mcp_ingestion` 调 `clear_runtime_logs`）→ `403`；仅知工具名不可绕过 | 禁止 |
+| `resources/list` / `resources/templates/list` | 同上（**每页重验**） | 返回已授权资源/模板列表（生产当前 0 注册；`#951` 须以测试隔离 Resource/Template Fixture 验收列表与分页授权） | `401` / `403` | 禁止 |
+| `resources/read` | 同上（**执行期按 URI 复核**） | 按目标资源 URI 对应业务权限读取（`#951` 以隔离 Fixture 验收未授权 URI 拒绝） | `401` / `403`；仅知资源 URI 不能取得额外权限 | 禁止 |
+| `prompts/list` / `prompts/get` | 同上 | 返回或读取已授权提示模板 | `401` / `403` | 禁止 |
 
 ### 2.2 已注册 78 个 MCP 工具逐项清单
 
-> 全部 78 个工具在批次二统一收敛至**管理员主体（`mcp` scope API Key 或管理员 Session）**；此前 41 个匿名可读工具不再对匿名开放，37 个旧 `NUXT_MCP_TOKEN` 工具切换为新管理员主体（过渡期仅在显式 `NUXT_AUTH_LEGACY_TOKEN_FALLBACK=1` 时临时接受旧 token 并打 `warn`）。
+> 全部 78 个工具在批次二**一次切换**（无旧 token 过渡回退）收敛至**管理员主体（含 `surface:mcp` 及对应动作权限的 API Key，或管理员 Session）**。未认证/已撤销/封禁返回 HTTP `401`，有效但缺动作或错面凭证返回 HTTP `403`，超限流返回 `429`。写入工具按 ADR §2.1 在预检/`planHash` 前由服务端注入兼容格式的 `actor`；高敏日志管理工具（`clear_runtime_logs`、`set_runtime_log_policy`）需显式 `logs:admin`（默认 `mcp_ingestion` 预设**不授予**）。
 
-| 所属模块 | 工具名 | 现状门禁 | 性质 (`readOnly` / `destructive`) | 目标授权主体与执行期规则 | 匿名 / 撤销预期 | 落地票 |
+| 所属模块 | 工具名 | 现状门禁 | 性质 (`readOnly` / `destructive`) | 目标授权主体与所需动作权限 | 匿名 / 越权预期 | 落地票 |
 |---|---|---|---|---|---|---|
-| `core` | `clear_runtime_logs` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 / #953 |
-| `core` | `delete_ocr_result` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `get_file` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `get_file_maintenance` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `get_file_physical_intent` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `get_ocr_result` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `get_runtime_log` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 / #953 |
-| `core` | `get_runtime_log_policy` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 / #953 |
-| `core` | `list_files` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `list_page_images` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `core` | `list_runtime_logs` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 / #953 |
-| `core` | `quarantine_file` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `recover_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `remove_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `restore_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `save_ocr_result` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
-| `core` | `set_runtime_log_policy` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 / #953 |
-| `core` | `update_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
+| `core` | `clear_runtime_logs` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员 Session 或显式 `mcp` + `logs:admin` 运维 Key（默认 `mcp_ingestion` 无权）；服务端记审计 `actor` | 匿名 `401` / 缺 `logs:admin` `403` | #951 / #953 |
+| `core` | `delete_ocr_result` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `get_file` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；与等价 REST 查询同判，返回下载链接须同凭据复验 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `get_file_maintenance` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `get_file_physical_intent` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `get_ocr_result` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `get_runtime_log` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` + `logs:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 / #953 |
+| `core` | `get_runtime_log_policy` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` + `logs:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 / #953 |
+| `core` | `list_files` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `list_page_images` | 现状匿名公开 | 只读 | 管理员（`mcp` + `files:read`）；返回页图 URL 回读须受实时鉴权 | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `list_runtime_logs` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` + `logs:read`）；与等价 REST 查询同判 | 匿名 `401` / 缺权 `403` | #951 / #953 |
+| `core` | `quarantine_file` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `recover_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `remove_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `restore_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `save_ocr_result` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
+| `core` | `set_runtime_log_policy` | 旧 `NUXT_MCP_TOKEN` | 写入 / 破坏性 | 管理员 Session 或显式 `mcp` + `logs:admin` 运维 Key（默认 `mcp_ingestion` 无权）；服务端记审计 `actor` | 匿名 `401` / 缺 `logs:admin` `403` | #951 / #953 |
+| `core` | `update_file` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` + `files:write`）；执行期复核权限，服务端覆盖 `actor` | 匿名 `401` / 缺权 `403` | #951 |
 | `sme-roster` | `commit_enterprise_fact` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
 | `sme-roster` | `commit_event_corrections` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
 | `sme-roster` | `commit_file_parse_result` | 旧 `NUXT_MCP_TOKEN` | 写入 | 管理员（`mcp` scope）；执行期复核权限，服务端覆盖 `actor` | HTTP `401` | #951 |
@@ -111,14 +118,14 @@
 | `sme-roster` | `get_event_correction_audit` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_file_parse_history` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_file_parse_result` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `sme-roster` | `get_official_event` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
+| `sme-roster` | `get_official_event` | 参数分支不同：默认视图现状公开；`official=latest` 需旧 `NUXT_MCP_TOKEN`（`get_official_event.ts:10-15`） | 只读 | 管理员（`mcp` + `business:read`）；默认视图与 `official=latest` 均须认证，保留既有脱敏/分页与 `maxBytes` 边界 | 匿名 `401` / 缺权 `403` | #951 |
 | `sme-roster` | `get_platform_batch` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_platform_batch_item` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_platform_business_process` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_platform_capabilities` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_platform_declaration` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_platform_recognized_record` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
-| `sme-roster` | `get_roster_evidence` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
+| `sme-roster` | `get_roster_evidence` | 参数分支不同：默认视图现状公开；`official=latest\|history` 需旧 `NUXT_MCP_TOKEN`（`get_roster_evidence.ts:10-15`） | 只读 | 管理员（`mcp` + `business:read`）；默认视图与 `official=*` 均须认证，保留既有脱敏/分页与 `maxBytes` 边界 | 匿名 `401` / 缺权 `403` | #951 |
 | `sme-roster` | `get_roster_evidence_audit` | 现状匿名公开 | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_roster_evidence_correction_batch` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
 | `sme-roster` | `get_roster_import_receipt` | 旧 `NUXT_MCP_TOKEN` | 只读 | 管理员（`mcp` scope）；与等价 REST 查询同判 | HTTP `401` | #951 |
@@ -155,18 +162,22 @@
 
 ## 3. 后台任务与定时任务执行矩阵（`#952`）
 
-| 任务种类 (`kind`) | 所属模块 | 计划声明 (`schedule`) | 手动提交归属 | 定时自动触发归属 | 取消/重试/产物下载权限 |
-|---|---|---|---|---|---|
-| `render-pages` | `core` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止**（未声明 `schedule`） | 仅管理员实时校验 |
-| `ocr` | `core` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止** | 仅管理员实时校验；执行期服务端读取 `core.ocrToken` |
-| `difference-snapshot` | `sme-roster` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止** | 仅管理员实时校验；执行期服务端读取 `sme-roster.miitCookie` |
-| `platform-query-batch` | `sme-roster` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止** | 仅管理员实时校验 |
-| `current-roster-export` | `sme-roster` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止** | 仅管理员实时校验；`GET /api/job-artifacts/:id` 撤权即拒 |
-| `roster_export_cleanup` | `sme-roster` | `0 * * * *`（每小时整点） | 手动重试记 `admin:<userId>` + `retry_of_job_id` | `service` / `scheduler:roster_export_cleanup` / `nitro_schedule` | 仅管理员查看/重试；服务主体不可代管理员操作 |
-| `lead-list-version-export` | `lead-lists` | 无 | `admin:<userId>`（`session`/`api_key`） | **禁止** | 仅管理员实时校验；`GET /api/lead-lists/exports/:jobId/download` 撤权即拒 |
-| *第三批预留：旧库同步任务* | *第三批模块* | *待第三批声明* | 手动重跑记管理员 + `retry_of_job_id` | `service` / `scheduler:<syncKind>` / `nitro_schedule` | 本批不连接旧库；仅固化服务主体契约与隔离演练 |
+> 通用 HTTP 提交（`POST /api/jobs` 等）禁止 `clientRequestId` 以 `schedule:` 开头（返回 `400`），保留 `schedule:` 命名空间专供 `dispatchScheduledJob()`；`server/scheduling/scheduled-jobs.ts` 的 `lastScheduledRun` 改为按 `initiated_by_type='service' AND initiated_via='nitro_schedule'` 筛选。任务取消保留原 `initiated_by_*` 不变并在 `runtime_logs.log_events` 另记取消操作者。只读部署（`NUXT_DB_READONLY=1`）保留 `access.authorized`/`access.writable` 双判据：已授权管理员可查状态与下载已有产物，提交/取消/重试与定时触发停用。
+
+| 任务种类 (`kind`) | 所属模块 | 计划声明 (`schedule`) | 手动提交 / `stageJob` 归属 | 定时自动触发归属 | Runner 实际执行主体 (`ctx.executionPrincipal`) | 取消 / 重试 / 产物下载权限 |
+|---|---|---|---|---|---|---|
+| `render-pages` | `core` | 无 | `admin` / `<userId>` / `session\|api_key` | **禁止**（未声明 `schedule`） | `worker:render-pages`（携带 `initiatedBy`；领前复核账号未封禁） | 仅管理员实时校验（`jobs:read`/`jobs:write`）；不支持 `taskCenter.retry`（`409`） |
+| `ocr` | `core` | 无 | `admin` / `<userId>` / `session\|api_key` | **禁止** | `worker:ocr`（携带 `initiatedBy`；执行期服务端内部读 `core.ocrToken`） | 仅管理员实时校验；不支持 `taskCenter.retry`（`409`） |
+| `difference-snapshot` | `sme-roster` | 无 | `admin` / `<userId>` / `session\|api_key` | **禁止** | `worker:difference-snapshot`（携带 `initiatedBy`；执行期服务端内部读 `sme-roster.miitCookie`） | 仅管理员实时校验；不支持 `taskCenter.retry`（`409`） |
+| `platform-query-batch` | `sme-roster` | 无 | `admin` / `<userId>` / `session\|api_key`；**支持 `taskCenter.retry`**（`platform-batch-query-postgres.ts:153`），重试新行写 `retry_of_job_id` | **禁止** | `worker:platform-query-batch`（携带 `initiatedBy`；领前复核账号未封禁） | 仅管理员实时校验；**`#952` 用本种类验收 `retry_of_job_id` 关联** |
+| `current-roster-export` | `sme-roster` | 无 | `admin` / `<userId>` / `session\|api_key` | **禁止** | `worker:current-roster-export`（携带 `initiatedBy`） | 仅管理员实时校验；`GET /api/job-artifacts/:id` 撤权即拒且 `private, no-store` |
+| `roster_export_cleanup` | `sme-roster` | `0 * * * *`（每小时整点） | 如手动经 `POST /api/jobs` 提交（须非 `schedule:` 键）记 `admin`；**保持不支持 `taskCenter.retry`（`task-center-postgres.ts:113-116` 返回 `409`）** | `service` / `scheduler:roster_export_cleanup` / `nitro_schedule` | 定时触发为 `scheduler:roster_export_cleanup`（领前二次确认 `schedule` 声明）；手动触发为 `worker:roster_export_cleanup` | 仅管理员查看/取消；服务主体不可代管理员办理 |
+| `lead-list-version-export` | `lead-lists` | 无 | `admin` / `<userId>` / `session\|api_key` | **禁止** | `worker:lead-list-version-export`（携带 `initiatedBy`） | 仅管理员实时校验；`GET /api/lead-lists/exports/:jobId/download` 撤权即拒且 `private, no-store` |
+| *第三批预留：旧库同步任务* | *第三批模块* | *待第三批声明* | 手动重跑记管理员 + `retry_of_job_id`（若实现 `retry`） | `service` / `scheduler:<syncKind>` / `nitro_schedule` | `scheduler:<syncKind>` | 本批不连接旧库；仅固化服务主体契约与隔离演练 |
 
 ## 4. 全部 171 个服务端 HTTP 路由与中间件矩阵（`#950` / `#952` / `#953`）
+
+> **统一动作级授权与状态码口径**：除明确标注公开或仅限浏览器会话的高敏路由外，全部业务只读/写入接口分别映射 `rest` + `business:read`/`business:write`、文件/PDF/tus 映射 `rest` + `files:read`/`files:write`、任务/SSE/产物映射 `rest` + `jobs:read`/`jobs:write`、日志映射 `rest` + `logs:read`/`logs:admin`。未认证/已撤销/封禁统一返回 `401`；有效凭证但缺动作权限或错面统一返回 `403`（不触发登出）；双 API Key 头冲突返回 `400`；API Key 超限流返回 `429`；`NUXT_DB_READONLY=1` 只读部署下已授权只读查询与既有文件/产物下载正常返回 `200`，一切写入返回只读拒绝。业务写入接口在预检/`planHash`/`requestHash` 计算前由服务端按 ADR §2.1 注入兼容格式的 `actor`，保留既有业务状态/版本/预检前置条件。
 
 ### 4.1 `root`（2 项）
 
@@ -189,11 +200,11 @@
 | `POST` | `/api/core/enterprises` | `requireApiToken` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务写入/预检/提交；服务端覆写操作人，拒绝客户端伪造 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | Session 写必需 | #950 |
 | `POST` | `/api/core/enterprises/match-candidates` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务写入/预检/提交；服务端覆写操作人，拒绝客户端伪造 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | Session 写必需 | #950 |
 | `GET` | `/api/file-library` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 |
-| `GET` | `/api/files/:path*` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
-| `HEAD` | `/api/files/:path*` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
-| `DELETE` | `/api/files/:id` | `requireApiToken` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人 | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | Session 写必需 | #950 / #952 |
-| `GET` | `/api/files/:id` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
-| `HEAD` | `/api/files/:id` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
+| `GET` | `/api/files/:path*` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `files:read` API Key | 先鉴权后读盘，覆盖条件请求（`If-None-Match`/`If-Modified-Since`）与 `Range` 分段下载（`private, no-store`）；只读部署可读 | 匿名/撤销 `401`，缺权 `403`（不泄露存在性） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
+| `HEAD` | `/api/files/:path*` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `files:read` API Key | 先鉴权后探测元数据，覆盖条件头（`private, no-store`）；只读部署可读 | 匿名/撤销 `401`，缺权 `403`（不泄露存在性） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
+| `DELETE` | `/api/files/:id` | `requireApiToken` | 管理员 Session（写需 CSRF）或 `rest` + `files:write` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人；只读部署拒绝 | 匿名 `401`，缺权 `403` | 禁止调用 HTTP | Session 写必需 | #950 / #952 |
+| `GET` | `/api/files/:id` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `files:read` API Key | 先鉴权后读盘，覆盖条件请求与 `Range` 分段下载（`private, no-store`）；只读部署可读 | 匿名/撤销 `401`，缺权 `403`（不泄露存在性） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
+| `HEAD` | `/api/files/:id` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `files:read` API Key | 先鉴权后探测元数据，覆盖条件头（`private, no-store`）；只读部署可读 | 匿名/撤销 `401`，缺权 `403`（不泄露存在性） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
 | `PATCH` | `/api/files/:id` | `requireApiToken` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人 | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | Session 写必需 | #950 / #952 |
 | `GET` | `/api/files/:id/maintenance` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
 | `DELETE` | `/api/files/:id/ocr-pages/:page` | `ocr-page-http-106` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人 | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | Session 写必需 | #950 / #952 |
@@ -204,35 +215,35 @@
 | `POST` | `/api/files/:id/restore` | `requireApiToken` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人 | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | Session 写必需 | #950 / #952 |
 | `GET` | `/api/files` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件列表/元数据/字节下载/导出（`private, no-store`） | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | 不需要（只读） | #950 |
 | `POST` | `/api/files/register` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许文件登记/维护/恢复/删除/OCR 页写回并由服务端归属操作人 | 拒绝 `401`（无匿名文件/导出泄露） | 禁止调用 HTTP | Session 写必需 | #950 |
-| `DELETE` | `/api/jobs/:id` | `requireApiToken`, `requireJobsWritable` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许提交/取消/重试，服务端绑定 `initiated_by_type="admin"` | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | Session 写必需 | #952 |
-| `GET` | `/api/jobs/:id` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `GET` | `/api/jobs` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `POST` | `/api/jobs` | `requireApiToken`, `requireJobsWritable` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许提交/取消/重试，服务端绑定 `initiated_by_type="admin"` | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | Session 写必需 | #952 |
-| `GET` | `/api/jobs/kinds` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `GET` | `/api/logs/:id` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或 `rest` API Key（复用 `dispatchLogAction`） | 允许读取日志列表/详情/策略 | 拒绝 `401`（`log_access_denied`，`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
-| `POST` | `/api/logs/clear` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或 `rest` API Key（复用 `dispatchLogAction`） | 允许修改策略/清理日志并写入审计主体 | 拒绝 `401`（`log_access_denied`，`Cache-Control: no-store`） | 禁止调用 HTTP | Session 写必需 | #953 |
-| `POST` | `/api/logs/client` | `client-log-route(logAccessAllowed)` | 管理员 Session（全登记页）或匿名同源限流（仅 `page="login"`） | 允许上报全部已登记页面的受控分类错误，记 `actor.type="admin"` | 仅允许同源 `page="login"` 且固定安全错误枚举（限流 120/30 rpm），其余 `401` | 禁止调用 HTTP | 强制同源 Origin 校验 | #953 |
-| `GET` | `/api/logs` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或 `rest` API Key（复用 `dispatchLogAction`） | 允许读取日志列表/详情/策略 | 拒绝 `401`（`log_access_denied`，`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
-| `GET` | `/api/logs/policy` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或 `rest` API Key（复用 `dispatchLogAction`） | 允许读取日志列表/详情/策略 | 拒绝 `401`（`log_access_denied`，`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
-| `PATCH` | `/api/logs/policy` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或 `rest` API Key（复用 `dispatchLogAction`） | 允许修改策略/清理日志并写入审计主体 | 拒绝 `401`（`log_access_denied`，`Cache-Control: no-store`） | 禁止调用 HTTP | Session 写必需 | #953 |
+| `DELETE` | `/api/jobs/:id` | `requireApiToken`, `requireJobsWritable` | 管理员 Session（写需 CSRF）或 `rest` + `jobs:write` API Key | 取消任务，保留原 `initiated_by_*` 不变并在日志另记取消操作者；只读部署拒绝 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP | Session 写必需 | #952 |
+| `GET` | `/api/jobs/:id` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `jobs:read` API Key | 查询任务详情（含 `initiated_by_*`/`retry_of_job_id`）；只读部署可读 | 匿名/撤销 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `GET` | `/api/jobs` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `jobs:read` API Key | 查询任务列表；只读部署可读 | 匿名/撤销 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `POST` | `/api/jobs` | `requireApiToken`, `requireJobsWritable` | 管理员 Session（写需 CSRF）或 `rest` + `jobs:write` API Key | 提交任务，绑定 `initiated_by_type="admin"`；**拒绝 `schedule:` 前缀 `clientRequestId`（`400`）**；只读部署拒绝 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP（定时仅走进程内 `dispatchScheduledJob`） | Session 写必需 | #952 |
+| `GET` | `/api/jobs/kinds` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `jobs:read` API Key | 查询已登记任务种类与能力；只读部署可读 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `GET` | `/api/logs/:id` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session 或 `rest` + `logs:read` API Key（复用 `dispatchLogAction`） | 允许读取日志详情（含 `actor` 投影） | 匿名 `401` / 缺权 `403`（`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
+| `POST` | `/api/logs/clear` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或显式 `rest` + `logs:admin` 运维 Key（默认自动化 Key 无权） | 允许清理日志并写入 `source='log'` 审计主体 | 匿名 `401` / 缺 `logs:admin` `403`（`Cache-Control: no-store`） | 禁止调用 HTTP | Session 写必需 | #953 |
+| `POST` | `/api/logs/client` | `client-log-route(logAccessAllowed)` | 管理员 Session（全登记页）或匿名同源限流（**逐条检查数组中全部 1..8 项**均须 `page="login"`） | 已登录允许全部已登记页面分类错误，记 `actor.type="admin"`；保留 4096B 与 120/30 rpm | 匿名仅允许同源且整批全为 `page="login"` + 合法枚举（不含 `library_signal`），混入任意非法项整批返回 `401`（零部分落库） | 禁止调用 HTTP | 强制同源 Origin 校验 | #953 |
+| `GET` | `/api/logs` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session 或 `rest` + `logs:read` API Key（复用 `dispatchLogAction`） | 允许读取日志列表（支持 `source='auth'\|'log'`） | 匿名 `401` / 缺权 `403`（`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
+| `GET` | `/api/logs/policy` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session 或 `rest` + `logs:read` API Key（复用 `dispatchLogAction`） | 允许读取日志采集与保留策略 | 匿名 `401` / 缺权 `403`（`Cache-Control: no-store`） | 禁止调用 HTTP | 不需要（只读） | #953 |
+| `PATCH` | `/api/logs/policy` | `createLoggingRoute(logAccessAllowed)` | 管理员 Session（写需 CSRF）或显式 `rest` + `logs:admin` 运维 Key（默认自动化 Key 无权） | 允许修改日志策略并写入 `source='log'` 审计主体 | 匿名 `401` / 缺 `logs:admin` `403`（`Cache-Control: no-store`） | 禁止调用 HTTP | Session 写必需 | #953 |
 | `DELETE` | `/api/ocr-results` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务写入/预检/提交；服务端覆写操作人，拒绝客户端伪造 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | Session 写必需 | #950 |
 | `GET` | `/api/ocr-results` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务只读查询 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | 不需要（只读） | #950 |
 | `POST` | `/api/ocr-results` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务写入/预检/提交；服务端覆写操作人，拒绝客户端伪造 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | Session 写必需 | #950 |
 | `GET` | `/api/ocr-results/markdown` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务只读查询 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | 不需要（只读） | #950 |
-| `GET` | `/api/pdf-pages` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务只读查询 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | 不需要（只读） | #950 |
-| `POST` | `/api/pdf-pages` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许业务写入/预检/提交；服务端覆写操作人，拒绝客户端伪造 | 拒绝 `401`（移除原 `sameOriginBrowserAccess` 匿名放行） | 禁止调用 HTTP（后台身份不可代管理员办理） | Session 写必需 | #950 |
-| `GET` | `/api/scheduled-tasks` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `POST` | `/api/settings/credentials/:key/reveal` | `credentialsHandler` | 管理员 Session（写/reveal 需 CSRF）或 `rest` API Key | 允许显式查看原值（`no-store`，不落日志正文） | 拒绝 `401`（消除现状 `security: []` 裸露） | 禁止调用 HTTP（任务执行期直接由服务端读库） | Session 写必需 | #950 |
-| `DELETE` | `/api/settings/credentials` | `credentialsHandler` | 管理员 Session（写/reveal 需 CSRF）或 `rest` API Key | 允许更新/清除已登记外部凭据并记审计 | 拒绝 `401`（消除现状 `security: []` 裸露） | 禁止调用 HTTP（任务执行期直接由服务端读库） | Session 写必需 | #950 |
-| `GET` | `/api/settings/credentials` | `credentialsHandler` | 管理员 Session（写/reveal 需 CSRF）或 `rest` API Key | 允许查看遮罩状态 | 拒绝 `401`（消除现状 `security: []` 裸露） | 禁止调用 HTTP（任务执行期直接由服务端读库） | 不需要（只读） | #950 |
-| `PATCH` | `/api/settings/credentials` | `credentialsHandler` | 管理员 Session（写/reveal 需 CSRF）或 `rest` API Key | 允许更新/清除已登记外部凭据并记审计 | 拒绝 `401`（消除现状 `security: []` 裸露） | 禁止调用 HTTP（任务执行期直接由服务端读库） | Session 写必需 | #950 |
-| `GET` | `/api/task-center/:id` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `POST` | `/api/task-center/:id/cancel` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许提交/取消/重试，服务端绑定 `initiated_by_type="admin"` | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | Session 写必需 | #952 |
-| `POST` | `/api/task-center/:id/retry` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许提交/取消/重试，服务端绑定 `initiated_by_type="admin"` | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | Session 写必需 | #952 |
-| `GET` | `/api/task-center/events` | 无（现状公开/内联） | 管理员 Session Cookie（浏览器 EventSource）或 `rest` API Key | 允许建立 SSE 仅刷新信号流（无业务载荷/凭据）；撤权后重连即拒 | 拒绝 `401` | 禁止调用 HTTP | 不需要（只读 GET） | #952 |
-| `GET` | `/api/task-center` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` API Key | 允许查询任务列表/详情/计划状态 | 拒绝 `401`；已撤权凭旧 `jobId`/下载链接仍返回 `401` | 禁止调用 HTTP（定时任务仅走进程内 `dispatchScheduledJob`） | 不需要（只读） | #952 |
-| `MIDDLEWARE` | `openapi-prod-guard` | 无（现状公开/内联） | 无（构建态环境隔离中间件） | 开发态可访问 `/_openapi.json` / `/_scalar`；生产态一律 404 | 生产态 404；开发态按本地开发规则 | 禁止调用 HTTP | 不适用 | #950 |
-| `MIDDLEWARE` | `tus` | `requirePostgresFileWrite` | 管理员 Session Cookie（写方法需同源 CSRF）或 `rest` API Key | 允许 `/api/uploads` 及 `/api/uploads/:id` 分片上传生命周期 | 拒绝 `401`（含 `POST`/`PATCH`/`HEAD`/`DELETE`；`OPTIONS` 仅按白名单来源） | 禁止调用 HTTP | Session 写请求必需 | #950 / #952 |
+| `GET` | `/api/pdf-pages` | 无（现状公开/内联，`pdf-pages.get.ts:99-129` 已设 `private, no-store`） | 管理员 Session 或 `rest` + `files:read` API Key | 不带 `page` 返回 JSON 现状；带 `page` 返回 `image/png` 字节流（`Cache-Control: private, no-store`）；补入两分支撤权与缓存头验收 | 匿名/撤销 `401` / 缺权 `403`（PNG 与 JSON 分支均拒） | 禁止调用 HTTP | 不需要（只读） | #950 / #952 |
+| `POST` | `/api/pdf-pages` | 无（现状公开/内联） | 管理员 Session（写需 CSRF）或 `rest` + `files:write` API Key | 允许触发单份 PDF 渲染；只读部署拒绝 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP | Session 写必需 | #950 |
+| `GET` | `/api/scheduled-tasks` | 无（现状公开/内联） | 管理员 Session 或 `rest` + `jobs:read` API Key | 允许查询定时任务清单与上次受信任定时运行记录（`initiated_by_type='service'`）；只读部署可读 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `POST` | `/api/settings/credentials/:key/reveal` | `credentialsHandler` | **仅管理员浏览器 Session（需同源 CSRF）** | 允许管理员显式查看外部凭据原值（`Cache-Control: no-store`，不落日志正文，写 `source='auth'` 审计） | 匿名 `401`；**API Key 拒绝 `403`**（消除现状 `security: []` 裸露） | 禁止调用 HTTP（任务执行期服务端内部直读） | Session 写必需 | #950 |
+| `DELETE` | `/api/settings/credentials` | `credentialsHandler` | **仅管理员浏览器 Session（需同源 CSRF）** | 允许清除已登记外部凭据并记 `source='auth'` 审计 | 匿名 `401`；**API Key 拒绝 `403`** | 禁止调用 HTTP | Session 写必需 | #950 |
+| `GET` | `/api/settings/credentials` | `credentialsHandler` | **仅管理员浏览器 Session** | 允许查看外部凭据遮罩状态 | 匿名 `401`；**API Key 拒绝 `403`** | 禁止调用 HTTP | 不需要（只读） | #950 |
+| `PATCH` | `/api/settings/credentials` | `credentialsHandler` | **仅管理员浏览器 Session（需同源 CSRF）** | 允许更新已登记外部凭据并记 `source='auth'` 审计 | 匿名 `401`；**API Key 拒绝 `403`** | 禁止调用 HTTP | Session 写必需 | #950 |
+| `GET` | `/api/task-center/:id` | `taskCenter.createRoute` | 管理员 Session 或 `rest` + `jobs:read` API Key | 查询任务详情，保留 `access.authorized`/`access.writable` 双判据；只读部署可读与下载已有产物 | 匿名/撤销 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `POST` | `/api/task-center/:id/cancel` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` + `jobs:write` API Key | 取消任务，保留原 `initiated_by_*` 并在日志另记取消操作者；只读部署拒绝 | 匿名 `401` / 缺权 `403` | 禁止调用 HTTP | Session 写必需 | #952 |
+| `POST` | `/api/task-center/:id/retry` | `taskCenter.createRoute` | 管理员 Session（写需 CSRF）或 `rest` + `jobs:write` API Key | 仅对实现 `taskCenter.retry` 的种类（当前 `platform-query-batch`）创建新任务并写 `retry_of_job_id`；`roster_export_cleanup` 等继续返回 `409`；只读部署拒绝 | 匿名 `401` / 缺权 `403` / 不支持种类 `409` | 禁止调用 HTTP | Session 写必需 | #952 |
+| `GET` | `/api/task-center/events` | 无（现状公开/内联） | 管理员 Session Cookie 或 `rest` + `jobs:read` API Key | 建立 SSE 刷新信号流（无业务载荷/凭据）；**建连与断线重连均实时校验**，撤权后重连与补读快照立即 `401` | 匿名/撤销 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读 GET） | #952 |
+| `GET` | `/api/task-center` | `taskCenter.createRoute` | 管理员 Session 或 `rest` + `jobs:read` API Key | 查询任务列表，保留 `access.authorized`/`access.writable` 双判据；只读部署可读 | 匿名/撤销 `401` / 缺权 `403` | 禁止调用 HTTP | 不需要（只读） | #952 |
+| `MIDDLEWARE` | `openapi-prod-guard` | 无（现状公开/内联） | 无（构建态环境隔离中间件） | 开发态可访问 `/_openapi.json` / `/_scalar`；生产态一律 `404` | 生产态 `404`；开发态按本地开发规则 | 禁止调用 HTTP | 不适用 | #950 |
+| `MIDDLEWARE` | `tus` | `requirePostgresFileWrite` | 管理员 Session Cookie（写需同源 CSRF）或 `rest` + `files:write` API Key | 覆盖 `/api/uploads` 及 `/api/uploads/:id` 完整分片生命周期（`POST`/`PATCH`/`HEAD`/`DELETE`）；只读部署拒绝 | 匿名/撤销 `401` / 缺权 `403`；`OPTIONS` 仅按白名单来源且不泄露上传元数据 | 禁止调用 HTTP | Session 写请求必需 | #950 / #952 |
 
 ### 4.3 `economic-indicators`（8 项）
 
