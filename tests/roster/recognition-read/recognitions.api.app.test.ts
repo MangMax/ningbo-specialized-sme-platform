@@ -103,7 +103,7 @@ function request(path: string, query: Record<string, string | string[]> = {}) {
   for (const [key, values] of Object.entries(query)) {
     for (const value of Array.isArray(values) ? values : [values]) params.append(key, value)
   }
-  return fetch(app.url('/api/roster/' + path + '?' + params), { signal: AbortSignal.timeout(10000) })
+  return app.request('/api/roster/' + path + '?' + params, { signal: AbortSignal.timeout(10000) })
 }
 
 async function readJson<T>(path: string, query?: Record<string, string | string[]>) {

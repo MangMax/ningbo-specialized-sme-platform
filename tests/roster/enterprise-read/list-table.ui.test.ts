@@ -15,6 +15,7 @@ it('配置列后按可见列调整表格最小宽度', async () => {
   })
   mounted.push(wrapper)
   const scroll = wrapper.get<HTMLElement>('[data-testid="enterprise-table-scroll"]').element
+  expect(wrapper.get('table').classes()).toContain('min-w-(--ledger-min-width)')
   expect(scroll.style.getPropertyValue('--ledger-min-width')).toBe('612px')
   await wrapper.setProps({ columns: ['name', 'district'] })
   expect(wrapper.findAll('col')).toHaveLength(2)
