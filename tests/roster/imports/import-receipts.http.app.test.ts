@@ -2,9 +2,11 @@ import { listAllMcpTools } from '../../support/mcp-tools'
 import { createRosterImportClient, type RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
 import { reviewPostgresFixtureRows } from './fixtures/reviewed-announcement-postgres'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
-import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
+import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from '../../support/owned-process.mjs'
+import { registerFixtureAdmin, SYNTHETIC_ADMIN_EMAIL } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { tmpdir } from 'node:os'
@@ -95,7 +97,7 @@ async function startService(configured = true) {
       ...postgres!.env, NUXT_DB_READONLY: '0',
       NUXT_BUILD_DIR: join(dir, configured ? 'nuxt-build' : 'nuxt-unconfigured'),
       NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'),
-      NUXT_API_TOKEN: configured ? apiToken : '', NUXT_MCP_TOKEN: configured ? mcpToken : '',
+      NUXT_MCP_TOKEN: configured ? mcpToken : '',
       NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'),
     },
   })
@@ -108,6 +110,7 @@ async function startService(configured = true) {
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url })
+  await registerFixtureAdmin(pool, apiToken)
   db = drizzle({ client: pool })
   await seedReceiptFixture()
   await readDevelopmentDiscovery()
@@ -367,7 +370,8 @@ describe('import receipts through real HTTP and MCP on isolated PostgreSQL', () 
     const tools = (await listTools(mcpToken)).tools
     expect(tools.map((tool: {name: string}) => tool.name)).not.toContain('get_roster_import_request')
     for (const name of names) expect(tools.find((tool: any) => tool.name === name)).toMatchObject({ annotations: { readOnlyHint: true, destructiveHint: false } })
-    expect((await fetch(api(`?batchId=${legacy.id}`), { headers: { 'x-api-token': apiToken } })).status).toBe(200)
+    expect((await fetch(api(`?batchId=${legacy.id}`), { headers: { 'x-api-key': apiToken } })).status).toBe(200)
+    expect((await fetch(api(`?batchId=${legacy.id}`), { headers: { 'x-api-token': apiToken } })).status).toBe(401)
   })
   it('rejects invalid selectors and unbounded pagination on both public transports', async () => {
     for (const query of ['', '?batchId=0', '?batchId=1.5', '?batchId=1e2', '?batchId=1&batchId=2', '?idempotencyKey=', `?batchId=${legacy.id}&idempotencyKey=x`, `?batchId=${legacy.id}&includeRaw=true`]) expect((await get(query)).status).toBe(400)
@@ -414,10 +418,19 @@ describe('import receipts through real HTTP and MCP on isolated PostgreSQL', () 
     expect(Buffer.byteLength(itemAfter)).toBeLessThan(16384)
     expect(value(await rpc('list_roster_import_items', { batchId: committed.batchId, page: 3, pageSize: 50 }))).toEqual(JSON.parse(itemAfter))
   }, 30_000)
-  it('disables protected reads when credentials are unconfigured', async () => {
+  it('revokes access for the selected REST key and rejects unconfigured MCP credentials', async () => {
     await service.stop()
     await startService(false)
-    expect((await get(`?batchId=${legacy.id}`)).status).toBe(401)
+    const adminCommand = (...args: string[]) => execFileSync(process.execPath, ['scripts/admin-auth.mjs', ...args], {
+      cwd: resolve(import.meta.dirname, '../../..'), encoding: 'utf8',
+      env: withTestAuthSecret(process.env, { ...postgres!.env, NUXT_POSTGRES_AUTH_URL: postgres!.url, NUXT_PUBLIC_SITE_URL: service.baseUrl }),
+    })
+    const { id, key } = JSON.parse(adminCommand('create-api-key', '--email', SYNTHETIC_ADMIN_EMAIL, '--name', 'receipt reader', '--preset', 'rest_readonly'))
+    const path = `?batchId=${legacy.id}`
+    expect((await get(path, key)).status).toBe(200)
+    adminCommand('revoke-api-key', '--id', id)
+    expect((await get(path, key)).status).toBe(401)
+    expect((await get(path)).status).toBe(200)
     expect((await rpc('get_roster_import_receipt', { batchId: legacy.id })).status).toBe(401)
     expect((await listTools(null)).tools.map((tool: any) => tool.name)).not.toContain('get_roster_import_receipt')
   }, 90000)
