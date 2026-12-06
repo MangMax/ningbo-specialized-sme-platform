@@ -91,7 +91,7 @@ describe('PostgreSQL first recognition and ledger years', () => {
         `, [holder!.pid])
         return rows[0]?.waiting
       }).toBe(true)
-      const other = await fetch(app.url('/api/jobs/kinds'), { signal: AbortSignal.timeout(1000) })
+      const other = await app.request('/api/jobs/kinds', { signal: AbortSignal.timeout(1000) })
       expect(other.status).toBe(200)
     } finally {
       try { await lock.query('ROLLBACK') } finally { lock.release() }
