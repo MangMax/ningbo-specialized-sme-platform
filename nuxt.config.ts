@@ -51,6 +51,7 @@ export default defineNuxtConfig({
     // MCP tool definitions are discovered in the installed layers. The
     // protocol entry applies the token policy to each request.
     '@nuxtjs/mcp-toolkit',
+    '@nuxtjs/better-auth',
     'evlog/nuxt',
     '@nuxt/icon',
   ],
@@ -159,6 +160,9 @@ export default defineNuxtConfig({
         const endpoint = nitro.options.handlers.find(handler => handler.route === '/mcp' && !handler.middleware)
         if (!endpoint) throw new Error('MCP Toolkit did not register /mcp')
         endpoint.handler = fileURLToPath(new URL('./server/roster-mcp-http.ts', import.meta.url))
+        const authEndpoint = nitro.options.handlers.find(handler => handler.route === '/api/auth/**' && !handler.middleware)
+        if (!authEndpoint) throw new Error('@nuxtjs/better-auth did not register /api/auth/**')
+        authEndpoint.handler = fileURLToPath(new URL('./server/auth-http.ts', import.meta.url))
       }
       if (nitro.options.dev) {
         nitro.options.handlers.push({

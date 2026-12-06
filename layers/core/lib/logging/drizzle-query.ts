@@ -1,7 +1,7 @@
 import type { LogInput } from './contract'
 
 /** App-owned categories, never SQL text, database filenames or parameters. */
-export const DRIZZLE_CONNECTIONS = ['primary', 'enterprise_read', 'import_execution', 'current_qualification', 'record_comparison', 'evidence_review', 'platform_summary'] as const
+export const DRIZZLE_CONNECTIONS = ['primary', 'auth', 'enterprise_read', 'import_execution', 'current_qualification', 'record_comparison', 'evidence_review', 'platform_summary'] as const
 export const DRIZZLE_QUERY_OPERATIONS = ['db.query.select', 'db.query.insert', 'db.query.update', 'db.query.delete', 'db.query.other'] as const
 
 /** Native pre-execution facts only. Counts on persisted summaries remain attempts. */

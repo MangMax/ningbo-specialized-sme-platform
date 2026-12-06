@@ -53,6 +53,7 @@ const owners = {
     "logging/viewer"
   ],
   "运行环境 · 界面与基础设施": [
+    "runtime/auth",
     "runtime/credentials",
     "runtime/database",
     "runtime/development",

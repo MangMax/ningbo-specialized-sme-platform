@@ -729,3 +729,8 @@ SELECT to_regclass('business.enterprise_indicator_value') IS NOT NULL AS has_ind
 \ir economic-indicator-comments.sql
 \ir indicator-calculation-comments.sql
 \endif
+
+SELECT to_regclass('business.auth_user') IS NOT NULL AS has_auth_tables \gset
+\if :has_auth_tables
+\ir auth-catalog-comments.sql
+\endif

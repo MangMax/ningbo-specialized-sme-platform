@@ -30,6 +30,7 @@
     "test:business": "node scripts/business-test-groups.mjs run"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.29",
     "@embedpdf/core": "2.15.1",
     "@embedpdf/engines": "2.15.1",
     "@embedpdf/models": "2.15.1",
@@ -49,6 +50,7 @@
     "@internationalized/date": "^3.12.4",
     "@lucide/vue": "^1.80.0",
     "@nuxt/icon": "^2.6.3",
+    "@nuxtjs/better-auth": "0.3.19",
     "@nuxtjs/mcp-toolkit": "1.0.0-beta.0",
     "@pinia/colada": "^1.4.9",
     "@pinia/colada-nuxt": "^1.2.1",
@@ -59,6 +61,7 @@
     "@tus/server": "^2.4.7",
     "@vueuse/core": "^15.1.0",
     "@vueuse/nuxt": "^15.1.0",
+    "better-auth": "1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "croner": "11.0.1",

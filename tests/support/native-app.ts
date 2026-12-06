@@ -73,6 +73,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
         env: {
           ...process.env,
           NUXT_BUILD_DIR: join(dir, 'build'), NUXT_DB_READONLY: '0',
+          NUXT_BETTER_AUTH_SECRET: 'synthetic-test-only-better-auth-secret-32chars-min',
           NUXT_ROSTER_EXPORT_DIR: exportsDir(),
           NUXT_API_TOKEN: token, NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'),
           ...command.env,
