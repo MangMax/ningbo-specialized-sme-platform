@@ -45,6 +45,11 @@ export function specializedExportFixture({ preserveSyntheticUscc = false } = {})
     await prepare()
   }
   const json = (response: Response): Promise<any> => response.json()
+  async function getJson(path: string) {
+    const response = await request(path)
+    expect(response.status).toBe(200)
+    return json(response)
+  }
   const submit = async (key: string, extra = {}) => {
     await start()
     return app.request(route, { method: 'POST', body: JSON.stringify({ clientRequestId: key, ...extra }) })
@@ -129,7 +134,7 @@ export function specializedExportFixture({ preserveSyntheticUscc = false } = {})
       return result
     } finally { await client.end() }
   }
-  return { dir, get processId() { return app.processId }, get exportsDir() { return app.exportsDir }, get postgresUrl() { return app.postgresUrl }, get db() { return app.db }, headers, token, url, request, signInAdmin, json, submit, start, prepare, terminal, download, workbook, candidate, addRecord, decision, resetBusiness, businessDigest, runtimeQuery, runtimeBusinessRows,
+  return { dir, get processId() { return app.processId }, get exportsDir() { return app.exportsDir }, get postgresUrl() { return app.postgresUrl }, get db() { return app.db }, headers, token, url, request, signInAdmin, json, getJson, submit, start, prepare, terminal, download, workbook, candidate, addRecord, decision, resetBusiness, businessDigest, runtimeQuery, runtimeBusinessRows,
     async close() {
       try { await starting?.catch(() => {}); await app.close() }
       finally { if (!process.env.CURRENT_CANDIDATE_READER_EVIDENCE_DIR) rmSync(dir,{recursive:true,force:true}) }
