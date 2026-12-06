@@ -87,7 +87,7 @@ router.get('/issue309/idle', h3.defineEventHandler(async () => {
 const { createStandaloneBetterAuth } = await load.import(resolve(root, 'layers/core/server/utils/auth-options.ts'))
 const { default: restAuth } = await load.import(resolve(root, 'layers/core/server/middleware/00-rest-auth.ts'))
 const auth = createStandaloneBetterAuth({ secret: 'isolated-test-authentication-secret' })
-globalThis.ensureServerAuth = () => auth
+Object.assign(globalThis, { ensureServerAuth: () => auth })
 const server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(restAuth).use(router)))
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 process.stdout.write(JSON.stringify({ base: `http://127.0.0.1:${server.address().port}` }) + '\n')
