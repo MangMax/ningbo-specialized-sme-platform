@@ -120,7 +120,7 @@ function writeOffGitJson(path: string, data: unknown): string {
   return safePath
 }
 
-function writeOffGitDataset(path: string, dataset: ExportTableDataset & Record<string, unknown>): string {
+function writeOffGitDataset<T extends ExportTableDataset>(path: string, dataset: T): string {
   const safePath = assertOffGitOutputPath(path, REPO_ROOT)
   mkdirSync(dirname(safePath), { recursive: true })
   if (safePath.endsWith('.ndjson')) {
