@@ -115,7 +115,7 @@ it('preserves the JSON error envelope and default cache policy for uncacheable A
     method: 'POST', headers: { ...api, accept: 'application/json', 'content-type': 'application/json' }, body: '{}',
   })
   expect(invalid.status).toBe(400)
-  expect(invalid.headers.get('cache-control')).toBe('no-cache')
+  expect(invalid.headers.get('cache-control')).toBe('no-store')
   expect(invalid.body).toEqual({
     error: true, url: baseUrl + '/api/jobs', statusCode: 400, statusMessage: 'Server Error', message: '缺少 kind 字段',
   })
