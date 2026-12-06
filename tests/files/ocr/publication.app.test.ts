@@ -135,7 +135,7 @@ async function submit(file: string, resumeJobId?: string, extra: Record<string, 
 async function status(id: string) { return (await request(`/api/jobs/${id}`)).json() }
 async function call(name: string, args: Record<string, unknown>) {
   const result = await client.callTool({ name, arguments: args })
-  expect(result.isError).not.toBe(true)
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
   return JSON.parse((result.content as Array<{ text: string }>)[0]!.text)
 }
 
