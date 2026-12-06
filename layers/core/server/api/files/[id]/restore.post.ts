@@ -2,7 +2,7 @@ import { maintainPostgresFile } from '../../../utils/file-maintenance-postgres'
 import { usePostgresFileDb } from '../../../utils/file-store-postgres'
 import { requestLogContext } from '../../../../lib/logging'
 import { splitFileMaintenanceBody, requireVersionedFileMaintenanceOptions } from '../../../utils/file-maintenance-shared'
-import { requireApiToken } from '../../../utils/api-guard'
+import { getEventAuthPrincipal, injectTextActor } from '../../../utils/auth-principal'
 
 defineRouteMeta({ openAPI: {
   tags: ['文件库'], summary: '恢复已移出的文件',
@@ -20,11 +20,11 @@ defineRouteMeta({ openAPI: {
 } })
 export default defineEventHandler(async (event) => {
   setHeader(event, 'cache-control', 'no-store')
-  requireApiToken(event)
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })
   try {
-    const { options } = splitFileMaintenanceBody((await readBody(event)) ?? {}, 'restore')
+    const rawBody = (await readBody(event)) ?? {}
+    const { options } = splitFileMaintenanceBody(injectTextActor(rawBody, getEventAuthPrincipal(event)), 'restore')
     const parsed = requireVersionedFileMaintenanceOptions(options)
     const pg = usePostgresFileDb()
     const root = useRuntimeConfig().filesDir

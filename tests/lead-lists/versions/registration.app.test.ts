@@ -88,23 +88,16 @@ it('registers the original file and immutable rows before explicit atomic enterp
   const browserPath = `${endpoint}/browser-create`
   const browserPayload = { ...payload, series: '网页新增名单' }
   const origin = new URL(app.url('/')).origin
-  const browserHeaders = {
-    'content-type': 'application/json',
-    'sec-fetch-site': 'same-origin',
-    'x-lead-list-browser': '1',
-    origin,
-  }
+  const session = await app.signInAdmin()
+  const browserHeaders = session.headers
   async function browserPost(path: string, headers: Record<string, string>, body: unknown = browserPayload) {
     return fetch(app.url(path), { method: 'POST', headers, body: JSON.stringify(body) })
   }
-  expect((await browserPost(endpoint, browserHeaders)).status).toBe(401)
-  const { 'x-lead-list-browser': _marker, ...withoutMarker } = browserHeaders
+  expect((await browserPost(endpoint, { 'content-type': 'application/json', origin })).status).toBe(401)
+  expect((await browserPost(browserPath, { 'content-type': 'application/json', origin })).status).toBe(401)
   for (const headers of [
-    withoutMarker,
-    { ...withoutMarker, 'x-task-center-browser': '1' },
     { ...browserHeaders, origin: 'http://example.invalid', 'x-forwarded-host': 'example.invalid' },
     { ...browserHeaders, 'sec-fetch-site': 'cross-site' },
-    { ...browserHeaders, 'content-type': 'text/plain' },
   ]) {
     expect((await browserPost(browserPath, headers)).status).toBe(403)
   }
@@ -125,8 +118,8 @@ it('registers the original file and immutable rows before explicit atomic enterp
         fields: { name: '后来匹配企业新名称' } },
     ],
   }
-  expect((await browserPost(browserSupplement, withoutMarker, corrected)).status).toBe(401)
-  expect((await browserPost(browserSupplement, { ...browserHeaders, 'sec-fetch-site': 'cross-site' }, corrected)).status).toBe(401)
+  expect((await browserPost(browserSupplement, { 'content-type': 'application/json', origin }, corrected)).status).toBe(401)
+  expect((await browserPost(browserSupplement, { ...browserHeaders, 'sec-fetch-site': 'cross-site' }, corrected)).status).toBe(403)
   expect((await browserPost(browserSupplement, browserHeaders, { decisions: [] })).status).toBe(400)
   const browserSaved = await browserPost(browserSupplement, browserHeaders, corrected)
   expect(browserSaved.status).toBe(200)
@@ -142,13 +135,8 @@ it('registers the original file and immutable rows before explicit atomic enterp
 })
 
 it('uses managed dictionary options in new lead lists and preserves references when a name changes', async () => {
-  const origin = new URL(app.url('/')).origin
-  const headers = {
-    'content-type': 'application/json',
-    'sec-fetch-site': 'same-origin',
-    'x-dictionary-browser': '1',
-    origin,
-  }
+  const session = await app.signInAdmin()
+  const headers = session.headers
   const sources = '/api/core/dictionaries/list-sources'
   const types = '/api/core/dictionaries/list-types'
   const saveEntry = (path: string, body: object, requestHeaders = headers) =>
@@ -227,10 +215,9 @@ it('appends verified originals atomically and preserves review, pagination and p
   const append = path + '/sources'
   await post(append, { sources: [{ fileId: c.fileId, rows: c.rows }] }, 400)
   const late = { ...d, rows: Array.from({ length: 26 }, (_, i) => ({ rowNumber: i + 1, name: i ? '企业' + i : a.rows[0]!.name })) }
-  const origin = new URL(app.url('/')).origin
-  const browser = { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin, 'x-lead-list-browser': '1' },
-    body: JSON.stringify({ sources: [late] }) }
-  expect((await fetch(app.url(append), { ...browser, headers: { ...browser.headers, origin: 'https://example.invalid' } })).status).toBe(401)
+  const session = await app.signInAdmin()
+  const browser = { method: 'POST', headers: session.headers, body: JSON.stringify({ sources: [late] }) }
+  expect((await fetch(app.url(append), { ...browser, headers: { ...browser.headers, origin: 'https://example.invalid' } })).status).toBe(403)
   const saved = await fetch(app.url(append), browser)
   expect(saved.status).toBe(200)
   const appended = await saved.json()
@@ -308,19 +295,18 @@ it('allows inspection but rejects both append entry points in read-only mode', a
   const file = await post('/api/files/register', { relPath }, 201)
   const source = { fileId: file.id, acquiredOn: '2026-12-01', rows: [{ rowNumber: 1, name: '只读企业' }] }
   const version = await post(endpoint, { ...input, series: '只读期间', sources: [source] }, 201)
-  const readOnly = nativeAppAdapter({ dir, token: 'isolated-readonly', launch: ({ cwd, port }) => ({
+  const readOnly = nativeAppAdapter({ dir, token: app.headers.authorization.replace(/^Bearer /, ''), launch: ({ cwd, port }) => ({
     args: [join(cwd, '.output/server/index.mjs')], env: { HOST: '127.0.0.1', PORT: String(port),
-      NUXT_POSTGRES_DIRECTORY_URL: app.postgresUrl, NUXT_DB_READONLY: '1' },
+      NUXT_POSTGRES_DIRECTORY_URL: app.postgresUrl, NUXT_POSTGRES_AUTH_URL: app.postgresUrl, NUXT_DB_READONLY: '1' },
   }) })
   try {
     await readOnly.start()
+    const roSession = await readOnly.signInAdmin()
     const path = endpoint + '/' + version.id
     expect((await readOnly.request(path)).status).toBe(200)
     const payload = { method: 'POST', body: JSON.stringify({ sources: [source] }) }
     expect((await readOnly.request(path + '/sources', payload)).status).toBe(503)
-    expect((await readOnly.request(path + '/sources', { ...payload, headers: {
-      'content-type': 'application/json', 'sec-fetch-site': 'same-origin', origin: readOnly.url(''), 'x-lead-list-browser': '1',
-    } })).status).toBe(503)
+    expect((await readOnly.request(path + '/sources', { ...payload, headers: roSession.headers })).status).toBe(503)
     expect(await (await readOnly.request(path)).json()).toMatchObject({ sourceCount: 1, rowCount: 1 })
   } finally { await readOnly.close() }
 }, 30_000)

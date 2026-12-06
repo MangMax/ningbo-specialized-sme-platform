@@ -1,4 +1,3 @@
-import { requireApiToken } from '../../../../../core/server/utils/api-guard'
 import { registerLeadVersionRequest } from '../../../utils/registration-route'
 
 defineRouteMeta({ openAPI: {
@@ -15,6 +14,5 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  requireApiToken(event)
   return registerLeadVersionRequest(event)
 })

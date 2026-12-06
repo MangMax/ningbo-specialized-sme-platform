@@ -220,7 +220,13 @@ export function historyPostgresParse(db: NodePgDatabase, raw: unknown) {
   }, readOnlySnapshot)
 }
 
-export async function savePostgresParseMcp(db: NodePgDatabase, raw: unknown, root: string, context: LogContext = {}) {
+export async function savePostgresParseMcp(
+  db: NodePgDatabase,
+  raw: unknown,
+  root: string,
+  context: LogContext = {},
+  trustedActor?: { type: 'user' | 'agent'; id: string },
+) {
   const { fileId, relPath, ...input } = parse(parseSave105, raw)
   let id = fileId
   if (id === undefined && !relPath!.includes('\0')) {
@@ -228,13 +234,15 @@ export async function savePostgresParseMcp(db: NodePgDatabase, raw: unknown, roo
     if (row) id = row.id
   }
   if (id === undefined) return fail(404, '文件不存在')
-  if (modernEnvelope105.some(key => input[key] !== undefined)) return savePostgresParse(db, id, input, root, undefined, context)
+  const normalizedInput = trustedActor ? { ...input, actor: trustedActor } : input
+  if (modernEnvelope105.some(key => input[key] !== undefined)) return savePostgresParse(db, id, normalizedInput, root, undefined, context)
   requirePostgresFileWrite()
+  const resolvedActor = trustedActor ?? input.actor ?? { type: 'agent' as const, id: 'legacy-adapter:save_parse_result' }
   const result = await db.transaction(async tx => {
     await lockFile(tx, id)
     const current = await loadState(tx, await loadFile(tx, id))
     const command = prepareParseWrite105({ parts: input.parts, parseState: input.parseState, expectedVersion: current.version,
-      idempotencyKey: `legacy-save-parse:${randomUUID()}`, actor: { type: 'agent', id: 'legacy-adapter:save_parse_result' },
+      idempotencyKey: `legacy-save-parse:${randomUUID()}`, actor: resolvedActor,
       reason: '兼容旧 save_parse_result 盲写；客户端未提供版本、幂等键、操作者或确认依据' })
     const receipt = await writeParse(tx, id, command, root)
     const { contentIdentity: _identity, partsBinding: _binding, registeredSummary: _summary, ...file } = await readPostgresFile(tx, id)

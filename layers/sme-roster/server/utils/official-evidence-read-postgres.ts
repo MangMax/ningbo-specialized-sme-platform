@@ -23,14 +23,14 @@ type Input = {
   key?: unknown
   headers?: Record<string, string | undefined>
 }
-type Context = { db: NodePgDatabase; apiToken?: string | null }
+type Context = { db: NodePgDatabase; apiToken?: string | null; authorized?: boolean }
 
 export async function handlePostgresOfficialEvidenceRead(input: Input, context: Context) {
   const event = input.kind === 'event'
   const query = input.query ?? {}
   const official = 'official' in query
   if (input.method !== 'GET') return failure(405, 'method_not_allowed', 'Method not allowed')
-  const authorized = resolveApiAuth({ given: readApiToken(input.headers), configured: context.apiToken }).writeAuthorized
+  const authorized = Boolean(context.authorized) || resolveApiAuth({ given: readApiToken(input.headers), configured: context.apiToken }).writeAuthorized
   if ((input.action === 'batch' || input.action === 'get' && official) && !authorized) {
     return failure(401, 'unauthorized', event ? 'Configured API token required' : 'Configured token required')
   }

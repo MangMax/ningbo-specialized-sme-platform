@@ -1,4 +1,5 @@
 import { createCoreRouteHandler } from '../../../../../core/server/utils/core-route'
+import { getEventAuthPrincipal } from '../../../../../core/server/utils/auth-principal'
 import { handlePostgresEvidencePagesRequest } from '../../../utils/roster-evidence-pages-postgres'
 
 /**
@@ -106,7 +107,7 @@ defineRouteMeta({
   },
 })
 
-export default createCoreRouteHandler(handlePostgresEvidencePagesRequest, () => {
+export default defineEventHandler(event => createCoreRouteHandler(handlePostgresEvidencePagesRequest, () => {
   const config = useRuntimeConfig()
-  return { apiToken: config.apiToken, filesDir: config.filesDir }
-})
+  return { apiToken: config.apiToken, authorized: Boolean(getEventAuthPrincipal(event)), filesDir: config.filesDir }
+})(event))

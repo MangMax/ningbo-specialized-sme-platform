@@ -56,9 +56,10 @@ it('serializes competing replacements and traces the chosen material even at the
     expect.objectContaining({ id: blank.id, amount: null, lower: null, upper: null }),
     expect.objectContaining({ id: interval.id, amount: null, lower: '100', upper: '150' }),
   ]))
+  const trustedActor = 'admin:fixture-admin-u1:key:fixture-admin-k1'
   expect(provenance.history).toEqual([
-    expect.objectContaining({ valueId: second.id, actor: replacement.actor, reason: replacement.reason, isCurrent: true, id: switched.id, adoptedAt: expect.any(String) }),
-    expect.objectContaining({ id: initial.id, valueId: first.id, actor: '甲', reason: '初次核实' }),
+    expect.objectContaining({ valueId: second.id, actor: trustedActor, reason: replacement.reason, isCurrent: true, id: switched.id, adoptedAt: expect.any(String) }),
+    expect.objectContaining({ id: initial.id, valueId: first.id, actor: trustedActor, reason: '初次核实' }),
   ])
   const results = await Promise.all([interval.id, first.id].map(valueId => app.request(base + 'adoptions', {
     method: 'POST', body: JSON.stringify({ valueId, predecessorId: switched.id, actor: '核算人', reason: '复议' }),

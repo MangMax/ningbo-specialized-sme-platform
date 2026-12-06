@@ -155,6 +155,14 @@ export function spawnCompiledApp(port, options = {}) {
   const env = withTestAuthSecret(process.env, options.env)
   return spawnOwnedChild(process.execPath, ['.output/server/index.mjs'], {
     ...options,
-    env: { ...env, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), NITRO_HOST: '127.0.0.1', NITRO_PORT: String(port) },
+    env: {
+      NUXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
+      ...env,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      NITRO_HOST: '127.0.0.1',
+      NITRO_PORT: String(port),
+    },
   })
 }

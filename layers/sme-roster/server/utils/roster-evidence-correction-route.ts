@@ -1,9 +1,9 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
 import { getHeader, getMethod, getQuery, getRouterParam, readBody, setHeader, setResponseStatus } from 'h3'
+import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { handlePostgresOfficialEvidenceRead } from './official-evidence-read-postgres'
 import { usePostgresRosterDb } from './postgres-roster-db'
 import { handlePostgresEvidenceCorrectionWrite } from './roster-evidence-correction-write-postgres'
-import { readApiToken, resolveApiAuth } from '../../../core/server/utils/api-auth'
 export function evidenceCorrectionRoute(action: 'get' | 'audit' | 'batch' | 'preflight' | 'commit') {
   return semanticRouteHandler(`maintenance.evidence.${action}`, async event => {
     setHeader(event, 'cache-control', 'no-store')
@@ -15,16 +15,17 @@ export function evidenceCorrectionRoute(action: 'get' | 'audit' | 'batch' | 'pre
       }
     }
     const config = useRuntimeConfig()
+    const principal = getEventAuthPrincipal(event)
+    const authorized = Boolean(principal)
     const headers = { authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }, query = getQuery(event)
-    // New sensitive reads must be admitted before even a cold accessor can open/migrate a DB.
-    if (action === 'get' && 'official' in query && !resolveApiAuth({ given: readApiToken(headers), configured: config.apiToken }).writeAuthorized) {
-      setResponseStatus(event, 401)
-      setHeader(event, 'content-type', 'application/json; charset=utf-8')
-      return { error: { code: 'unauthorized', message: 'Configured token required' } }
-    }
+    const injectedBody = action === 'preflight'
+      ? injectStructuredActor(body, principal)
+      : action === 'commit'
+        ? injectNestedRequestStructuredActor(body, principal)
+        : body
     const output = action !== 'preflight' && action !== 'commit'
-      ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), headers, query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), apiToken: config.apiToken })
-      : await handlePostgresEvidenceCorrectionWrite({ action, method: getMethod(event), headers, body }, { apiToken: config.apiToken, filesDir: config.filesDir })
+      ? await handlePostgresOfficialEvidenceRead({ kind: 'evidence', action, method: getMethod(event), headers, query, id: getRouterParam(event, 'id'), key: getRouterParam(event, 'key') }, { db: usePostgresRosterDb(), apiToken: config.apiToken, authorized })
+      : await handlePostgresEvidenceCorrectionWrite({ action, method: getMethod(event), headers, body: injectedBody }, { apiToken: config.apiToken, authorized, filesDir: config.filesDir })
     setResponseStatus(event, output.status)
     for (const [name, value] of Object.entries(output.headers)) setHeader(event, name, value)
     return output.body

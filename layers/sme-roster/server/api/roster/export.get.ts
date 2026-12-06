@@ -162,6 +162,7 @@ export default defineEventHandler(async (event) => {
       })
     }
   }, 'enterprises')
+  setHeader(event, 'cache-control', 'private, no-store')
   setHeader(
     event,
     'content-type',

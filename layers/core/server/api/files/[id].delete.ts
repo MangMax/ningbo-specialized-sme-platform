@@ -2,7 +2,7 @@ import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { quarantinePostgresFile } from '../../utils/file-physical-postgres'
 import { appLog, requestLogContext } from '../../../lib/logging'
-import { requireApiToken } from '../../utils/api-guard'
+import { getEventAuthPrincipal, injectTextActor } from '../../utils/auth-principal'
 import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
@@ -45,9 +45,10 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  const body = (await readBody(event)) ?? {}
+  const rawBody = (await readBody(event)) ?? {}
   setHeader(event, 'cache-control', 'no-store')
-  if (hasFileMaintenanceControls(body)) requireApiToken(event)
+  const principal = getEventAuthPrincipal(event)
+  const body = hasFileMaintenanceControls(rawBody) ? injectTextActor(rawBody, principal) : rawBody
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw createError({ statusCode: 400, statusMessage: '文件 id 非法' })
@@ -61,8 +62,7 @@ export default defineEventHandler(async (event) => {
     const pg = usePostgresFileDb()
     const root = useRuntimeConfig().filesDir
     if (deleteDisk) {
-      const { options } = splitFileMaintenanceBody(body, 'remove')
-      requireApiToken(event)
+      const { options } = splitFileMaintenanceBody(injectTextActor(rawBody, principal), 'remove')
       const receipt = await quarantinePostgresFile(pg, root, id, options)
       appLog({ module: 'core', source: 'file', operation: 'file.disk.remove', outcome: 'success', fileId: id }, requestLogContext(event))
       return receipt

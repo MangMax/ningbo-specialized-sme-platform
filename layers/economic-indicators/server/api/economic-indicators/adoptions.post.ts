@@ -1,5 +1,6 @@
 import { adoptionInput, indicatorInput, authorizeIndicatorWrite } from '../../utils/indicator-input'
 import { adoptValue } from '../../utils/indicator-store'
+import { getEventAuthPrincipal, injectTextActor } from '#core/server/utils/auth-principal'
 
 defineRouteMeta({ openAPI: {
   "tags": [
@@ -53,7 +54,7 @@ defineRouteMeta({ openAPI: {
 
 export default defineEventHandler(async event => {
   authorizeIndicatorWrite(event)
-  const input = indicatorInput(adoptionInput, await readBody(event))
+  const input = indicatorInput(adoptionInput, injectTextActor(await readBody(event), getEventAuthPrincipal(event)))
   const record = await adoptValue(input)
   setResponseStatus(event, 201)
   return record

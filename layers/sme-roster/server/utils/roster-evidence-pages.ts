@@ -35,7 +35,7 @@ import { authorizeRosterWrite } from './roster-import-http'
 import { readPdfPageCount } from '../../../core/server/utils/pdf-pages'
 import { EvidenceCorrectionError, type LegacyEvidencePageInput } from './roster-evidence-correction-model'
 
-export type EvidencePageContext = { apiToken: string | null | undefined; filesDir?: string }
+export type EvidencePageContext = { apiToken: string | null | undefined; authorized?: boolean; filesDir?: string }
 export type EvidencePageStore = {
   candidates(paths: string[]): EvidencePageCandidate[] | Promise<EvidencePageCandidate[]>
   applyPage(input: LegacyEvidencePageInput & { candidate: EvidencePageCandidate }): Promise<boolean>
@@ -120,8 +120,10 @@ export async function handleEvidencePagesRequest(
     return { status: 405, headers: { ...JSON_HEADERS, allow: 'POST' }, body: { message: '只接受 POST。' } }
   }
 
-  const auth = authorizeRosterWrite(request, ctx.apiToken)
-  if (!auth.ok) return { status: auth.status, headers: auth.headers, body: auth.body }
+  if (!ctx.authorized) {
+    const auth = authorizeRosterWrite(request, ctx.apiToken)
+    if (!auth.ok) return { status: auth.status, headers: auth.headers, body: auth.body }
+  }
 
   const parsed = entriesOf(request.body)
   if ('error' in parsed) {

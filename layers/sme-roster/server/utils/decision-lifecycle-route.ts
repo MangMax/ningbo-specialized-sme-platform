@@ -1,7 +1,7 @@
 import { semanticRouteHandler } from '../../../core/server/utils/core-route'
-import { getHeader, getQuery, getRouterParam, readBody, setHeader, setResponseStatus, type H3Event } from 'h3'
+import { getQuery, getRouterParam, readBody, setHeader, setResponseStatus, type H3Event } from 'h3'
 import { z } from 'zod'
-import { readApiToken, resolveApiAuth } from '../../../core/server/utils/api-auth'
+import { getEventAuthPrincipal, injectNestedRequestStructuredActor, injectStructuredActor } from '../../../core/server/utils/auth-principal'
 import { decisionHistory102, decisionCommand102, decisionScope102, DecisionError102, parse102 } from './decision-lifecycle/contract'
 import { currentPostgresDecisions102, historyPostgresDecision102, readPostgresDecision102 } from './decision-lifecycle/postgres-reads'
 import { savePostgresDecision102, preflightPostgresQualification102, commitPostgresQualification102 } from './decision-lifecycle/postgres-writes'
@@ -31,14 +31,14 @@ export function decisionRoute102(action: 'commands' | 'get' | 'current' | 'histo
         }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
       }
       if (action === 'commands' || action === 'qualification-preflight' || action === 'qualification-commit') {
-        if (!resolveApiAuth({ given: readApiToken({ authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }), configured: useRuntimeConfig().apiToken }).writeAuthorized) throw new DecisionError102(401, 'unauthorized', 'Configured API token required')
         let body: unknown
         try { body = await readBody(event) } catch { throw new DecisionError102(400, 'invalid_request', 'Malformed JSON request body') }
+        const principal = getEventAuthPrincipal(event)
         const postgres = usePostgresRosterDb(action !== 'qualification-preflight')
         const output = await postgresDecisionOutput102(postgres)
-        if (action === 'qualification-preflight') return output(await preflightPostgresQualification102(postgres, body))
-        if (action === 'qualification-commit') return output(await commitPostgresQualification102(postgres, body))
-        return output(await savePostgresDecision102(postgres, parse102(decisionCommand102, body)))
+        if (action === 'qualification-preflight') return output(await preflightPostgresQualification102(postgres, injectStructuredActor(body, principal)))
+        if (action === 'qualification-commit') return output(await commitPostgresQualification102(postgres, injectNestedRequestStructuredActor(body, principal)))
+        return output(await savePostgresDecision102(postgres, parse102(decisionCommand102, injectStructuredActor(body, principal))))
       }
     } catch (error) {
       const failure = decisionFailure102(error)

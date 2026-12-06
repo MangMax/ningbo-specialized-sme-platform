@@ -1,4 +1,3 @@
-import { sameOriginBrowserAccess } from '#core/server/utils/browser-page-access'
 import { registerLeadVersionRequest } from '../../../utils/registration-route'
 
 defineRouteMeta({ openAPI: {
@@ -16,8 +15,5 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  if (!sameOriginBrowserAccess(event, 'x-lead-list-browser')) {
-    throw createError({ statusCode: 403, message: '请从当前平台的线索名单页重新打开「新增名单」后再试。' })
-  }
   return registerLeadVersionRequest(event)
 })

@@ -3,6 +3,8 @@ import type { H3Event } from 'nitro/h3'
 import { usePostgresAuthDb } from '../../../../db/postgresql/auth-client'
 import { authUser } from '../../../../db/postgresql/auth-tables'
 import {
+  formatStructuredAuditActor,
+  formatTextAuditActor,
   FULL_ADMIN_SESSION_PERMISSIONS,
   normalizeVerifiedPermissions,
   resolveAuthTrustedOrigins,
@@ -318,4 +320,57 @@ export async function requireAdminPrincipal(
     principal: authorized.principal,
     ...(resolved.setCookies?.length ? { setCookies: resolved.setCookies } : {}),
   }
+}
+
+export function setEventAuthPrincipal(
+  event: { context?: Record<string, unknown> },
+  principal: AdminPrincipal,
+): void {
+  if (event.context) {
+    event.context.authPrincipal = principal
+  }
+}
+
+export function getEventAuthPrincipal(
+  event: { context?: Record<string, unknown> },
+): AdminPrincipal | undefined {
+  const candidate = event.context?.authPrincipal
+  if (candidate && typeof candidate === 'object' && (candidate as { type?: unknown }).type === 'admin') {
+    return candidate as AdminPrincipal
+  }
+  return undefined
+}
+
+export async function requireRestAdminPrincipal(
+  event: H3Event,
+  options: Omit<RequireAdminOptions, 'surface'> = {},
+): Promise<RequireAdminResult> {
+  const result = await requireAdminPrincipal(event, { ...options, surface: 'rest' })
+  if (result.ok) {
+    setEventAuthPrincipal(event, result.principal)
+  }
+  return result
+}
+
+export function injectStructuredActor<T>(body: T, principal: AdminPrincipal | undefined): T {
+  if (!principal || !body || typeof body !== 'object' || Array.isArray(body)) return body
+  return { ...(body as Record<string, unknown>), actor: formatStructuredAuditActor(principal) } as T
+}
+
+export function injectNestedRequestStructuredActor<T>(body: T, principal: AdminPrincipal | undefined): T {
+  if (!principal || !body || typeof body !== 'object' || Array.isArray(body)) return body
+  const record = body as Record<string, unknown>
+  if (!record.request || typeof record.request !== 'object' || Array.isArray(record.request)) return body
+  return {
+    ...record,
+    request: {
+      ...(record.request as Record<string, unknown>),
+      actor: formatStructuredAuditActor(principal),
+    },
+  } as T
+}
+
+export function injectTextActor<T>(body: T, principal: AdminPrincipal | undefined): T {
+  if (!principal || !body || typeof body !== 'object' || Array.isArray(body)) return body
+  return { ...(body as Record<string, unknown>), actor: formatTextAuditActor(principal) } as T
 }

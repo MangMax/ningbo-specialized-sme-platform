@@ -1,13 +1,12 @@
 import { readPostgresPhysicalIntent, recoverPostgresFile } from './file-physical-postgres'
 import { usePostgresFileDb } from './file-store-postgres'
-import { requireApiToken } from './api-guard'
+import { getEventAuthPrincipal, injectTextActor } from './auth-principal'
 import { splitFileMaintenanceBody } from './file-maintenance-shared'
 import { createError, defineEventHandler, getQuery, getRouterParam, readBody, setHeader } from 'h3'
 
 export function physicalRecoveryRoute(action: 'read' | 'recover') {
   return defineEventHandler(async event => {
     setHeader(event, 'cache-control', 'no-store')
-    if (action === 'recover') requireApiToken(event)
     const id = Number(getRouterParam(event, 'id'))
     if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })
     try {
@@ -20,7 +19,7 @@ export function physicalRecoveryRoute(action: 'read' | 'recover') {
       const body = await readBody(event)
       if (!body || typeof body !== 'object' || !('intentId' in body) || typeof body.intentId !== 'string' || !body.intentId || body.intentId.length > 100) throw createError({ statusCode: 400, message: 'intentId 必须为有界非空文本' })
       const { intentId, ...controls } = body
-      const { options } = splitFileMaintenanceBody(controls, 'restore')
+      const { options } = splitFileMaintenanceBody(injectTextActor(controls, getEventAuthPrincipal(event)), 'restore')
       const root = useRuntimeConfig().filesDir
       return await recoverPostgresFile(pg, root, id, intentId, options)
     } catch (error) {

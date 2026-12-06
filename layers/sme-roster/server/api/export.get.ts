@@ -107,6 +107,7 @@ export default defineEventHandler(async (event) => {
         })
       }
     }, 'records')
+    setHeader(event, 'cache-control', 'private, no-store')
     setHeader(event, 'content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     setHeader(event, 'content-disposition', `attachment; filename="roster.xlsx"; filename*=UTF-8''roster.xlsx`)
     return download
