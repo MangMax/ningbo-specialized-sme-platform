@@ -199,7 +199,7 @@ describe('表格内失败态', () => {
     expect(view.text()).toContain('第 2 页未加载成功')
   })
 
-  it('403 无权限时明确提示无权限、保留上次结果说明并提供重试，其它错误保持既有文案', async () => {
+  it('403 无权限时明确提示无权限、去重通用前缀、保留具体原因与上次结果说明并提供重试，其它错误保持既有文案', async () => {
     const view = mount(TableFailureState, {
       props: {
         title: '企业列表暂时无法加载',
@@ -210,11 +210,15 @@ describe('表格内失败态', () => {
     })
     mounted.push(view)
     expect(view.attributes('data-forbidden')).toBe('true')
-    expect(view.get('[data-testid="table-failure-title"]').text()).toContain('无权')
-    expect(view.text()).toContain('当前账号无权查看当前请求的数据')
+    expect(view.get('[data-testid="table-failure-title"]').text()).toBe('当前账号无权查看')
+    expect(view.text()).not.toContain('当前账号无权查看当前请求的数据')
     expect(view.text()).toContain('保留上次成功结果（全部企业，默认顺序，第 1 页，共 1 家）。')
     await view.get('[data-testid="table-retry"]').trigger('click')
     expect(view.emitted('retry')).toEqual([[]])
+
+    await view.setProps({ error: { statusCode: 403, data: { message: '缺少企业基础库读取权限' } } })
+    expect(view.get('[data-testid="table-failure-title"]').text()).toBe('当前账号无权查看')
+    expect(view.text()).toContain('缺少企业基础库读取权限。保留上次成功结果（全部企业，默认顺序，第 1 页，共 1 家）。')
 
     await view.setProps({ error: { statusCode: 500 } })
     expect(view.attributes('data-forbidden')).toBeUndefined()

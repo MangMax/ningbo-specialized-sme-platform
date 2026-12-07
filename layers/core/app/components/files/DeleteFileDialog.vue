@@ -21,7 +21,7 @@ const props = withDefaults(defineProps<{
   failure?: string
 }>(), { referenceCount: 0, pending: false, failure: '' })
 const dialogOpen = computed({ get: () => open.value, set: value => { if (!busy.value) open.value = value } })
-const emit = defineEmits<{ confirm: [deleteDisk: boolean]; changed: [] }>()
+const emit = defineEmits<{ confirm: [deleteDisk: boolean]; changed: []; closeAutoFocus: [event: Event] }>()
 type Physical = { intent: { id: string; fileId: number; relPath: string; state: 'pending' | 'quarantined' | 'recovering' | 'recovered' } }
 type Envelope = { expectedRevision: number; idempotencyKey: string; basis: string; intentId?: string }
 type Command = { fileId: number; action: 'quarantine' | 'recover'; body: Envelope }
@@ -125,6 +125,7 @@ async function execute(action: 'quarantine' | 'recover', retry = false) {
     :prevent-close="busy"
     body-class="flex flex-col gap-3.5"
     footer-class="flex-wrap"
+    @close-auto-focus="emit('closeAutoFocus', $event)"
   >
     <Field v-if="!fileId" class="gap-1.5">
       <FieldLabel for="recovery-file">原文件编号</FieldLabel>

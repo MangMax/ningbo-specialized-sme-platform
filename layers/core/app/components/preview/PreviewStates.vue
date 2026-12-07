@@ -21,8 +21,10 @@ const props = withDefaults(
     progress?: number | null
     /** 出错时可否重试。 */
     retryable?: boolean
+    /** 明确由实际 HTTP 403 状态驱动，避免仅靠文案推断。 */
+    forbidden?: boolean
   }>(),
-  { message: '', progress: null, retryable: false },
+  { message: '', progress: null, retryable: false, forbidden: undefined },
 )
 
 defineEmits<{ retry: [] }>()
@@ -30,7 +32,7 @@ defineEmits<{ retry: [] }>()
 const isLoading = computed(() => props.status === 'loading')
 const hasProgress = computed(() => isLoading.value && props.progress != null)
 const isUnsupported = computed(() => props.status === 'unsupported')
-const isForbidden = computed(() => !isUnsupported.value && /无权|没有读取这个文件的权限|权限/.test(props.message))
+const isForbidden = computed(() => !isUnsupported.value && (props.forbidden ?? /无权|没有读取这个文件的权限|权限/.test(props.message)))
 </script>
 
 <template>

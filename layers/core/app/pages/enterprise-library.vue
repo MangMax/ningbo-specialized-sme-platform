@@ -128,7 +128,14 @@ const previousDescription = computed(() => {
   if (!result) return undefined
   const conditions = chipsFor(result.request.params).map(chip => chip.label).join('、') || '全部企业'
   const order = result.request.params.sorts.map(sortLabel).join('、') || '默认顺序'
-  return `保留上次成功结果（${conditions}，${order}，第 ${result.page} 页，共 ${result.total} 家）。`
+  const targetConditions = chipsFor(active.value.params).map(chip => chip.label).join('、') || '全部企业'
+  const targetOrder = active.value.params.sorts.map(sortLabel).join('、') || '默认顺序'
+  const targetParts: string[] = []
+  if (targetConditions !== conditions) targetParts.push(targetConditions)
+  if (targetOrder !== order) targetParts.push(targetOrder)
+  if (active.value.page !== result.page) targetParts.push(`第 ${active.value.page} 页`)
+  const targetClause = targetParts.length ? `；本次请求为${targetParts.join('，')}` : ''
+  return `保留上次成功结果（${conditions}，${order}，第 ${result.page} 页，共 ${result.total} 家）${targetClause}。`
 })
 const resultLabel = computed(() => {
   if (!hasCurrentSnapshot.value || !displayed.value) return ''

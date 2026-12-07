@@ -27,13 +27,12 @@ const effectiveDescription = computed(() => {
     return props.description ?? (props.compact ? '显示的是上次加载的结果。' : '筛选条件已保留，可以重新加载。')
   }
   const serverReason = extractForbiddenServerMessage(props.error)
-  const prefix = serverReason ?? '当前账号无权查看当前请求的数据。'
-  if (props.description) {
-    return `${prefix}${/[。！？.!?]$/.test(prefix) ? '' : '。'}${props.description}`
-  }
-  return props.compact
-    ? `${prefix}${/[。！？.!?]$/.test(prefix) ? '' : '。'}已保留上次成功结果，可以重新加载。`
-    : `${prefix}${/[。！？.!?]$/.test(prefix) ? '' : '。'}筛选条件已保留，可以重新加载。`
+  const distinctReason = serverReason && serverReason.replace(/[。！？.!?]+$/, '') !== effectiveTitle.value
+    ? serverReason
+    : null
+  const tail = props.description ?? (props.compact ? '已保留上次成功结果，可以重新加载。' : '筛选条件已保留，可以重新加载。')
+  if (!distinctReason) return tail
+  return `${distinctReason}${/[。！？.!?]$/.test(distinctReason) ? '' : '。'}${tail}`
 })
 </script>
 

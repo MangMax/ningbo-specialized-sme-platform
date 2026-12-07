@@ -4,7 +4,10 @@ export async function fetchPreviewSource(src: string, options: RequestInit): Pro
   const response = await fetchProtectedAppResource(src, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.data?.code ?? body?.message ?? String(response.status))
+    throw Object.assign(
+      new Error(body?.data?.code ?? body?.message ?? String(response.status)),
+      { status: response.status, statusCode: response.status },
+    )
   }
   return response
 }

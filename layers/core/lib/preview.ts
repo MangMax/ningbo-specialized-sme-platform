@@ -196,7 +196,7 @@ export function describeLoadError(err: unknown): string {
 
   if (/\b401\b/.test(raw)) return '当前会话已失效，请重新登录。'
   if (/\b404\b/.test(raw)) return '文件不存在。出处路径可能已变更,或文件已被移走。'
-  if (/\b403\b/.test(raw)) return '没有读取这个文件的权限。'
+  if (/\b403\b/.test(raw) || /^\s*forbidden\s*$/i.test(raw)) return '没有读取这个文件的权限。'
   if (/\b415\b/.test(raw)) return '这个格式不在预览范围内。'
   if (/\b500\b/.test(raw)) return '文件服务出错了,稍后再试。'
   if (/password|encrypt|加密/i.test(raw)) return '文件已加密,需要密码才能打开。'

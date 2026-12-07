@@ -14,3 +14,29 @@ it('opens Markdown and code from the shared entry including named blobs', async 
   expect(wrapper.find('script, iframe, canvas').exists()).toBe(false)
   wrapper.unmount()
 })
+
+it('hides same-resource download on 403, restores content on retry 200, and keeps download on other errors', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403, headers: { 'content-type': 'application/json' } }))
+    .mockResolvedValueOnce(new Response('合成公告原文'))
+    .mockResolvedValueOnce(new Response('server error', { status: 500 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(FilePreview, { props: { src: '/api/files/notice.txt', name: 'notice.txt' } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('无权预览此文件')
+  expect(wrapper.text()).not.toContain('下载原文')
+  expect(wrapper.find('a[download]').exists()).toBe(false)
+
+  const retryButton = wrapper.findAll('button').find(b => b.text().includes('重试'))
+  expect(retryButton).toBeDefined()
+  await retryButton!.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('合成公告原文')
+
+  await wrapper.setProps({ src: '/api/files/broken.txt', name: 'broken.txt' })
+  await flushPromises()
+  expect(wrapper.text()).toContain('文件打不开')
+  expect(wrapper.text()).toContain('下载原文')
+  wrapper.unmount()
+})

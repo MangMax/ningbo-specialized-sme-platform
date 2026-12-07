@@ -190,6 +190,9 @@ function openUpload() {
 
 function openRecovery() {
   if (!canWrite.value) return
+  deleteReturnFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null
   deleting.value = null
   deleteFailure.value = ''
   deleteOpen.value = true
@@ -237,6 +240,32 @@ const deleting = ref<ListedFile | null>(null)
 const deleteOpen = ref(false)
 const deletePending = ref(false)
 const deleteFailure = ref('')
+const rowActionTriggers = new Map<number, HTMLElement>()
+let deleteReturnFocus: HTMLElement | null = null
+
+function resolveElement(instance: unknown): HTMLElement | null {
+  if (instance instanceof HTMLElement) return instance
+  if (instance && typeof instance === 'object' && '$el' in instance) {
+    const el = (instance as { $el?: unknown }).$el
+    if (el instanceof HTMLElement) return el
+  }
+  return null
+}
+
+function setRowActionTrigger(fileId: number, instance: unknown) {
+  const el = resolveElement(instance)
+  if (el) rowActionTriggers.set(fileId, el)
+  else rowActionTriggers.delete(fileId)
+}
+
+function restoreDeleteFocus(event: Event) {
+  const target = deleteReturnFocus
+  deleteReturnFocus = null
+  if (target && target.isConnected) {
+    event.preventDefault()
+    target.focus()
+  }
+}
 
 const previewOpen = ref(false)
 const previewFile = ref<ListedFile | null>(null)
@@ -251,6 +280,7 @@ function openEdit(row: ListedFile) {
 
 function openDelete(row: ListedFile) {
   if (!canWrite.value) return
+  deleteReturnFocus = rowActionTriggers.get(row.id) ?? null
   deleting.value = row
   deleteFailure.value = ''
   deleteOpen.value = true
@@ -562,6 +592,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                     <DropdownMenu>
                       <DropdownMenuTrigger as-child>
                         <Button
+                          :ref="(instance: unknown) => setRowActionTrigger(row.id, instance)"
                           variant="ghost"
                           size="icon-sm"
                           class="text-muted-foreground hover:text-foreground size-7"
@@ -665,6 +696,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
       :pending="deletePending"
       :failure="deleteFailure"
       @confirm="confirmDelete"
+      @close-auto-focus="restoreDeleteFocus"
     />
 
     <PdfViewDialog

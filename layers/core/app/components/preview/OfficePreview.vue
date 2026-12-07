@@ -5,6 +5,7 @@ import type { LucideIcon } from '@lucide/vue'
 import PreviewStates from '#core/app/components/preview/PreviewStates.vue'
 import PreviewToolbar from '#core/app/components/preview/PreviewToolbar.vue'
 import { resolvePreviewKind, describeLoadError, type PreviewKind } from '#core/lib/preview'
+import { isAuthStatusError } from '#core/lib/auth-redirect'
 import { fetchPreviewSource } from './fetch-preview-source'
 
 /**
@@ -52,6 +53,7 @@ const host = ref<HTMLElement | null>(null)
 const viewer = shallowRef<ViewerHandle | null>(null)
 const status = ref<'loading' | 'ready' | 'error' | 'unsupported'>('loading')
 const errorMessage = ref('')
+const forbidden = ref(false)
 const progress = ref<number | null>(null)
 const zoom = ref(1)
 const index = ref(1)
@@ -173,6 +175,7 @@ async function createViewer(
 
 function fail(err: unknown) {
   status.value = 'error'
+  forbidden.value = isAuthStatusError(err, 403)
   errorMessage.value = describeLoadError(err)
   emit('error', errorMessage.value)
 }
@@ -194,6 +197,7 @@ async function mount() {
   request = controller
   status.value = 'loading'
   errorMessage.value = ''
+  forbidden.value = false
   progress.value = null
 
   try {
@@ -292,7 +296,7 @@ if (typeof document !== 'undefined') {
       :index="index"
       :count="count"
       :zoom="status === 'ready' ? zoom : null"
-      :href="src"
+      :href="forbidden ? null : src"
       :fullscreen="fullscreen"
       :actions-disabled="status === 'error'"
       @prev="go(-1)"
@@ -320,6 +324,7 @@ if (typeof document !== 'undefined') {
         class="bg-card absolute inset-0 z-10"
         :status="status"
         :message="errorMessage"
+        :forbidden="forbidden"
         :progress="progress"
         retryable
         @retry="mount"
