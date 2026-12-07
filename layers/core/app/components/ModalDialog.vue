@@ -46,6 +46,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
+  openAutoFocus: [event: Event]
   closeAutoFocus: [event: Event]
 }>()
 
@@ -92,6 +93,7 @@ function close() {
       @escape-key-down="onEscapeKeyDown"
       @pointer-down-outside="blockClose"
       @interact-outside="blockClose"
+      @open-auto-focus="emit('openAutoFocus', $event)"
       @close-auto-focus="emit('closeAutoFocus', $event)"
     >
       <header class="flex shrink-0 flex-col gap-1.5 border-b px-5 py-3.5 sm:px-6">

@@ -1,6 +1,9 @@
+import { AUTH_API_KEY_PRESETS, type AuthApiKeyPreset, type AuthPermissionMap } from '../../lib/admin-api-key-contract'
+
+export { AUTH_API_KEY_PRESETS, FULL_ADMIN_SESSION_PERMISSIONS, type AuthApiKeyPreset, type AuthPermissionMap } from '../../lib/admin-api-key-contract'
+
 export type AuthSurface = 'rest' | 'mcp'
 export type AuthResource = 'surface' | 'business' | 'files' | 'jobs' | 'logs'
-export type AuthPermissionMap = Record<string, string[]>
 
 export interface AdminPrincipal {
   type: 'admin'
@@ -23,62 +26,6 @@ export interface ScheduledServicePrincipal {
 }
 
 export type AuthPrincipal = AdminPrincipal | AnonymousPrincipal | ScheduledServicePrincipal
-
-export const FULL_ADMIN_SESSION_PERMISSIONS: Readonly<AuthPermissionMap> = Object.freeze({
-  surface: ['rest', 'mcp'],
-  business: ['read', 'write'],
-  files: ['read', 'write'],
-  jobs: ['read', 'write'],
-  logs: ['read', 'write'],
-})
-
-export const AUTH_API_KEY_PRESETS = {
-  mcp_readonly: {
-    prefix: 'nbmcp_',
-    permissions: {
-      surface: ['mcp'],
-      business: ['read'],
-      files: ['read'],
-      jobs: ['read'],
-    },
-  },
-  mcp_ingestion: {
-    prefix: 'nbmcp_',
-    permissions: {
-      surface: ['mcp'],
-      business: ['read', 'write'],
-      files: ['read', 'write'],
-      jobs: ['read', 'write'],
-    },
-  },
-  rest_readonly: {
-    prefix: 'nbrest_',
-    permissions: {
-      surface: ['rest'],
-      business: ['read'],
-      files: ['read'],
-      jobs: ['read'],
-    },
-  },
-  rest_automation: {
-    prefix: 'nbrest_',
-    permissions: {
-      surface: ['rest'],
-      business: ['read', 'write'],
-      files: ['read', 'write'],
-      jobs: ['read', 'write'],
-    },
-  },
-  ops_logs_read: {
-    prefix: 'nblogs_',
-    permissions: {
-      surface: ['rest', 'mcp'],
-      logs: ['read'],
-    },
-  },
-} as const satisfies Record<string, { prefix: string; permissions: AuthPermissionMap }>
-
-export type AuthApiKeyPreset = keyof typeof AUTH_API_KEY_PRESETS
 
 export function isAuthApiKeyPreset(value: unknown): value is AuthApiKeyPreset {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(AUTH_API_KEY_PRESETS, value)
