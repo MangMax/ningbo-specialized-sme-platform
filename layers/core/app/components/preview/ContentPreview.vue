@@ -83,8 +83,8 @@ function download() {
           <span class="shrink-0 text-xs font-medium">{{ name }}</span>
         </template>
         <template v-else>
-          <span v-if="!hideName" class="truncate text-xs font-medium" :title="name">{{ name }}</span>
-          <span class="text-muted-foreground shrink-0 text-xs">{{ format === 'markdown' ? 'Markdown 文档' : '代码 / 纯文本' }} · {{ language }}</span>
+          <span v-if="!hideName" class="min-w-0 truncate text-xs font-medium" :title="name">{{ name }}</span>
+          <span class="text-muted-foreground shrink-0 text-xs" :class="hideName ? 'inline' : 'hidden sm:inline'">{{ format === 'markdown' ? 'Markdown 文档' : '代码 / 纯文本' }} · {{ language }}</span>
         </template>
       </div>
       <Button v-if="format === 'markdown'" variant="ghost" size="sm" :aria-pressed="mode === 'source'" @click="changeMode">{{ mode === 'rendered' ? '查看源码' : '渲染预览' }}</Button>
