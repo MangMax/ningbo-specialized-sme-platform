@@ -13,7 +13,10 @@ export {
 } from './utils/enterprise-supplement'
 export { verifyRegisteredFileRead } from './utils/file-read'
 export { jobsEnabled, useJobsDb, startJobs, stopJobs } from './utils/postgres-jobs'
-export type { JobCompletion, JobParseResult, JobSpec } from './utils/job-contract'
+export {
+  jobInitiatorFromAdmin, jobReopenerFromAdmin, scheduledJobInitiator,
+  type JobCompletion, type JobExecutionPrincipal, type JobInitiator, type JobParseResult, type JobReopener, type JobSpec,
+} from './utils/job-contract'
 export { closeTaskCenterEvents } from './utils/task-center-events'
 export { stageJob, type PostgresJobContext, type PostgresJobSpec, type PostgresJobTransaction } from './utils/job-runner-postgres'
 export { getJob, reopenJob, type PostgresJobSnapshot } from './utils/job-store-postgres'

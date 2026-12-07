@@ -1,10 +1,11 @@
-import { isMcpWriteTool } from '../../../server/mcp-access-policy'
+import { MCP_TOOL_AUTH_POLICIES } from '../../../server/mcp-access-policy'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handlePlatformBatchRequest } from '../../../layers/sme-roster/server/utils/platform-batch-http'
 import { MAX_BATCH_ATTEMPTS } from '../../../layers/sme-roster/lib/platform/batch-query'
+import { fixturePrincipal, registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { runningJobRunner, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
@@ -24,7 +25,12 @@ beforeEach(async () => {
 })
 
 const uscc = '91330211255994457P'
-const invoke = (action: 'submit' | 'status' | 'item' | 'retry', body?: unknown, batchId?: string, itemId?: string, authorized = true) => handlePlatformBatchRequest(action, { body, batchId, itemId, headers: authorized ? { authorization: `Bearer ${token}` } : {} }, { apiToken: token, filesDir: dir })
+const invoke = (action: 'submit' | 'status' | 'item' | 'retry', body?: unknown, batchId?: string, itemId?: string, authorized = true) =>
+  handlePlatformBatchRequest(
+    action,
+    { body, batchId, itemId },
+    { principal: authorized ? fixturePrincipal : undefined, filesDir: dir },
+  )
 function response(grid: string, rows: Record<string, string>[], page = 1, total = rows.length) {
   // Recognized queries require size metadata; legacy fixtures leave it optional.
   return { ok: true, status: 200, text: async () => JSON.stringify({ zrarData: { grid: { [grid]: { pageSet: rows, page, ...(grid === 'businessGrid' ? { pageSize: 1 } : {}), maxCount: total, maxPage: Math.max(1, total) } } } }) }
@@ -36,6 +42,7 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   vi.stubEnv('MIIT_COOKIE', '')
   vi.stubEnv('MIIT_COOKIE_FILE', '')
+  await registerFixtureAdmin(usePostgresDirectoryDb().$client, token)
 }, 30_000)
 afterAll(async () => {
   await stopJobs()
@@ -312,7 +319,7 @@ it('all batches singles and legacy retry backoff share the process-wide maximum 
 })
 it('MCP batch submit status item and retry return schema-valid equivalent REST business results', async () => {
   const request = (action: 'status' | 'item', batchId: string, itemId?: string) =>
-    handlePlatformBatchRequest(action, { batchId, itemId }, { apiToken: token, filesDir: dir })
+    handlePlatformBatchRequest(action, { batchId, itemId }, { filesDir: dir })
   try {
     await updatePostgresCredentialState(usePostgresDirectoryDb(), { 'sme-roster.miitCookie': cookie })
     vi.doMock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
@@ -326,12 +333,13 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
       const n = Number(new URLSearchParams(init.body).get('pageNum'))
       return failing && n === 2 ? { ok: false, status: 503, text: async () => '' } : response('applyGrid', [{ qymc: '合成多关系', relation: String(n), tyshxydm: uscc }], n, 2)
     })
-    const { result: wire } = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] })
+    const mcpEvent = { context: { authPrincipal: fixturePrincipal } }
+    const { result: wire } = await submit.handler({ items: [{ query: { source: 'queryList', name: '合成', pageSize: 1 } }] }, mcpEvent)
     const receipt = wire.structuredContent
     expect(JSON.parse(wire.content[0].text)).toEqual(receipt)
     expect(submit.outputSchema.safeParse(receipt).success).toBe(true)
-    expect(isMcpWriteTool(submit.name)).toBe(true)
-    expect(isMcpWriteTool(retry.name)).toBe(true)
+    expect(MCP_TOOL_AUTH_POLICIES[submit.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'jobs:write' } })
+    expect(MCP_TOOL_AUTH_POLICIES[retry.name as keyof typeof MCP_TOOL_AUTH_POLICIES]).toEqual({ kind: 'static', requirement: { surface: 'mcp', permission: 'jobs:write' } })
     await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent.state).toBe('failed')
     const a = (await status.handler({ batchId: receipt.batchId })).result.structuredContent
     const b = (await request('status', receipt.batchId)).body
@@ -340,7 +348,7 @@ it('MCP batch submit status item and retry return schema-valid equivalent REST b
     const individual = (await item.handler({ batchId: receipt.batchId, itemId: receipt.itemIds[0] })).result.structuredContent
     expect(individual).toEqual((await request('item', receipt.batchId, receipt.itemIds[0])).body)
     failing = false
-    await retry.handler({ batchId: receipt.batchId, itemIds: receipt.itemIds })
+    await retry.handler({ batchId: receipt.batchId, itemIds: receipt.itemIds }, mcpEvent)
     await expect.poll(async () => (await status.handler({ batchId: receipt.batchId })).result.structuredContent).toMatchObject({ completeness: 'complete', attempt: 2 })
   } finally {
     await whenIdle()

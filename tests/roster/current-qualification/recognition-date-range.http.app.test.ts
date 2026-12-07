@@ -16,10 +16,12 @@ import { fresh, year, type Event } from '../current-export/fixtures/specialized-
 
 const dir = mkdtempSync(join(tmpdir(), 'recognition-date-range-'))
 const f = nativeAppAdapter({ dir, token: 'synthetic-recognition-date-range' })
+let session: Awaited<ReturnType<typeof f.signInAdmin>>
 let pool: Pool | undefined
 let db: ReturnType<typeof drizzle<Record<string, never>>>
 beforeAll(async () => {
   await f.start()
+  session = await f.signInAdmin()
   pool = new Pool({ connectionString: f.postgresUrl, options: '-c search_path=business,public' })
   db = drizzle({ client: pool })
 }, 45_000)
@@ -66,12 +68,12 @@ async function eventsForEnterprise(id: number, awardsOnly = false) {
 }
 
 async function query(params: Record<string, string>) {
-  const response = await fetch(f.url('/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...params })))
+  const response = await f.request('/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...params }))
   return { response, body: await response.json() as any }
 }
 
 async function mcp(args: Record<string, unknown>) {
-  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 155, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'innovative_sme', ...args } } }) })
+  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 155, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'innovative_sme', ...args } } }) })
   expect(response.status).toBe(200)
   const raw = await response.text()
   const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
@@ -184,7 +186,7 @@ it('uses a source period without manual admission or fabricated publication reco
   expect(knownYear.body).toMatchObject({total:1,uncertainTotal:0,rows:[{enterpriseId:migrant.enterprise.id,firstYear:null,recognition:{precision:'year',year:year-1}}]})
   const partialYear=await query({recognitionFrom:`${year-1}-02-01`,recognitionTo:`${year-1}-12-31`})
   expect(partialYear.body).toMatchObject({total:0,uncertainTotal:1,rows:[]})
-  const detail=await fetch(f.url(`/api/roster/enterprises/${migrant.enterprise.id}`)).then(r=>r.json())
+  const detail=await f.request(`/api/roster/enterprises/${migrant.enterprise.id}`).then(r=>r.json())
   expect(detail.events).toEqual([])
   expect(detail.qualificationAssessment.titles.find((t:any)=>t.titleCode==='innovative_sme').evidence).toEqual([])
   expect((await query({status:'unrecognized',recognitionFrom:`${year}-01-01`,recognitionTo:`${year}-12-31`})).body).toMatchObject({total:0,uncertainTotal:0,rows:[]})
@@ -204,7 +206,7 @@ it('rejects invalid dates and a maintenance batch without its year', async () =>
 
 it('rejects invalid new filters at original MCP JSON-RPC transport', async () => {
   for (const arguments_ of [{maintenanceBatch:2},{recognitionFrom:'2024-01-01'},{validYear:2024,unknownFilter:'ignored'}]) {
-    const response=await fetch(f.url('/mcp'),{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:155,method:'tools/call',params:{name:'list_current_qualified_enterprises',arguments:{titleCode:'innovative_sme',...arguments_}}})})
+    const response=await fetch(f.url('/mcp'),{method:'POST',headers:{ ...session.headers, accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:155,method:'tools/call',params:{name:'list_current_qualified_enterprises',arguments:{titleCode:'innovative_sme',...arguments_}}})})
     expect(response.status).toBe(400)
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(await response.json()).toMatchObject({jsonrpc:'2.0',id:155,error:{code:-32602}})

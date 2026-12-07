@@ -1,13 +1,13 @@
-import { defineEventHandler, getRouterParam } from 'h3'
+import { getRouterParam } from 'h3'
 import { createCoreRouteHandler } from './core-route'
 import { credentialContext } from './credential-resolution'
 import { postgresCredentialStorage } from './credential-state-postgres'
 import { handleCredentialsRequest } from './credentials-http'
-export function createCredentialsHandler() {
-  return createCoreRouteHandler((request, ctx) => handleCredentialsRequest('state', request, ctx, postgresCredentialStorage()), credentialContext)
-}
 
-export const credentialRevealHandler = defineEventHandler(event => createCoreRouteHandler(
-  (request, ctx) => handleCredentialsRequest('reveal', request, ctx, postgresCredentialStorage(), getRouterParam(event, 'key')),
-  credentialContext,
-)(event))
+export const credentialsHandler = createCoreRouteHandler(request =>
+  handleCredentialsRequest('state', request, credentialContext(), postgresCredentialStorage()),
+)
+
+export const credentialRevealHandler = createCoreRouteHandler((request, event) =>
+  handleCredentialsRequest('reveal', request, credentialContext(), postgresCredentialStorage(), getRouterParam(event, 'key')),
+)

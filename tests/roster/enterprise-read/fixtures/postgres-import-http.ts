@@ -2,6 +2,8 @@ import { createServer } from 'node:http'
 import * as h3 from 'h3'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { vi } from 'vitest'
+import { closePostgresAuthDb } from '../../../../db/postgresql/auth-client'
+import { fixtureRestAuth } from '../../../support/fixture-rest-auth'
 import { createRosterImportClient, type RosterImportClientOptions, type RosterImportRequest } from '../../../../layers/sme-roster/lib/roster-import-client'
 import { reviewPostgresFixtureRows } from '../../imports/fixtures/reviewed-announcement-postgres'
 
@@ -11,7 +13,7 @@ export async function startPostgresImportHttp(dir: string, token: string) {
   for (const [name, fn] of Object.entries({ createError, defineEventHandler, getQuery, getRouterParam, readBody, setHeader, setResponseStatus })) {
     vi.stubGlobal(name, fn)
   }
-  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir, apiToken: token }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir }))
   const preflight = (await import('../../../../layers/sme-roster/server/api/roster/import/preflight.post')).default
   const duplicate = (await import('../../../../layers/sme-roster/server/api/roster/import/duplicate-candidates.get')).default
   const commit = (await import('../../../../layers/sme-roster/server/api/roster/import/commit.post')).default
@@ -27,11 +29,18 @@ export async function startPostgresImportHttp(dir: string, token: string) {
    .post('/api/roster/import/intake/:id/supplement', supplement)
    .get('/api/roster/uscc-research', researchGet)
    .post('/api/roster/uscc-research', researchPost)
-  const server = createServer(h3.toNodeListener(h3.createApp().use(router)))
+  const server = createServer(h3.toNodeListener(h3.createApp().use(await fixtureRestAuth(token)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port
   return {
-    baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
-    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    baseUrl,
+    request: (path: string, init?: Pick<RequestInit, 'method' | 'body'>) => fetch(baseUrl + path, {
+      ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    }),
+    async close() {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+      await closePostgresAuthDb()
+    },
   }
 }
 

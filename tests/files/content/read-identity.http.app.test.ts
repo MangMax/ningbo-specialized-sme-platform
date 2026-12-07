@@ -1,38 +1,33 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { minimalPdf } from '../../support/minimal-pdf'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
+import { nativeAppAdapter } from '../../support/native-app'
 
 const dir = mkdtempSync(join(tmpdir(), 'read-311b-http-'))
 const root = join(dir, 'files')
 mkdirSync(root)
-let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
-let service: { baseUrl: string; stop(): Promise<void> }
-let output = ''
+const app = nativeAppAdapter({ dir, token: 'read-identity-fixture-key' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 beforeAll(async () => {
-  runtime = await postgresRuntimeFixture({ dir })
-  const port = await reserveLoopbackPort()
-  const child = spawnCompiledApp(port, {
-    cwd: resolve('.'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...runtime.env, NUXT_BUILD_DIR: join(dir, 'build'), NUXT_FILES_DIR: root, NUXT_INCOMING_DIR: join(dir, 'incoming') },
-  })
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-10000) })
-  service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) }
-  catch (error) { await service.stop(); throw new Error(`${error}\n${output}`) }
+  await app.start()
+  session = await app.signInAdmin()
 }, 90000)
-afterAll(async () => { await service?.stop(); runtime?.close(); rmSync(dir, { recursive: true, force: true }) })
-const rest = (url: string, init?: RequestInit) => fetch(service.baseUrl + url, init)
+afterAll(async () => {
+  try { await app.close() }
+  finally { rmSync(dir, { recursive: true, force: true }) }
+})
+const rest = (url: string, init: RequestInit = {}) => app.request(url, {
+  ...init, headers: { ...session.headers, ...Object.fromEntries(new Headers(init.headers)) },
+})
 async function rpc(name: string, args: unknown) {
   const res = await rest('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { result: body.result, value: JSON.parse(body.result.content[0].text) }
 }
-it('public raw ID/path Range HEAD and PDF/MCP reads retain registration across replacement and recovery', async () => {
+it('authorized raw ID/path Range HEAD and PDF/MCP reads retain registration across replacement and recovery', async () => {
   writeFileSync(join(root, 'public.pdf'), 'abc')
   const registration = await rest('/api/files/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ relPath: 'public.pdf' }) })
   expect(registration.status).toBe(201)
@@ -67,7 +62,7 @@ it('public raw ID/path Range HEAD and PDF/MCP reads retain registration across r
 })
 
 
-it.each(['render.pdf', 'render.v1.pdf', 'nested.v1/render.final.pdf'])('public rendered pages preserve source lineage and reject equal-size replacement before cache reuse: %s', async fileName => {
+it.each(['render.pdf', 'render.v1.pdf', 'nested.v1/render.final.pdf'])('authorized rendered pages preserve source lineage and reject equal-size replacement before cache reuse: %s', async fileName => {
   const original = minimalPdf({ pages: 1 })
   const replacement = Buffer.from(original)
   const marker = replacement.indexOf('400 200')

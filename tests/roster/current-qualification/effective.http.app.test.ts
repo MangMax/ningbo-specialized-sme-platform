@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as schema from '../fixtures/postgres-tables'
 import { qualificationExportFixture } from '../current-export/fixtures/qualification-export'
 const f = qualificationExportFixture()
+let session: Awaited<ReturnType<typeof f.signInAdmin>>
 beforeAll(async () => {
   const { enterprise, record } = await f.candidate('official478')
   await f.db.update(schema.record).set({ nameRaw: '未确认曾用名' }).where(eq(schema.record.id, record.id))
@@ -24,10 +25,11 @@ beforeAll(async () => {
   await f.candidate('ambiguous478',[{eventType:'award',year:2025,batchSeq:1},{eventType:'review',year:2025,decidedYear:2026,batchSeq:null,reviewOutcome:'passed'}])
   await f.candidate('review-only478',[{eventType:'review',year:null,decidedYear:2026,batchSeq:null,reviewOutcome:'passed'}])
   await f.start()
+  session = await f.signInAdmin()
 }, 60000)
 afterAll(() => f.close())
 it('HTTP keeps formal eligibility despite identity gaps and confirmed difference decisions', async () => {
-  const response = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&q=official478'))
+  const response = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&q=official478')
   expect(response.status).toBe(200)
   const body = await response.json()
   expect(body.total).toBe(1)
@@ -35,21 +37,21 @@ it('HTTP keeps formal eligibility despite identity gaps and confirmed difference
   expect(body.rows[0].notes.length).toBeGreaterThan(0)
 }, 60000)
 it('MCP returns the same effective status and notes as HTTP', async () => {
-  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'specialized_sme', q: 'official478' } } }) })
+  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'specialized_sme', q: 'official478' } } }) })
   expect(response.status).toBe(200)
   const raw = await response.text()
   const wire = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   expect(wire.error).toBeUndefined()
   expect(wire.result.isError).not.toBe(true)
   const body = JSON.parse(wire.result.content[0].text)
-  const http=await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&q=official478')).then(r=>r.json())
+  const http=await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&q=official478').then(r=>r.json())
   expect(body.total).toBe(1)
   expect(body.rows[0].qualificationAssessment.titles.map((t:any)=>t.effectiveQualification)).toEqual(http.rows[0].qualificationAssessment.titles.map((t:any)=>t.effectiveQualification))
 }, 60000)
 
 it.each(['cancelled','moved_out'])('HTTP excludes complete %s but retains incomplete evidence', async kind => {
  for (const complete of [true,false]) {
-  const response=await fetch(f.url(`/api/roster/current-enterprises?titleCode=specialized_sme&q=boundary478-${kind}-${complete}`))
+  const response=await f.request(`/api/roster/current-enterprises?titleCode=specialized_sme&q=boundary478-${kind}-${complete}`)
   expect(response.status).toBe(200)
   const body=await response.json()
   expect(body.total).toBe(complete ? 0 : 1)
@@ -57,8 +59,8 @@ it.each(['cancelled','moved_out'])('HTTP excludes complete %s but retains incomp
 },60000)
 
 it.each([['short478',0],['long478',1],['short-drift478',0],['long-drift478',1],['ambiguous478',1],['short-link478',0],['long-link478',1],['review-only478',1],['null-year478',1]])('HTTP and MCP retain official period despite gaps: %s',async (q,total) => {
- const http=await fetch(f.url(`/api/roster/current-enterprises?titleCode=specialized_sme&q=${q}`)).then(r=>r.json())
- const response=await fetch(f.url('/mcp'),{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'list_current_qualified_enterprises',arguments:{titleCode:'specialized_sme',q}}})})
+ const http=await f.request(`/api/roster/current-enterprises?titleCode=specialized_sme&q=${q}`).then(r=>r.json())
+ const response=await fetch(f.url('/mcp'),{method:'POST',headers:{ ...session.headers, accept:'application/json, text/event-stream','mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'list_current_qualified_enterprises',arguments:{titleCode:'specialized_sme',q}}})})
  const raw=await response.text()
  const wire=JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line=>line.startsWith('data: '))!.slice(6) : raw)
  const mcp=JSON.parse(wire.result.content[0].text)

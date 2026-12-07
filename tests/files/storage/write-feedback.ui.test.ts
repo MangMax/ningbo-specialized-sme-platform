@@ -48,7 +48,7 @@ function button(view: ReturnType<typeof mount>, label: string) {
  */
 const stubs = {
   PageHeader: { template: '<header><slot/><slot name="actions"/></header>' },
-  MultiSelectFilter: { name: 'MultiSelectFilter', props: ['modelValue', 'placeholder'], emits: ['update:modelValue'], template: '<button>{{ placeholder }}</button>' }, TablePagination: true, TableFailureState: true,
+  MultiSelectFilter: { name: 'MultiSelectFilter', props: ['modelValue', 'placeholder'], emits: ['update:modelValue'], template: '<button>{{ placeholder }}</button>' }, TablePagination: true,
   TableLoadingStatus: true, FileSegmentsEditor: true, PdfViewDialog: true,
   FilePreviewDialog: true, NuxtLink: { template: '<a><slot/></a>' },
   EditFileDialog: {
@@ -65,8 +65,9 @@ const stubs = {
   DropdownMenuContent: { template: '<div><slot /></div>' },
   DropdownMenuSeparator: { template: '<hr />' },
   DropdownMenuItem: {
+    props: ['disabled'],
     emits: ['select'],
-    template: '<button type="button" @click="$emit(\'select\')"><slot /></button>',
+    template: '<button type="button" :disabled="disabled" @click="!disabled && $emit(\'select\')"><slot /></button>',
   },
 }
 
@@ -85,7 +86,7 @@ describe('文件页写路径操作反馈', () => {
     vi.stubGlobal('useHead', vi.fn())
     vi.stubGlobal('definePageMeta', vi.fn())
     fetch = vi.fn(async (_url: string, options?: { method?: string }) => {
-      if (!options?.method || options.method === 'GET') return { rows: [file(1, '公告一')], total: 1 }
+      if (!options?.method || options.method === 'GET') return { rows: [file(1, '公告一')], total: 1, writeEnabled: true }
       return {}
     })
     vi.stubGlobal('$fetch', fetch)
@@ -168,7 +169,7 @@ describe('文件页写路径操作反馈', () => {
     // 再来一次,这次服务端拒绝 → 失败 toast 带重试
     fetch.mockImplementation(async (_url: string, options?: { method?: string }) => {
       if (options?.method === 'PATCH') throw Object.assign(new Error('conflict'), { data: { message: '版本冲突' } })
-      return { rows: [file(1, '公告一')], total: 1 }
+      return { rows: [file(1, '公告一')], total: 1, writeEnabled: true }
     })
     await view.get('[data-testid="emit-save"]').trigger('click')
     await flushPromises()
@@ -195,7 +196,7 @@ describe('文件页写路径操作反馈', () => {
 
     fetch.mockImplementation(async (_url: string, options?: { method?: string }) => {
       if (options?.method === 'DELETE') throw Object.assign(new Error('in use'), { data: { message: '文件被引用' } })
-      return { rows: [file(1, '公告一')], total: 1 }
+      return { rows: [file(1, '公告一')], total: 1, writeEnabled: true }
     })
     await button(view, '移出').trigger('click')
     await view.get('[data-testid="emit-confirm"]').trigger('click')
@@ -203,6 +204,70 @@ describe('文件页写路径操作反馈', () => {
     await see('移出文件失败')
     expect(toastText()).toContain('文件被引用')
     expect(toastRetryButton(), '失败 toast 必须带「重试」动作').toBeTruthy()
+  })
+
+  it('retains the last file row but suspends writes after a denied sort until retry succeeds', async () => {
+    expect(button(view, '上传文件').attributes('disabled')).toBeUndefined()
+    fetch.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }))
+    await view.findComponent({ name: 'TableSortHeading' }).get('button').trigger('click')
+    await flushPromises()
+    expect(view.get('tbody').text()).toContain('公告一')
+    expect(view.get('[data-testid="table-failure-title"]').text()).toContain('无权')
+    expect(button(view, '上传文件').attributes('disabled')).toBeDefined()
+    expect(button(view, '恢复隔离文件').attributes('disabled')).toBeDefined()
+    expect(view.find('[data-testid="file-library-readonly-notice"]').exists()).toBe(false)
+    await view.get('[data-testid="table-failure-state"] button').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-testid="table-failure-state"]').exists()).toBe(false)
+    expect(button(view, '上传文件').attributes('disabled')).toBeUndefined()
+  })
+
+  it('只读模式禁用上传、恢复与行写入口，仅显示一次只读原因且保留预览，并区分未知/403/网络失败', async () => {
+    fetch.mockImplementation(async () => ({ rows: [file(1, '只读公告')], total: 1, writeEnabled: false }))
+    view.unmount()
+    view = mount(FilesPage as never, { attachTo: document.body, global: { stubs } })
+    await flushPromises()
+
+    expect(view.findAll('[data-testid="file-library-readonly-notice"]')).toHaveLength(1)
+    expect(view.get('[data-testid="file-library-readonly-notice"]').text()).toContain('只读模式')
+    expect(button(view, '恢复隔离文件').attributes('disabled')).toBeDefined()
+    expect(button(view, '上传文件').attributes('disabled')).toBeDefined()
+    expect(button(view, '文件信息').attributes('disabled')).toBeDefined()
+    expect(button(view, '移出').attributes('disabled')).toBeDefined()
+    expect(button(view, '预览').attributes('disabled')).toBeUndefined()
+
+    // 同共享组件的名单文件页在只读模式下同样禁用写入口
+    view.unmount()
+    view = mount(RosterFilesPage as never, { attachTo: document.body, global: { stubs } })
+    await flushPromises()
+    expect(view.findAll('[data-testid="file-library-readonly-notice"]')).toHaveLength(1)
+    expect(button(view, '上传名单文件').attributes('disabled')).toBeDefined()
+    expect(button(view, '名单信息').attributes('disabled')).toBeDefined()
+    expect(button(view, '预览').attributes('disabled')).toBeUndefined()
+
+    // 403 失败时不误报只读模式，保留写禁用并将错误传给 TableFailureState
+    fetch.mockImplementation(async () => {
+      throw Object.assign(new Error('Forbidden'), { statusCode: 403, statusMessage: 'Forbidden' })
+    })
+    view.unmount()
+    view = mount(FilesPage as never, { attachTo: document.body, global: { stubs } })
+    await flushPromises()
+    expect(view.findAll('[data-testid="file-library-readonly-notice"]')).toHaveLength(0)
+    expect(button(view, '上传文件').attributes('disabled')).toBeDefined()
+    expect(view.get('[data-testid="table-failure-state"]').attributes('data-forbidden')).toBe('true')
+    expect(view.get('[data-testid="table-failure-title"]').text()).toContain('无权')
+
+    // 网络失败同样不误报只读模式
+    fetch.mockImplementation(async () => {
+      throw new Error('Failed to fetch')
+    })
+    view.unmount()
+    view = mount(FilesPage as never, { attachTo: document.body, global: { stubs } })
+    await flushPromises()
+    expect(view.findAll('[data-testid="file-library-readonly-notice"]')).toHaveLength(0)
+    expect(button(view, '上传文件').attributes('disabled')).toBeDefined()
+    expect(view.get('[data-testid="table-failure-state"]').attributes('data-forbidden')).toBeUndefined()
+    expect(view.get('[data-testid="table-failure-title"]').text()).toBe('文件列表暂时无法加载')
   })
 
 })

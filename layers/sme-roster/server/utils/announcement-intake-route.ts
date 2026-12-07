@@ -1,7 +1,5 @@
-import { checkBrowserReviewRequest } from './browser-review-access'
 import { rosterWriteEnabled } from './postgres-roster-db'
 import { z } from 'zod'
-import { requireApiToken } from '../../../core/server/utils/api-guard'
 import { EnterpriseKernelError } from '../../../core/server/public'
 import { ImportReceiptError } from './import-receipt-model'
 import { OfficialFactError } from './official-evidence-claim-model'
@@ -10,13 +8,11 @@ import { requestLogContext, type LogContext } from '../../../core/lib/logging'
 const idSchema = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 export function intakeRoute<T>(handle: (id: number, input: T, filesDir: string, context: LogContext) => unknown, schema?: z.ZodType<T>, access: 'token' | 'browser-read' | 'browser-write' = 'token') {
   return defineEventHandler(async event => {
-    if (access === 'token') requireApiToken(event)
     setHeader(event, 'cache-control', 'no-store')
     if (access === 'browser-write') {
-      const gate = checkBrowserReviewRequest(event, { write: true })
-      if (!gate.ok) {
-        setResponseStatus(event, gate.status)
-        return { error: { code: gate.code, message: gate.message } }
+      if (event.req.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
+        setResponseStatus(event, 415)
+        return { error: { code: 'unsupported_media_type', message: '公告补录需要 application/json 请求' } }
       }
       if (!rosterWriteEnabled()) {
         setResponseStatus(event, 503)

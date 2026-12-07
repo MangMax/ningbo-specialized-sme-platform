@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<{
    */
   focusableContent?: boolean
 }>(), { format: 'markdown', language: '', name: '正文.md', theme: 'light', mode: 'rendered', readonly: true, hideToolbar: false, wrap: false, contentClass: '', focusableContent: false })
-const emit = defineEmits<{ 'update:mode': [mode: 'rendered' | 'source']; copy: [source: string]; error: [message: string] }>()
+const emit = defineEmits<{ 'update:mode': [mode: 'rendered' | 'source']; 'update:wrap': [wrap: boolean]; copy: [source: string]; error: [message: string] }>()
 const mounted = ref(false)
 onMounted(() => { mounted.value = true })
 const mode = ref(props.mode)
@@ -45,6 +45,7 @@ watch(() => props.wrap, value => { wrap.value = value })
 watch(() => props.theme, value => { localTheme.value = value })
 watch(() => props.source, () => { failed.value = false; message.value = '' })
 function changeMode() { mode.value = mode.value === 'rendered' ? 'source' : 'rendered'; emit('update:mode', mode.value) }
+function toggleWrap() { wrap.value = !wrap.value; emit('update:wrap', wrap.value) }
 onErrorCaptured(() => {
   failed.value = true
   message.value = '渲染失败，已保留源码。'
@@ -82,8 +83,8 @@ function download() {
           <span class="shrink-0 text-xs font-medium">{{ name }}</span>
         </template>
         <template v-else>
-          <span v-if="!hideName" class="truncate text-xs font-medium" :title="name">{{ name }}</span>
-          <span class="text-muted-foreground shrink-0 text-xs">{{ format === 'markdown' ? 'Markdown 文档' : '代码 / 纯文本' }} · {{ language }}</span>
+          <span v-if="!hideName" class="min-w-0 truncate text-xs font-medium" :title="name">{{ name }}</span>
+          <span class="text-muted-foreground shrink-0 text-xs" :class="hideName ? 'inline' : 'hidden sm:inline'">{{ format === 'markdown' ? 'Markdown 文档' : '代码 / 纯文本' }} · {{ language }}</span>
         </template>
       </div>
       <Button v-if="format === 'markdown'" variant="ghost" size="sm" :aria-pressed="mode === 'source'" @click="changeMode">{{ mode === 'rendered' ? '查看源码' : '渲染预览' }}</Button>
@@ -92,7 +93,7 @@ function download() {
         <DropdownMenuTrigger as-child><Button variant="ghost" size="sm">更多操作</Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuGroup>
-            <DropdownMenuItem @select="wrap = !wrap">{{ wrap ? '取消换行' : '自动换行' }}</DropdownMenuItem>
+            <DropdownMenuItem @select="toggleWrap">{{ wrap ? '取消换行' : '自动换行' }}</DropdownMenuItem>
             <DropdownMenuItem @select="localTheme = localTheme === 'light' ? 'dark' : 'light'">{{ localTheme === 'light' ? '深色主题' : '浅色主题' }}</DropdownMenuItem>
             <DropdownMenuItem @select="download">下载</DropdownMenuItem>
           </DropdownMenuGroup>

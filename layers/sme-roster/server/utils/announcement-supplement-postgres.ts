@@ -81,7 +81,7 @@ export async function supplementPostgresAnnouncement(db: NodePgDatabase, id: num
     }
     const startedAt = new Date().toISOString()
     const operation = preflight ? 'preflight' : 'commit'
-    const steps = createPostgresImportSteps(operation,request,filesDir,true)
+    const steps = createPostgresImportSteps(request, filesDir, true)
     const createBatch = async (connection: Tx) => {
       const [batch] = await connection.insert(importBatch).values({
         idempotencyKey: request.idempotencyKey, sourceKind: request.sourceKind, sourceIdentity: request.sourceIdentity,

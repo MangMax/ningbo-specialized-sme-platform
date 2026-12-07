@@ -20,7 +20,7 @@ beforeAll(async () => {
 },60000)
 afterAll(() => f.close())
 it('public current-enterprises includes an irregularly renewed enterprise despite its future review', async () => {
-  const response = await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&q=irregular477'))
+  const response = await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&q=irregular477')
   expect(response.status).toBe(200)
   const body = await response.json()
   expect(body.total).toBe(1)
@@ -29,6 +29,6 @@ it('public current-enterprises includes an irregularly renewed enterprise despit
 },60000)
 
 it('public reader selects a later actual pass on an older origin',async()=>{
- const body=await fetch(f.url('/api/roster/current-enterprises?titleCode=specialized_sme&q=cross-origin477')).then(r=>r.json())
+ const body=await f.request('/api/roster/current-enterprises?titleCode=specialized_sme&q=cross-origin477').then(r=>r.json())
  expect(body.rows.map((r:any)=>r.name)).toEqual(['cross-origin477'])
 },60000)

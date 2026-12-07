@@ -1,3 +1,5 @@
+import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
@@ -46,7 +48,7 @@ const submit = (key: string, extra = {}) => fetch(url('/api/roster/exports/curre
 async function terminal(id: string) {
   const deadline = Date.now() + 30000
   while (Date.now() < deadline) {
-    const job = await json(await fetch(url('/api/jobs/' + id)))
+    const job = await json(await fetch(url('/api/jobs/' + id), { headers }))
     if (['done','failed','cancelled'].includes(job.state)) return job
     await new Promise(r => setTimeout(r, 30))
   }
@@ -104,7 +106,7 @@ async function seedLoadCandidates(count: number) {
 function warmRead(path: string) {
   // Open a fresh connection before the timed requests.
   return new Promise<number | undefined>((resolve, reject) => {
-    const request = get(url(path), { agent: false }, response => {
+    const request = get(url(path), { agent: false, headers }, response => {
       response.once('error', reject)
       response.once('end', () => resolve(response.statusCode))
       response.resume()
@@ -118,12 +120,13 @@ async function startService() {
   servicePid = child.pid!
   let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-12000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child), diagnostics: () => ({ pid: child.pid, exitCode: child.exitCode, signalCode: child.signalCode, output }) }
-  try { await waitForHttp(url('/api/jobs/kinds'), { timeoutMs: 60000, child }) } catch (e) { await service.stop(); throw new Error(String(e) + output) }
+  try { await waitForHttp(url('/api/health'), { timeoutMs: 60000, child }) } catch (e) { await service.stop(); throw new Error(String(e) + output) }
 }
 beforeAll(async () => {
   await readDevelopmentDiscovery()
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, token)
   db = drizzle(pool)
   await startService()
 }, 90_000)
@@ -181,7 +184,7 @@ it('阻塞执行、背压、取消与失败', async () => {
     const elapsed = performance.now()-started
     expect(secondResponse.status).toBe(202); expect(elapsed).toBeLessThan(1000)
     const second = await json(secondResponse); queued.push(second.jobId)
-    const state = await json(await fetch(url('/api/jobs/'+second.jobId)))
+    const state = await json(await fetch(url('/api/jobs/'+second.jobId), { headers }))
     expect(state.state).toBe('queued'); expect(state.percent).toBeNull()
     for(let i=0;i<7;i++) { const r=await submit('capacity-'+i); expect(r.status).toBe(202); queued.push((await json(r)).jobId) }
     expect((await submit('over-capacity')).status).toBe(429)
@@ -214,7 +217,7 @@ it('万行快照与普通请求响应', async () => {
   const id=(await json(accepted)).jobId
   let active:any
   for(let i=0;i<500;i++) {
-    active=await json(await fetch(url('/api/jobs/'+id)))
+    active=await json(await fetch(url('/api/jobs/'+id), { headers }))
     if(active.state==='running' && active.progress.done>=100) break
     if(['done','failed','cancelled'].includes(active.state)) break
     await new Promise(r=>setTimeout(r,10))
@@ -231,7 +234,7 @@ it('万行快照与普通请求响应', async () => {
   await confirmCurrentExportExclusion(service.baseUrl,headers,last.id,'snapshot-typed-exclusion')
   const latencies:number[]=[]
   for(let i=0;i<4;i++) for(const path of [listPath,detailPath,'/api/files?limit=20']) {
-    const t=performance.now(), response=await fetch(url(path));await response.arrayBuffer()
+    const t=performance.now(), response=await fetch(url(path),{headers});await response.arrayBuffer()
     latencies.push(performance.now()-t);expect(response.status).toBe(200)
   }
   expect(Math.max(...latencies)).toBeLessThan(2000)
@@ -268,18 +271,19 @@ it('重启保留已完成文件并在下次导出清理中断产物', async () =
   const interruptedAt = new Date().toISOString()
   await db.insert(jobTable).values({ id: interruptedId, kind: 'current-roster-export',
     params: JSON.stringify({ titleCode: 'little_giant', clientRequestId: 'interrupted' }),
-    state: 'running', progress: JSON.stringify({ done: 1, total: 20 }), createdAt: interruptedAt, startedAt: interruptedAt })
+    state: 'running', progress: JSON.stringify({ done: 1, total: 20 }), createdAt: interruptedAt, startedAt: interruptedAt,
+    initiatedByType: 'admin', initiatedById: 'fixture-admin-u1', initiatedVia: 'api_key' })
   writeFileSync(join(exportDir,interruptedId+'.part'),'incomplete')
   writeFileSync(join(exportDir,interruptedId+'.xlsx'),'unpublished-orphan')
   await startService()
-  const interrupted=await json(await fetch(url('/api/jobs/'+interruptedId)))
+  const interrupted=await json(await fetch(url('/api/jobs/'+interruptedId), { headers }))
   expect(interrupted.state).toBe('failed');expect(interrupted.error).toContain('重启')
   expect((await fetch(url('/api/job-artifacts/'+interruptedId),{headers})).status).toBe(404)
   await workbook('cleanup-after-restart')
   expect(existsSync(join(exportDir,interruptedId+'.part'))).toBe(false)
   expect(existsSync(join(exportDir,interruptedId+'.xlsx'))).toBe(false)
   expect(readFileSync(unownedArtifact, 'utf8')).toBe('other database')
-  const restored=await json(await fetch(url('/api/jobs/'+finished.job.id)))
+  const restored=await json(await fetch(url('/api/jobs/'+finished.job.id), { headers }))
   expect(restored.state).toBe('done');expect(restored.result.artifact.availability).toBe('available')
   const bytes=Buffer.from(await (await fetch(url(restored.result.artifact.downloadUrl),{headers})).arrayBuffer())
   expect(bytes.equals(finished.bytes)).toBe(true)
@@ -316,7 +320,7 @@ it('未知周期、同年恢复与执行版本', async () => {
   const before=await businessDigest()
   const response=await submit('unknown-cycle'),id=(await json(response)).jobId
   let active:any
-  for(let i=0;i<500;i++) {active=await json(await fetch(url('/api/jobs/'+id)));if(active.result?.snapshotId===id || ['done','failed','cancelled'].includes(active.state))break;await new Promise(r=>setTimeout(r,10))}
+  for(let i=0;i<500;i++) {active=await json(await fetch(url('/api/jobs/'+id), { headers }));if(active.result?.snapshotId===id || ['done','failed','cancelled'].includes(active.state))break;await new Promise(r=>setTimeout(r,10))}
   expect(active.result.ruleVersion).toBe(CURRENT_RULE_VERSION)
   expect(active.result.snapshotId).toBe(id)
   const job=await terminal(id);expect(job.state).toBe('done')
@@ -339,12 +343,13 @@ it('未知周期、同年恢复与执行版本', async () => {
 it('OpenAPI任务与受控下载发现', async () => {
   const response=await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())));expect(response.status).toBe(200)
   const spec=await json(response)
-  expect(spec.paths['/api/roster/exports/current/little-giant'].post.security).toEqual([{bearerAuth:[]}])
+  expect(spec.paths['/api/roster/exports/current/little-giant'].post.security).toEqual(REST_ADMIN_SECURITY)
   expect(spec.paths['/api/jobs/kinds'].get.responses['200']).toBeDefined()
-  const kinds = await fetch(url('/api/jobs/kinds'))
+  expect(spec.paths['/api/jobs/kinds'].get.security).toEqual(REST_ADMIN_SECURITY)
+  const kinds = await fetch(url('/api/jobs/kinds'), { headers })
   expect(kinds.status).toBe(200)
   expect((await kinds.json()).kinds).toContainEqual(expect.objectContaining({ kind: 'current-roster-export', status: 'ready' }))
-  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual([{bearerAuth:[]}])
+  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual(REST_ADMIN_SECURITY)
   expect(spec.paths['/api/job-artifacts/{id}'].get.responses['200'].content['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].schema.format).toBe('binary')
 })
 it('产物存储错误不泄露路径', async () => {

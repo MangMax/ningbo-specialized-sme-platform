@@ -1,8 +1,9 @@
 import { join, resolve } from 'node:path'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
+import { registerFixtureAdmin, signInFixtureAdmin } from './admin-auth'
 import { postgresRuntimeFixture } from './postgres-fixture.mjs'
-import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild } from './owned-process.mjs'
+import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from './owned-process.mjs'
 
 type Launch = (context: { cwd: string; port: number }) => {
   args: string[]
@@ -37,6 +38,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
     postgresUrl = connection.href
     pool = new pg.Pool({ connectionString: postgresUrl, options: '-c search_path=business,public' })
     db = drizzle(pool)
+    if (token) await registerFixtureAdmin(pool, token)
   }
 
   async function stopRuntime(keepTemplate = false) {
@@ -70,8 +72,8 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       if (!externalUrl) await prepare()
       const child = spawnOwnedChild(process.execPath, command.args, {
         cwd, stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          ...process.env,
+        env: withTestAuthSecret(process.env, {
+          NUXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
           NUXT_BUILD_DIR: join(dir, 'build'), NUXT_DB_READONLY: '0',
           NUXT_ROSTER_EXPORT_DIR: exportsDir(),
           NUXT_API_TOKEN: token, NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming'),
@@ -81,13 +83,13 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
             NUXT_POSTGRES_LOG_URL: command.env?.NUXT_POSTGRES_LOG_URL || externalUrl,
             NUXT_POSTGRES_LOG_SCHEMA: command.env?.NUXT_POSTGRES_LOG_SCHEMA || 'runtime_logs',
           }),
-        },
+        }),
       })
       processId = child.pid
       for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-12000) })
       baseUrl = `http://127.0.0.1:${port}`
       stop = () => stopOwnedChild(child)
-      await waitForHttp(url(externalUrl ? '/api/jobs/kinds' : '/api/health'), { timeoutMs: 60000, child })
+      await waitForHttp(url('/api/health'), { timeoutMs: 60000, child })
       if (externalUrl) postgresUrl = externalUrl
     } catch (error) {
       await stopRuntime()
@@ -98,8 +100,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
   async function terminal(id: string) {
     const deadline = Date.now() + 30000
     while (Date.now() < deadline) {
-      // Job progress is public; deliberately do not attach export credentials.
-      const response = await fetch(url('/api/jobs/' + id))
+      const response = await request('/api/jobs/' + id)
       if (response.status !== 200) throw new Error('Job progress HTTP ' + response.status)
       const job = await response.json()
       if (['done', 'failed', 'cancelled'].includes(job.state)) return job
@@ -126,7 +127,7 @@ export function nativeAppAdapter({ dir, token, launch }: { dir: string; token: s
       return postgres.psql(caseDatabase ? ['-d', caseDatabase, ...args] : args)
     },
     get exportsDir() { return exportsDir() },
-    headers, url, request, prepare, start, terminal, download,
+    headers, url, request, prepare, start, terminal, download, signInAdmin: () => signInFixtureAdmin(baseUrl),
     async resetBusiness() {
       await stopRuntime(true)
       generation++

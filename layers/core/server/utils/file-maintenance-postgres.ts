@@ -122,11 +122,12 @@ export async function recordLegacyPostgresFileMaintenanceWrite(db: PostgresFileD
 export function maintainPostgresFile(
   db: PostgresFileDb, root: string, id: number, action: FileMaintenanceAction,
   rawPatch: unknown, rawOptions: FileMaintenanceOptions, context?: LogContext,
-  { requireActive = false } = {},
+  { requireActive = false, auditActor }: { requireActive?: boolean; auditActor?: string } = {},
 ) {
   const run = async () => {
     requirePostgresFileWrite()
-    const options = parseFileMaintenanceOptions(rawOptions)
+    const parsedOptions = parseFileMaintenanceOptions(rawOptions)
+    const options = auditActor ? { ...parsedOptions, actor: auditActor } : parsedOptions
     const patch = normalizeFileMaintenancePatch(action, rawPatch, options, postgresFileCategoryRules.parseMetadataPatch)
     const hash = fileMaintenanceRequestHash(id, action, patch, options)
     const key = options.idempotencyKey

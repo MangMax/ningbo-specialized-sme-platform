@@ -1,5 +1,7 @@
 import { defineMiddleware, HTTPError } from 'nitro/h3'
 import type { ResolveUploadPlacement } from '../../lib/core/file-categories'
+import { resolveAuthTrustedOrigins } from '../utils/auth-contract'
+import { requireRestAdminPrincipal } from '../utils/auth-principal'
 import { requirePostgresFileWrite } from '../utils/file-store-postgres'
 import { appLog, requestLogContext, setRequestLogMetadata, type TusLogContext } from '../../lib/logging'
 import { httpLogModule } from '../../lib/logging/module'
@@ -24,8 +26,43 @@ export default defineMiddleware(async (event) => {
   // 精确匹配基路径与子路径:`/api/uploads`、`/api/uploads/<id>`
   // (既覆盖 catch-all 匹配不到的基路径,又不误伤 `/api/uploadsextra` 之类)。
   if (event.path !== TUS_PATH && !event.path.startsWith(`${TUS_PATH}/`)) return
-  // 鉴权预留位:tus 协议本身不含鉴权(见 ADR)。真实登录体系未接入前,这里只做
-  // 最小把关;上线前应在此校验会话/来源,再交给 tus(见 .research/tus-research.md §5.4)。
+  const method = event.req.method.toUpperCase()
+  if (method === 'OPTIONS') {
+    const requestOrigin = event.req.headers.get('origin')?.trim()
+    const url = new URL(event.req.url)
+    const configuredOrigins = String(useRuntimeConfig().tusAllowedOrigins ?? '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+    const allowed = new Set<string>([url.origin, ...configuredOrigins, ...resolveAuthTrustedOrigins()])
+    if (requestOrigin && !allowed.has(requestOrigin)) {
+      return new Response(JSON.stringify({ error: { code: 'origin_not_allowed', message: 'Origin not allowed' } }), {
+        status: 403,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    const headers: Record<string, string> = {
+      'cache-control': 'no-store',
+      'tus-resumable': '1.0.0',
+      'access-control-allow-methods': 'POST, PATCH, HEAD, DELETE, OPTIONS',
+      'access-control-allow-headers': 'authorization, x-api-key, content-type, tus-resumable, upload-length, upload-metadata, upload-offset, upload-concat',
+    }
+    if (requestOrigin) {
+      headers['access-control-allow-origin'] = requestOrigin
+      headers['access-control-allow-credentials'] = 'true'
+      headers.vary = 'Origin'
+    }
+    return new Response(null, { status: 204, headers })
+  }
+
+  const auth = await requireRestAdminPrincipal(event, {
+    permission: 'files:write',
+    csrf: method !== 'HEAD',
+  })
+  if (!auth.ok) {
+    return auth.response
+  }
+
   setRequestLogMetadata(event, { module: httpLogModule(TUS_PATH) })
   const logContext = requestLogContext(event)
   const startedAt = Date.now()

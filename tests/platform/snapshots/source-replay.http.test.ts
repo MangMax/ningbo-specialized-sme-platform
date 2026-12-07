@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -51,7 +53,7 @@ beforeAll(async () => {
     for (const name of ['preflight_roster_batch', 'save_roster_batch', 'list_platform_queries']) tools.push((await import(`../../../layers/sme-roster/server/mcp/tools/${name}.ts`)).default)
   }
   router.all('/mcp', fixtureMcpEndpoint(tools, token))
-  server = createServer(toNodeListener(createApp().use(router)))
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(token)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   if (realTransport) {
@@ -63,7 +65,7 @@ afterAll(async () => {
   await stopJobs()
   await mcpClient?.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
@@ -94,7 +96,7 @@ async function readQuery(queryId: number) {
     expect(result.isError).not.toBe(true)
     return result.structuredContent ?? JSON.parse((result.content as any)[0].text)
   }
-  const response = await fetch(`${base}/api/platform/queries?queryId=${queryId}`)
+  const response = await fetch(`${base}/api/platform/queries?queryId=${queryId}`, { headers: { authorization: `Bearer ${token}` } })
   expect(response.status).toBe(200)
   return response.json()
 }

@@ -21,6 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from '#core/app/components/ui/tabs'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '#core/app/components/ui/select'
 import { Badge } from '#core/app/components/ui/badge'
 import { Alert } from '#core/app/components/ui/alert'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 useHead({ title: '后台任务' })
 const taskTabs = getTaskTabs()
 const route = useRoute(), router = useRouter()
@@ -59,7 +60,7 @@ function clearFilters() {
 const browserHeaders = rosterTaskBrowserHeaders
 const params = computed(() => ({ sort: encodeTableSort(sorts.value), tab: tab.value, group: group.value, state: state.value === 'all' ? undefined : state.value, titleCode: titleCode.value === 'all' ? undefined : titleCode.value, page: page.value, pageSize: pageSize.value }))
 const key = computed(() => JSON.stringify([params.value]))
-const { data, sourceKey, loading, failed, retryIn, refresh } = useTaskSnapshot<TaskList>(
+const { data, sourceKey, loading, failed, error, retryIn, refresh } = useTaskSnapshot<TaskList>(
   key,
   signal => $fetch<TaskList>('/api/task-center', { query: params.value, headers: browserHeaders, signal }),
   list => Array.isArray(list.rows) ? Math.min(...list.rows.map(taskArtifactExpiry)) : Infinity,
@@ -85,7 +86,10 @@ const failureDescription = computed(() => {
   const filterLabel = ({ tab, group }: ReturnType<typeof resolveTaskFilters>) => group ? `${tab.label} / ${group.label}` : tab.label
   const targetSort = encodeTableSort(sorts.value)
   const order = source.sort === targetSort ? '' : `上次排序：${describeTableSort(source.sort, sortLabels)}；请求排序：${describeTableSort(targetSort, sortLabels)}。`
-  return `保留上次结果（${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页）；请求目标为${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页。${order}将在 ${retryIn.value / 1000} 秒后重试。`
+  const sourceScope = `${filterLabel(resolveTaskFilters(source.tab, source.group))} / ${sourceState} / ${titleLabel(source.titleCode)}，第 ${data.value.page} 页`
+  const targetScope = `${filterLabel(filters.value)} / ${targetState} / ${titleLabel(titleCode.value)}，第 ${page.value} 页`
+  const targetClause = targetScope === sourceScope ? '' : `；请求目标为${targetScope}`
+  return `保留上次结果（${sourceScope}）${targetClause}。${order}将在 ${retryIn.value / 1000} 秒后重试。`
 })
 function navigate(patch: Record<string, string | number | undefined>) { return router.push({ path: '/tasks', query: { ...route.query, ...patch } }) }
 function setTab(value: string | number) {
@@ -127,7 +131,7 @@ async function downloadExport(task: TaskSummary, refreshDetail: () => void) {
   let relatedRequestId: string | undefined
   downloading.value = true; exportNotice.value = null
   try {
-    const response = await fetch(artifact.downloadUrl, { headers: browserHeaders, cache: 'no-store' })
+    const response = await fetchProtectedAppResource(artifact.downloadUrl, { headers: browserHeaders, cache: 'no-store' })
     relatedRequestId = clientRequestReference(response.headers.get('x-request-id'))
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || !response.headers.get('content-disposition')?.includes(`filename="${artifact.filename}"`)) throw new Error('Invalid artifact response')
     const bytes = await response.arrayBuffer()
@@ -217,7 +221,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
       <TaskListPanel
         :sorts="sorts" :sort-labels="sortLabels" :displayed-sorts="displayedSorts" @sort="navigate({ sort: encodeTableSort($event), page: 1 })"
         :rows="rows" :data="data" :page="page" :page-size="pageSize"
-        :loading="loading" :failed="failed" :stale="stale" :failure-description="failureDescription" :dated="dated"
+        :loading="loading" :failed="failed" :error="error" :stale="stale" :failure-description="failureDescription" :dated="dated"
         @reload="reload" @open-detail="openDetail" @page="navigate({ page: $event })" @page-size="navigate({ pageSize: $event, page: 1 })"
       >
         <template #toolbar>

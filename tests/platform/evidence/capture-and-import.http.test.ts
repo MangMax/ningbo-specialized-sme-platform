@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closeApplicationLogging } from '../../../layers/core/lib/logging'
 import { eq } from 'drizzle-orm'
 import { createServer } from 'node:http'
@@ -95,7 +97,7 @@ const queries: PlatformQueryInput[] = [
 let server: ReturnType<typeof createServer>
 let baseUrl: string
 const json = async (path: string) => {
-  const response = await fetch(baseUrl + path)
+  const response = await fetch(baseUrl + path, { headers: { authorization: `Bearer ${TOKEN}` } })
   expect(response.status, path + ' 应返回 200').toBe(200)
   return response.json()
 }
@@ -140,7 +142,7 @@ beforeAll(async () => {
     .get('/api/roster/enterprises', enterprisesRoute)
     .post('/api/roster/import/preflight', createRosterImportHandler('preflight'))
     .post('/api/roster/import/commit', createRosterImportHandler('commit'))
-  server = createServer(toNodeListener(createApp().use(router)))
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(TOKEN)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 }, 30_000)
@@ -148,7 +150,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   await closeApplicationLogging()
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()

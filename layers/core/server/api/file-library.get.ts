@@ -1,6 +1,6 @@
 import { fileListQuery } from '../utils/file-list-query'
 
-import { listPostgresFiles, usePostgresFileDb } from '../utils/file-store-postgres'
+import { listPostgresFiles, postgresFileWriteEnabled, usePostgresFileDb } from '../utils/file-store-postgres'
 
 
 defineRouteMeta({
@@ -13,12 +13,14 @@ defineRouteMeta({
       { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
       { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, default: 50, maximum: 200 } },
     ],
-    responses: { 200: { description: '已登记且未移出的平台文件，包含分页 rows 与 total。' } },
+    responses: { 200: { description: '已登记且未移出的平台文件，包含分页 rows、total 与 writeEnabled。' } },
   },
 })
 
-export default defineEventHandler(event => {
+export default defineEventHandler(async event => {
+  setHeader(event, 'cache-control', 'private, no-store')
   const query = fileListQuery(getQuery(event))
   const pg = usePostgresFileDb()
-  return listPostgresFiles(pg, query)
+  const result = await listPostgresFiles(pg, query)
+  return { ...result, writeEnabled: postgresFileWriteEnabled() }
 })

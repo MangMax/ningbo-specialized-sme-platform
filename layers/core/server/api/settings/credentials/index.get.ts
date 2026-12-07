@@ -1,10 +1,9 @@
-import { createCredentialsHandler } from '../../../utils/credentials-route'
+import { credentialsHandler } from '../../../utils/credentials-route'
 
 defineRouteMeta({ openAPI: {
   tags: ['Settings'],
   summary: '读取配置状态，仅返回遮罩',
-  description: '配置接口无需 API 管理 token。响应 Cache-Control: no-store。',
-  security: [],
+  description: '仅允许管理员浏览器会话访问（API 密钥拒绝）。响应 Cache-Control: no-store。',
   responses: {
     200: {
       description: '凭据遮罩状态，不含原值',
@@ -14,4 +13,4 @@ defineRouteMeta({ openAPI: {
     503: { description: '外置配置存储不可用' },
   },
 } })
-export default createCredentialsHandler()
+export default credentialsHandler

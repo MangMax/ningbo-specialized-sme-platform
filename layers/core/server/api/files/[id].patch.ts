@@ -1,8 +1,9 @@
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { requestLogContext } from '../../../lib/logging'
-import { requireApiToken } from '../../utils/api-guard'
-import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
+import { formatTextAuditActor } from '../../utils/auth-contract'
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
+import { splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
  * 改文件元数据,或只改用户可见名称。改名不改磁盘 `filename` / `relPath`、文件 ID、OCR、页图或出处,
@@ -13,7 +14,7 @@ defineRouteMeta({
     tags: ['文件库'],
     summary: '改文件元数据或显示名称',
     description:
-      '元数据更新接受已登记的可编辑字段。可附 expectedRevision / idempotencyKey / actor / basis；修订与历史从 maintenance 读取。旧载荷保留原有本地入口与 blind-write 语义。只要给出控制字段，就必须完整提供四项并使用 API token；不完整封套拒绝。显示名称更新只接受 displayName；它只改变用户可见名称并追加审计记录，保持 stored_file.id、filename、relPath、磁盘文件、OCR、页图和出处不变。',
+      '元数据更新接受已登记的可编辑字段。可附 expectedRevision / idempotencyKey / basis；修订与历史从 maintenance 读取。版本化更新需完整提供这三项，操作人取自管理员主体；不完整封套拒绝。显示名称更新只接受 displayName；它只改变用户可见名称并追加审计记录，保持 stored_file.id、filename、relPath、磁盘文件、OCR、页图和出处不变。',
     requestBody: {
       required: true,
       content: {
@@ -87,7 +88,7 @@ defineRouteMeta({
           },
         },
       },
-      401: { description: '版本化写入缺少 API token。' },
+      401: { description: '需要管理员认证。' },
       409: { description: '维护修订、幂等键或已移出状态冲突。' },
       500: { description: '事务失败；元数据与审计回滚。' },
       400: { description: 'id 非法、请求字段混合/不支持,或字段值无效。' },
@@ -97,15 +98,16 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  const body = await readBody(event)
+  const rawBody = await readBody(event)
   setHeader(event, 'cache-control', 'no-store')
-  if (hasFileMaintenanceControls(body)) requireApiToken(event)
+  const principal = getEventAuthPrincipal(event)
+  const auditActor = principal ? formatTextAuditActor(principal) : undefined
   const pg = usePostgresFileDb()
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) throw createError({ statusCode: 400, message: '文件 id 非法' })
   try {
-    const { options, patch } = splitFileMaintenanceBody(body, 'update')
-    return await maintainPostgresFile(pg, useRuntimeConfig().filesDir, id, 'update', patch, options, requestLogContext(event))
+    const { options, patch } = splitFileMaintenanceBody(rawBody, 'update', auditActor)
+    return await maintainPostgresFile(pg, useRuntimeConfig().filesDir, id, 'update', patch, options, requestLogContext(event), { auditActor })
   } catch (error) {
     throw createError({ statusCode: (error as { statusCode?: number }).statusCode ?? 500, message: (error as Error).message })
   }

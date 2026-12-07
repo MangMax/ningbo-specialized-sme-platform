@@ -1,3 +1,4 @@
+import { fixtureKeyActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
@@ -66,11 +67,23 @@ async function removeImportRace() {
 let service: { baseUrl: string; stop: () => Promise<void> }
 const coordinate = { enterpriseId: enterprise.id, titleCode: 'specialized_sme', direction: 'missing_in_miit' }
 const request = (key: string, expectedCurrentId: number | null = null) => ({ ...coordinate, action: 'replace', expectedCurrentId, idempotencyKey: key, actor: { type: 'agent', id: 'synthetic-reviewer' }, basis: '人工核对指定平台证据；不推断原因', ruleVersion: 'manual-1', effectiveAt: '2025-01-01T00:00:00Z', decision: { status: 'confirmed_reason', reasonCode: 'platform_stale', measureCode: 'mark_platform_snapshot', verificationStatus: 'confirmed', evidenceQueryId: query.id, reasonNote: '旧解释' } })
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpKey: { id: string; key: string }
+let mcpReadonlyKey: { id: string; key: string }
 const api = (path: string) => service.baseUrl + '/api/roster/decision-lifecycle/' + path
+const get = (url: string) => fetch(url, { headers: { authorization: 'Bearer synthetic-api-token' } })
 const post = (body: unknown, token = 'synthetic-api-token') => fetch(api('commands'), { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) })
+const postSession = (body: unknown) => fetch(api('commands'), { method: 'POST', headers: session.headers, body: JSON.stringify(body) })
 async function json(response: Response) { return response.json() as Promise<any> }
-async function rpc(name: string, args: Record<string, unknown>, token = '') {
-  const response = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+async function rpc(name: string, args: Record<string, unknown>, token?: string) {
+  const effectiveToken = token === undefined ? mcpKey.key : token
+  const response = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(effectiveToken ? { authorization: `Bearer ${effectiveToken}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const raw = await response.text()
+  const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))?.slice(6) : raw
+  return { status: response.status, body: JSON.parse(payload!) }
+}
+async function rpcSession(name: string, args: Record<string, unknown>) {
+  const response = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
   const raw = await response.text()
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))?.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload!) }
@@ -81,6 +94,7 @@ beforeAll(async () => {
   await readDevelopmentDiscovery()
   postgres = await postgresRuntimeFixture({ dir })
   pool = new Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle({ client: pool })
   await db.insert(enterpriseTable).values({ name: enterprise.name, nameNorm: enterprise.nameNorm, usccNorm: enterprise.usccNorm })
   const source = await seedPostgresPlatformQuery(db, {
@@ -92,7 +106,12 @@ beforeAll(async () => {
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   let output = ''; for (const stream of [child.stdout,child.stderr]) stream.on('data', data => { output = (output + data).slice(-8000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(service.baseUrl + '/api/roster/differences', { timeoutMs: 60000, child }) } catch (e) { await service.stop(); throw new Error(String(e) + output) }
+  try {
+    await waitForHttp(service.baseUrl + '/api/health', { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    mcpKey = await issueFixtureApiKey(service.baseUrl, 'mcp_ingestion', 'decision-mcp-ingestion', session)
+    mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'decision-mcp-readonly', session)
+  } catch (e) { await service.stop(); throw new Error(String(e) + output) }
 }, 90000)
 afterAll(async () => {
   try { if (service) await service.stop() }
@@ -104,7 +123,7 @@ afterAll(async () => {
 })
 
 describe('ticket 102 public decision lifecycle', () => {
-  it.each(historicalReceipts.fixtures)('replays pre-browser normalized receipts across HTTP and MCP: $name', async ({ name, command, hash }) => {
+  it.each(historicalReceipts.fixtures)('keeps historical receipts under their original operator across HTTP and MCP: $name', async ({ name, command, hash }) => {
     // These normalized commands/hashes were generated with the actual 0ceb918 schema,
     // not the current parser. Include omitted optionals, explicit nulls and movedIn.
     expect(createHash('sha256').update(JSON.stringify(command)).digest('hex')).toBe(hash)
@@ -135,31 +154,16 @@ describe('ticket 102 public decision lifecycle', () => {
       reviews: await db.select().from(importBatch).where(eq(importBatch.idempotencyKey, 'evidence-review:' + command.idempotencyKey)),
     })
     const before = await persisted()
-    // Reorder every object and exercise trimming: wire order must not affect normalized replay.
-    const reverse = (value: unknown): unknown => value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reverse(item)])) : value
-    const wire = reverse({ ...command, basis: '  ' + command.basis + '  ', actor: { ...command.actor, id: '  ' + command.actor.id + '  ' }, ruleVersion: '  ' + command.ruleVersion + '  ' }) as Record<string, unknown>
-    // expectedCurrentId=null is now stale, and review revision 98765 was never committed.
-    // Existing receipts must win over both version and evidence validation.
-    const replay = await post(wire)
-    expect(replay.status, await replay.clone().text()).toBe(200)
-    expect(await json(replay)).toEqual(receipt)
-    const mcp = await rpc('save_difference_decision', wire, 'synthetic-mcp-token')
-    expect(mcp.status).toBe(200)
-    expect(mcp.body.result.isError).not.toBe(true)
-    expect(value(mcp)).toEqual(receipt)
-    const changed = { ...wire, basis: 'different request' }
-    const conflict = await post(changed)
-    expect(conflict.status).toBe(409)
-    expect(await json(conflict)).toMatchObject({ error: { code: 'idempotency_conflict' } })
-    const mcpConflict = await rpc('save_difference_decision', changed, 'synthetic-mcp-token')
-    expect(mcpConflict.body.result.isError).toBe(true)
-    expect(value(mcpConflict)).toMatchObject({ error: { code: 'idempotency_conflict' } })
+    const replay = await post(command)
+    expect(replay.status).toBe(409)
+    expect(await json(replay)).toMatchObject({ error: { code: 'idempotency_conflict' } })
+    const mcp = await rpc('save_difference_decision', command)
+    expect(mcp.body.result.isError).toBe(true)
+    expect(value(mcp)).toMatchObject({ error: { code: 'idempotency_conflict' } })
     expect(await persisted()).toEqual(before)
   })
 
   it.each([
-    { case: 'null-actor', metadata: { actor: null } },
     { case: 'null-rule', metadata: { ruleVersion: null } },
     { case: 'both-null', metadata: { actor: null, ruleVersion: null } },
   ])('rejects null identity metadata on external transports: $case', async ({ case: key, metadata }) => {
@@ -167,7 +171,7 @@ describe('ticket 102 public decision lifecycle', () => {
     const http = await post(invalid)
     expect(http.status).toBe(400)
     expect(await json(http)).toMatchObject({ error: { code: 'invalid_request' } })
-    const mcp = await rpc('save_difference_decision', invalid, 'synthetic-mcp-token')
+    const mcp = await rpc('save_difference_decision', invalid)
     expect(mcp.status).toBe(400)
     expect(mcp.body.error).toMatchObject({ code: -32602, data: { code: 'invalid_request' } })
   })
@@ -180,9 +184,24 @@ describe('ticket 102 public decision lifecycle', () => {
     const original = request(key)
     const { decision, ...base } = original
     const invalid = { ...base, action, ...(includeDecision ? { decision } : {}) }
-    const response = await rpc('save_difference_decision', invalid, 'synthetic-mcp-token')
+    const response = await rpc('save_difference_decision', invalid)
     expect(response.status).toBe(400)
     expect(response.body.error).toMatchObject({ code: -32602, data: { code: 'invalid_request' } })
+  })
+
+  it('replays the same authenticated decision after normalizing text and ignoring a client actor', async () => {
+    const owner = await insertEnterprise({ name: '决定重放企业', nameNorm: '决定重放企业' })
+    const command = {
+      ...request('normalized-replay'),
+      enterpriseId: owner.id,
+      decision: { status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending' },
+    }
+    const created = await post(command)
+    expect(created.status).toBe(200)
+    const { ruleVersion, basis, ...other } = command
+    const replay = await post({ ruleVersion: ' ' + ruleVersion, ...other, basis: basis + ' ', actor: null })
+    expect(replay.status).toBe(200)
+    expect(await json(replay)).toEqual(await json(created))
   })
 
   it('appends a version with explicit actor basis rule and business time and reads it by stable ID', async () => {
@@ -191,147 +210,152 @@ describe('ticket 102 public decision lifecycle', () => {
     expect(response.headers.get('cache-control')).toContain('no-store')
     const receipt = await json(response)
     expect(receipt).toMatchObject({ action: 'replace', previousId: null, currentId: expect.any(Number), versionId: expect.any(Number) })
-    const exact = await json(await fetch(api(String(receipt.versionId))))
-    expect(exact).toMatchObject({ id: receipt.versionId, isCurrent: true, actor: { id: 'synthetic-reviewer' }, basis: '人工核对指定平台证据；不推断原因', ruleVersion: 'manual-1', effectiveAt: '2025-01-01T00:00:00Z', status: 'confirmed_reason', reasonNote: '旧解释' })
+    const exact = await json(await get(api(String(receipt.versionId))))
+    expect(exact).toMatchObject({ id: receipt.versionId, isCurrent: true, actor: fixtureKeyActor, basis: '人工核对指定平台证据；不推断原因', ruleVersion: 'manual-1', effectiveAt: '2025-01-01T00:00:00Z', status: 'confirmed_reason', reasonNote: '旧解释' })
     expect(JSON.stringify(exact)).not.toContain('SYNTHETIC_RAW')
     expect(value(await rpc('get_difference_decision', { id: receipt.versionId }))).toEqual(exact)
-    expect(await json(await fetch(api('current?' + scope)))).toMatchObject({ versionId: receipt.versionId, current: { id: receipt.versionId } })
+    expect(await json(await get(api('current?' + scope)))).toMatchObject({ versionId: receipt.versionId, current: { id: receipt.versionId } })
   })
   it('replaces then withdraws without resurfacing old reasons and pages immutable history across transports', async () => {
-    const first = (await json(await fetch(api('current?' + scope)))).versionId
+    const first = (await json(await get(api('current?' + scope)))).versionId
     const replacement = { ...request('replace-2', first), effectiveAt: '2024-01-01T00:00:00Z', decision: { status: 'confirmed_no_diff', measureCode: 'none', verificationStatus: 'confirmed', evidenceQueryId: query.id } }
-    const second = value(await rpc('save_difference_decision', replacement, 'synthetic-mcp-token'))
+    const second = value(await rpcSession('save_difference_decision', replacement))
     expect(second).toMatchObject({ previousId: first, currentId: expect.any(Number) })
-    expect(await json(await post(replacement))).toEqual(second)
-    expect((await json(await fetch(api(String(first))))).reasonNote).toBe('旧解释')
-    expect((await json(await fetch(api(String(first))))).isCurrent).toBe(false)
+    expect(await json(await postSession(replacement))).toEqual(second)
+    expect((await post(replacement)).status).toBe(409)
+    expect((await json(await get(api(String(first))))).reasonNote).toBe('旧解释')
+    expect((await json(await get(api(String(first))))).isCurrent).toBe(false)
     const withdraw = { ...request('withdraw-3', second.versionId), action: 'withdraw' }
     delete (withdraw as any).decision
-    const thirdResponse = await post(withdraw)
+    const thirdResponse = await postSession(withdraw)
     expect(thirdResponse.status).toBe(200)
     const third = await json(thirdResponse)
     expect(third).toMatchObject({ previousId: second.versionId, action: 'withdraw', currentId: null })
-    expect(value(await rpc('save_difference_decision', withdraw, 'synthetic-mcp-token'))).toEqual(third)
-    expect(await json(await post(replacement))).toEqual(second)
+    expect(value(await rpcSession('save_difference_decision', withdraw))).toEqual(third)
+    expect(await json(await postSession(replacement))).toEqual(second)
     expect((await post({ ...withdraw, idempotencyKey: 'withdraw-again', expectedCurrentId: third.versionId })).status).toBe(409)
     expect(value(await rpc('get_current_difference_decision', coordinate))).toEqual({ ...coordinate, versionId: third.versionId, current: null })
-    const history = await json(await fetch(api('history?' + scope + '&page=2&pageSize=1')))
+    const history = await json(await get(api('history?' + scope + '&page=2&pageSize=1')))
     expect(history).toMatchObject({ total: 3, page: 2, pageSize: 1, rows: [{ id: second.versionId, status: 'confirmed_no_diff', isCurrent: false }] })
     expect(value(await rpc('list_difference_decision_history', { ...coordinate, page: 2, pageSize: 1 }))).toEqual(history)
-    expect((await json(await fetch(api('history?id=' + first + '&pageSize=1')))).rows[0]).toMatchObject({ id: third.versionId, lifecycleAction: 'withdraw' })
-    expect((await json(await fetch(api('history?' + scope + '&page=4&pageSize=1')))).rows).toEqual([])
+    expect((await json(await get(api('history?id=' + first + '&pageSize=1')))).rows[0]).toMatchObject({ id: third.versionId, lifecycleAction: 'withdraw' })
+    expect((await json(await get(api('history?' + scope + '&page=4&pageSize=1')))).rows).toEqual([])
     // All current readers must agree: a withdrawal cannot resurrect the first explanation.
-    const restList = await json(await fetch(service.baseUrl + '/api/roster/differences'))
+    const restList = await json(await get(service.baseUrl + '/api/roster/differences'))
     expect(restList.rows.find((r: any) => r.enterpriseId === enterprise.id)).toMatchObject({ status: 'not_queried', reasonCode: null })
     const mcpList = value(await rpc('list_differences', {}))
     expect(mcpList.rows.find((r: any) => r.enterpriseId === enterprise.id)).toMatchObject({ status: 'not_queried', reasonCode: null })
   })
 
   it('rejects absent or wrong transport auth and malformed decisions without changing current state', async () => {
-    const before = await json(await fetch(api('current?' + scope)))
+    const before = await json(await get(api('current?' + scope)))
     const next = request('auth-guard', before.versionId)
-    for (const token of ['', 'synthetic-mcp-token']) expect((await post(next, token)).status).toBe(401)
-    for (const token of ['', 'synthetic-api-token']) expect((await rpc('save_difference_decision', next, token)).status).toBe(401)
+    expect((await post(next, '')).status).toBe(401)
+    expect((await post(next, mcpKey.key)).status).toBe(403)
+    expect((await rpc('save_difference_decision', next, '')).status).toBe(401)
+    expect((await rpc('save_difference_decision', next, 'synthetic-api-token')).status).toBe(403)
     const malformed = await fetch(api('commands'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: '{broken' })
     expect(malformed.status).toBe(400)
     expect(await json(malformed)).toMatchObject({ error: { code: 'invalid_request' } })
     for (const bad of [
-      { ...next, actor: undefined }, { ...next, basis: '' }, { ...next, ruleVersion: '' }, { ...next, expectedCurrentId: undefined }, { ...next, effectiveAt: 'yesterday' }, { ...next, extraField: 'not allowed' },
+      { ...next, basis: '' }, { ...next, ruleVersion: '' }, { ...next, expectedCurrentId: undefined }, { ...next, effectiveAt: 'yesterday' }, { ...next, extraField: 'not allowed' },
       { ...next, decision: { ...next.decision, unexpected: true } },
       { ...next, decision: { ...next.decision, status: 'confirmed_no_diff', measureCode: 'none' } },
       { ...next, decision: { ...next.decision, reasonCode: null } },
       { ...next, decision: { ...next.decision, reasonCode: 'pending_review', measureCode: 'none' } },
     ]) expect((await post(bad)).status).toBe(400)
-    expect(await json(await fetch(api('current?' + scope)))).toEqual(before)
-    expect((await fetch(api('history?enterpriseId=' + enterprise.id))).status).toBe(400)
-    expect((await fetch(api('history?' + scope + '&pageSize=51'))).status).toBe(400)
-    expect((await fetch(api('9999999'))).status).toBe(404)
-    expect((await fetch(api('current?' + scope.replace('enterpriseId=1', 'enterpriseId=9999999')))).status).toBe(404)
+    expect(await json(await get(api('current?' + scope)))).toEqual(before)
+    expect((await get(api('history?enterpriseId=' + enterprise.id))).status).toBe(400)
+    expect((await get(api('history?' + scope + '&pageSize=51'))).status).toBe(400)
+    expect((await get(api('9999999'))).status).toBe(404)
+    expect((await get(api('current?' + scope.replace('enterpriseId=1', 'enterpriseId=9999999')))).status).toBe(404)
   })
   it('serializes competing expected versions, rejects key reuse, and rolls back an injected post-insert failure', async () => {
-    const before = await json(await fetch(api('current?' + scope)))
+    const before = await json(await get(api('current?' + scope)))
     const sourcePath = service.baseUrl + '/api/platform/queries?queryId=' + query.id
-    const originalSource = await json(await fetch(sourcePath))
+    const originalSource = await json(await get(sourcePath))
     expect(originalSource.rows[0].query.id).toBe(query.id)
     const a = request('race-a', before.versionId), b = request('race-b', before.versionId)
-    const raced = await Promise.all([post(a), post(b)])
+    const raced = await Promise.all([postSession(a), postSession(b)])
     expect(raced.map(r => r.status).sort()).toEqual([200,409])
     const winner = await json(raced.find(r => r.status === 200)!)
     expect(await json(raced.find(r => r.status === 409)!)).toMatchObject({ error: { code: 'stale_version' } })
     const replay = raced[0]!.status === 200 ? a : b
-    expect(value(await rpc('save_difference_decision', replay, 'synthetic-mcp-token'))).toEqual(winner)
-    expect((await post({ ...replay, basis: 'different request' })).status).toBe(409)
+    expect(value(await rpcSession('save_difference_decision', replay))).toEqual(winner)
+    expect((await post(replay)).status).toBe(409)
+    expect((await postSession({ ...replay, basis: 'different request' })).status).toBe(409)
     const failure = request('rollback', winner.versionId)
     await rejectDecision('rollback', 'synthetic transaction fault')
     try {
       const response = await post(failure)
       expect(response.status).toBe(500)
       expect(await json(response)).toMatchObject({ error: { code: 'transaction_failed' } })
-      expect((await json(await fetch(api('current?' + scope)))).versionId).toBe(winner.versionId)
-      expect((await json(await fetch(api('history?' + scope)))).total).toBe(4)
+      expect((await json(await get(api('current?' + scope)))).versionId).toBe(winner.versionId)
+      expect((await json(await get(api('history?' + scope)))).total).toBe(4)
     } finally { await removeDecisionRejection() }
     const recovered = await json(await post(failure))
     expect(recovered).toMatchObject({ previousId: winner.versionId, currentId: expect.any(Number) })
     // Warm current/list/detail responses before changing status: all must show the next committed version.
-    await fetch(service.baseUrl + '/api/roster/differences')
-    await fetch(service.baseUrl + '/api/roster/enterprises/' + enterprise.id)
+    await get(service.baseUrl + '/api/roster/differences')
+    await get(service.baseUrl + '/api/roster/enterprises/' + enterprise.id)
     const changed = { ...request('fresh-result', recovered.versionId), decision: { status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending' } }
-    const saved = value(await rpc('save_difference_decision', changed, 'synthetic-mcp-token'))
-    expect((await json(await fetch(api('current?' + scope)))).current).toMatchObject({ id: saved.versionId, status: 'needs_review' })
-    expect((await json(await fetch(service.baseUrl + '/api/roster/differences'))).rows.find((r: any) => r.enterpriseId === enterprise.id)).toMatchObject({ status: 'needs_review', reasonCode: null })
+    const saved = value(await rpc('save_difference_decision', changed))
+    expect((await json(await get(api('current?' + scope)))).current).toMatchObject({ id: saved.versionId, status: 'needs_review' })
+    expect((await json(await get(service.baseUrl + '/api/roster/differences'))).rows.find((r: any) => r.enterpriseId === enterprise.id)).toMatchObject({ status: 'needs_review', reasonCode: null })
     expect(value(await rpc('list_differences', {})).rows.find((r: any) => r.enterpriseId === enterprise.id)).toMatchObject({ status: 'needs_review', reasonCode: null })
-    expect((await json(await fetch(service.baseUrl + '/api/roster/enterprises/' + enterprise.id))).differences[0]).toMatchObject({ status: 'needs_review', reasonCode: null })
-    expect(await json(await fetch(sourcePath))).toEqual(originalSource)
+    expect((await json(await get(service.baseUrl + '/api/roster/enterprises/' + enterprise.id))).differences[0]).toMatchObject({ status: 'needs_review', reasonCode: null })
+    expect(await json(await get(sourcePath))).toEqual(originalSource)
     expect(JSON.stringify(originalSource)).not.toContain('SYNTHETIC_RAW_UNCHANGED')
   })
 
   it('keeps legacy imports readable but requires lifecycle commands after explicit adoption', async () => {
     const other = await insertEnterprise({ name: '旧决定企业', nameNorm: '旧决定企业', usccNorm: 'LEGACY102' })
     const original = await insertDecision({ enterpriseId: other.id, titleCode: 'specialized_sme', direction: 'missing_in_miit', status: 'needs_review', recordedAt: '2099-01-01T00:00:00Z', reasonNote: '不可删除的旧原因' })
-    expect(await json(await fetch(api(String(original.id))))).toMatchObject({ origin: 'legacy_import', reasonNote: '不可删除的旧原因' })
+    expect(await json(await get(api(String(original.id))))).toMatchObject({ origin: 'legacy_import', reasonNote: '不可删除的旧原因' })
     const adopted = await json(await post({ ...request('adopt', original.id), enterpriseId: other.id, decision: { status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending' } }))
     expect(adopted).toMatchObject({ previousId: original.id, currentId: expect.any(Number) })
-    expect((await json(await fetch(service.baseUrl + '/api/roster/differences'))).rows.find((r: any) => r.enterpriseId === other.id)).toMatchObject({ explanationId: adopted.versionId, status: 'needs_review', reasonNote: null })
+    expect((await json(await get(service.baseUrl + '/api/roster/differences'))).rows.find((r: any) => r.enterpriseId === other.id)).toMatchObject({ explanationId: adopted.versionId, status: 'needs_review', reasonNote: null })
     const imported = { idempotencyKey: 'old-import-after-adopt', sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/legacy', payload: { differences: [{ enterpriseName: other.name, uscc: other.usccNorm, titleCode: 'specialized_sme', direction: 'missing_in_miit', recordedAt: '2199-01-01T00:00:00Z', status: 'confirmed_no_diff', measureCode: 'none', verificationStatus: 'confirmed' }] } }
     const rejected = await fetch(service.baseUrl + '/api/roster/import/commit', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: JSON.stringify(imported) })
     expect(await json(rejected)).toMatchObject({ status: 'failed', items: [expect.objectContaining({ ok: false, error: expect.objectContaining({ code: 'decision_lifecycle_required' }) })] })
-    expect((await json(await fetch(api('current?enterpriseId=' + other.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).current.id).toBe(adopted.versionId)
-    expect((await json(await fetch(api(String(original.id))))).reasonNote).toBe('不可删除的旧原因')
+    expect((await json(await get(api('current?enterpriseId=' + other.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).current.id).toBe(adopted.versionId)
+    expect((await json(await get(api(String(original.id))))).reasonNote).toBe('不可删除的旧原因')
   })
 
 
   it('rejects mismatched evidence and gives typed MCP failures without leaking internal SQL', async () => {
-    const before = await json(await fetch(api('current?' + scope)))
+    const before = await json(await get(api('current?' + scope)))
     const wrong = (await seedPostgresPlatformQuery(db, { interface: 'business_list', queryKey: 'OTHER-SUBJECT', rdjb: '3', titleCode: 'little_giant', queriedAt: '2026-10-19', status: 'success', rawResponse: 'Explicit synthetic empty source' })).queryId
     const bad = { ...request('wrong-evidence', before.versionId), decision: { ...request('x').decision, evidenceQueryId: wrong } }
     const rejected = await post(bad)
     expect(rejected.status).toBe(422)
     expect(await json(rejected)).toMatchObject({ error: { code: 'evidence_mismatch' } })
-    const stale = await rpc('save_difference_decision', request('mcp-stale', null), 'synthetic-mcp-token')
+    const stale = await rpc('save_difference_decision', request('mcp-stale', null))
     expect(stale.body.result.isError).toBe(true)
     expect(value(stale)).toMatchObject({ error: { code: 'stale_version' } })
-    const invalid = await rpc('save_difference_decision', { ...request('mcp-unknown', before.versionId), arbitrary: 'not a field' }, 'synthetic-mcp-token')
+    const invalid = await rpc('save_difference_decision', { ...request('mcp-unknown', before.versionId), arbitrary: 'not a field' })
     expect(invalid.status).toBe(400)
     expect(invalid.body.error.data.code).toBe('invalid_request')
     await rejectDecision('mcp-fault', 'SYNTHETIC_INTERNAL_SECRET')
     try {
-      const failed = await rpc('save_difference_decision', request('mcp-fault', before.versionId), 'synthetic-mcp-token')
+      const failed = await rpc('save_difference_decision', request('mcp-fault', before.versionId))
       expect(failed.body.result.isError).toBe(true)
       expect(value(failed)).toMatchObject({ error: { code: 'transaction_failed' } })
       expect(JSON.stringify(failed)).not.toMatch(/SYNTHETIC_INTERNAL_SECRET|INSERT INTO|insert into|synthetic-api-token/)
     } finally { await removeDecisionRejection() }
-    expect(await json(await fetch(api('current?' + scope)))).toEqual(before)
+    expect(await json(await get(api('current?' + scope)))).toEqual(before)
   })
 
   it('discovers full HTTP and MCP contracts and disables writes when tokens are unconfigured', async () => {
-    const spec = await json(await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery()))))
+    const spec = await readDevelopmentDiscovery()
     const commandSchema = spec.paths['/api/roster/decision-lifecycle/commands'].post.requestBody.content['application/json'].schema
-    expect(commandSchema.required).toEqual(expect.arrayContaining(['action','expectedCurrentId','actor','basis','ruleVersion','effectiveAt','idempotencyKey']))
+    expect(commandSchema.required).toEqual(expect.arrayContaining(['action','expectedCurrentId','basis','ruleVersion','effectiveAt','idempotencyKey']))
+    expect(commandSchema.required).not.toContain('actor')
     expect(commandSchema.properties.action.enum).toEqual(['replace','withdraw','maintain'])
     expect(commandSchema.properties.reviewedEvidence).toMatchObject({ type: 'object', additionalProperties: false, required: ['latestRevisionId','projectionReady'], properties: { latestRevisionId: { type: 'integer', minimum: 0 }, projectionReady: { type: 'boolean', enum: [true] } } })
     for (const path of ['current','history','{id}']) expect(spec.paths['/api/roster/decision-lifecycle/' + path].get).toBeTruthy()
     const { tools } = await listAllMcpTools(async params => {
-      const listResponse = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params }) })
+      const listResponse = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${mcpReadonlyKey.key}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params }) })
       const listRaw = await listResponse.text()
       const list = JSON.parse(listRaw.startsWith('event:') ? listRaw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : listRaw)
       return list.result
@@ -341,7 +365,7 @@ describe('ticket 102 public decision lifecycle', () => {
     expect(names).not.toContain('save_difference_decision')
     expect(names).not.toContain('preview_legacy_difference_decisions')
     expect(spec.paths['/api/roster/decision-lifecycle/legacy-preview']).toBeUndefined()
-    const retiredPreview = await fetch(api('legacy-preview'))
+    const retiredPreview = await get(api('legacy-preview'))
     expect(retiredPreview.status).toBe(400)
     expect(await json(retiredPreview)).toMatchObject({ error: { code: 'invalid_request' } })
     for (const retired of ['list_evidence_impacts', 'get_evidence_impact', 'preview_evidence_impacts',
@@ -354,9 +378,9 @@ describe('ticket 102 public decision lifecycle', () => {
     let output = ''; for (const stream of [child.stdout,child.stderr]) stream.on('data', data => { output = (output + data).slice(-4000) })
     const base = `http://127.0.0.1:${port}`
     try {
-      try { await waitForHttp(base + '/api/roster/differences', { timeoutMs: 60000, child }) } catch(e) { throw new Error(String(e) + output) }
-      expect((await fetch(base + '/api/roster/decision-lifecycle/current?' + scope)).status).toBe(200)
-      expect((await fetch(base + '/api/roster/decision-lifecycle/commands', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: JSON.stringify(request('no-token')) })).status).toBe(401)
+      try { await waitForHttp(base + '/api/health', { timeoutMs: 60000, child }) } catch(e) { throw new Error(String(e) + output) }
+      expect((await get(base + '/api/roster/decision-lifecycle/current?' + scope)).status).toBe(200)
+      expect((await fetch(base + '/api/roster/decision-lifecycle/commands', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer unregistered-key' }, body: JSON.stringify(request('no-token')) })).status).toBe(401)
       expect((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer synthetic-mcp-token' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_difference_decision', arguments: request('no-token') } }) })).status).toBe(401)
     } finally { await stopOwnedChild(child) }
   }, 90000)
@@ -373,15 +397,15 @@ describe('ticket 102 public decision lifecycle', () => {
       const result = await json(response)
       expect(result.status).toBe('failed')
       expect(result.items).toEqual(expect.arrayContaining([expect.objectContaining({ error: expect.objectContaining({ code: 'decision_lifecycle_required' }) })]))
-      expect((await json(await fetch(api('history?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).total).toBe(0)
+      expect((await json(await get(api('history?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).total).toBe(0)
       expect((await db.execute(sql`select count(*)::int as n from platform_collection where query_key='import-race-102'`)).rows).toEqual([{ n: 0 }])
       failed = await receipt('?idempotencyKey=' + body.idempotencyKey)
       expect(failed).toMatchObject({ status: 'failed', receiptId: expect.any(Number) })
       expect((await receipt('/items?receiptId=' + failed.receiptId)).rows).toEqual(expect.arrayContaining([expect.objectContaining({ ok: false, errorCode: 'decision_lifecycle_required' })]))
-      expect(value(await rpc('get_roster_import_receipt', { receiptId: failed.receiptId }, 'synthetic-mcp-token'))).toEqual(failed)
+      expect(value(await rpc('get_roster_import_receipt', { receiptId: failed.receiptId }))).toEqual(failed)
     } finally { await removeImportRace() }
     expect(await json(await submit())).toMatchObject({ status: 'committed', batchId: failed.batchId })
-    expect((await json(await fetch(api('current?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).current.status).toBe('confirmed_no_diff')
+    expect((await json(await get(api('current?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).current.status).toBe('confirmed_no_diff')
     const committed = await receipt('?batchId=' + failed.batchId)
     expect(committed).toMatchObject({ status: 'committed', receiptId: expect.any(Number) })
     expect(committed.receiptId).not.toBe(failed.receiptId)
@@ -405,8 +429,8 @@ describe('ticket 102 public decision lifecycle', () => {
     expect(saved.status).toBe(200)
     const originalReceipt = await json(saved)
     const historical = await insertDecision({ enterpriseId: legacy.id, titleCode: 'specialized_sme', direction: 'missing_in_miit', status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending', recordedAt: clash ? originalReceipt.recordedAt : '2199-01-01T00:00:00Z' })
-    const readScope = async (id: number, path: string) => json(await fetch(api(path + '?enterpriseId=' + id + '&titleCode=specialized_sme&direction=missing_in_miit')))
-    const originals = await Promise.all([json(await fetch(api(String(originalReceipt.versionId)))), json(await fetch(api(String(historical.id))))])
+    const readScope = async (id: number, path: string) => json(await get(api(path + '?enterpriseId=' + id + '&titleCode=specialized_sme&direction=missing_in_miit')))
+    const originals = await Promise.all([json(await get(api(String(originalReceipt.versionId)))), json(await get(api(String(historical.id))))])
     const histories = await Promise.all([readScope(source.id, 'history'), readScope(target.id, 'history')])
     const merge = { idempotencyKey: 'merge-' + caseId, sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/merge-history', payload: { merges: [{ fromEnterpriseId: source.id, intoUscc: target.usccNorm, sourceKind: 'manual' }] } }
     const submit = (action: string, body: unknown = merge) => fetch(service.baseUrl + '/api/roster/import/' + action, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: JSON.stringify(body) })
@@ -415,8 +439,8 @@ describe('ticket 102 public decision lifecycle', () => {
     const result = await json(await submit('commit'))
     expect(result).toMatchObject({ status: 'failed', summary: { written: 0 } })
     expect(result.items).toEqual(expect.arrayContaining([expect.objectContaining({ error: expect.objectContaining({ code: 'merge_difference_lifecycle_conflict' }) })]))
-    expect(await json(await fetch(api(String(originalReceipt.versionId))))).toEqual(originals[0])
-    expect(await json(await fetch(api(String(historical.id))))).toEqual(originals[1])
+    expect(await json(await get(api(String(originalReceipt.versionId))))).toEqual(originals[0])
+    expect(await json(await get(api(String(historical.id))))).toEqual(originals[1])
     expect(await Promise.all([readScope(source.id, 'history'), readScope(target.id, 'history')])).toEqual(histories)
     const replay = await post(command)
     expect(replay.status).toBe(200)
@@ -429,7 +453,7 @@ describe('ticket 102 public decision lifecycle', () => {
     const source = await insertEnterprise({ name: '归并执行竞态源', nameNorm: '归并执行竞态源' })
     const target = await insertEnterprise({ name: '归并执行竞态目标', nameNorm: '归并执行竞态目标', usccNorm: 'MERGE-RACE-102' })
     const legacy = await insertDecision({ enterpriseId: source.id, titleCode: 'specialized_sme', direction: 'missing_in_miit', status: 'needs_review', recordedAt: '2099-01-01T00:00:00Z' })
-    const original = await json(await fetch(api(String(legacy.id))))
+    const original = await json(await get(api(String(legacy.id))))
     const body = { idempotencyKey: 'merge-execution-race-102', sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/merge-race', payload: { platformQueries: [{ interface: 'apply_list', queryKey: 'merge-race-102', rawResponse: 'Explicit synthetic empty source', rdjb: '2', queriedAt: '2026-10-19T00:00:00Z', status: 'no_record' }], merges: [{ fromEnterpriseId: source.id, intoUscc: target.usccNorm, sourceKind: 'manual' }] } }
     const submit = (action: string) => fetch(service.baseUrl + '/api/roster/import/' + action, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: JSON.stringify(body) })
     const receipt = async (suffix: string) => json(await fetch(service.baseUrl + '/api/roster/import/receipts' + suffix, { headers: { authorization: 'Bearer synthetic-api-token' } }))
@@ -440,15 +464,15 @@ describe('ticket 102 public decision lifecycle', () => {
       const result = await json(await submit('commit'))
       expect(result).toMatchObject({ status: 'failed', summary: { written: 0 } })
       expect(result.items).toEqual(expect.arrayContaining([expect.objectContaining({ error: expect.objectContaining({ code: 'merge_difference_lifecycle_conflict' }) })]))
-      expect(await json(await fetch(api(String(legacy.id))))).toEqual(original)
-      expect(await json(await fetch(api('history?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).toMatchObject({ total: 0, rows: [] })
-      expect(await json(await fetch(service.baseUrl + '/api/platform/queries?queryKey=merge-race-102'))).toMatchObject({ total: 0, rows: [] })
+      expect(await json(await get(api(String(legacy.id))))).toEqual(original)
+      expect(await json(await get(api('history?enterpriseId=' + target.id + '&titleCode=specialized_sme&direction=missing_in_miit')))).toMatchObject({ total: 0, rows: [] })
+      expect(await json(await get(service.baseUrl + '/api/platform/queries?queryKey=merge-race-102'))).toMatchObject({ total: 0, rows: [] })
       failed = await receipt('?idempotencyKey=' + body.idempotencyKey)
       expect(failed).toMatchObject({ status: 'failed', receiptId: expect.any(Number) })
       expect((await receipt('/items?receiptId=' + failed.receiptId)).rows).toEqual(expect.arrayContaining([expect.objectContaining({ errorCode: 'merge_difference_lifecycle_conflict' })]))
     } finally { await removeImportRace() }
     expect(await json(await submit('commit'))).toMatchObject({ status: 'committed', batchId: failed.batchId })
-    expect(await json(await fetch(api(String(legacy.id))))).toMatchObject({ id: legacy.id, enterpriseId: target.id, origin: 'legacy_import' })
+    expect(await json(await get(api(String(legacy.id))))).toMatchObject({ id: legacy.id, enterpriseId: target.id, origin: 'legacy_import' })
     expect(await receipt('?receiptId=' + failed.receiptId)).toEqual(failed)
     expect(await receipt('/history?batchId=' + failed.batchId)).toMatchObject({ rows: [{ status: 'preflight' }, { status: 'failed' }, { status: 'committed' }] })
   })
@@ -459,7 +483,7 @@ describe('ticket 102 public decision lifecycle', () => {
     const command = { ...request('merge-unrelated-managed'), enterpriseId: target.id, titleCode: 'little_giant', direction: 'extra_in_miit', decision: { status: 'needs_review', measureCode: 'manual_review', verificationStatus: 'pending' } }
     const originalReceipt = await json(await post(command))
     expect(originalReceipt.versionId).toEqual(expect.any(Number))
-    const original = await json(await fetch(api(String(originalReceipt.versionId))))
+    const original = await json(await get(api(String(originalReceipt.versionId))))
     const content = { titleCode: 'specialized_sme', direction: 'missing_in_miit' as const, status: 'needs_review' as const, recordedAt: '2026-01-01T00:00:00Z' }
     const duplicate = await insertDecision({ ...content, enterpriseId: source.id })
     const survivor = await insertDecision({ ...content, enterpriseId: target.id })
@@ -467,14 +491,15 @@ describe('ticket 102 public decision lifecycle', () => {
     const body = { idempotencyKey: 'merge-legacy-compatible-102', sourceKind: 'alias_evidence', sourceIdentity: 'synthetic/compatible', payload: { merges: [{ fromEnterpriseId: source.id, intoUscc: target.usccNorm, sourceKind: 'manual' }] } }
     const response = await fetch(service.baseUrl + '/api/roster/import/commit', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }, body: JSON.stringify(body) })
     expect(await json(response)).toMatchObject({ status: 'committed', summary: { written: 1 } })
-    expect((await fetch(api(String(duplicate.id)))).status).toBe(404)
-    expect(await json(await fetch(api(String(survivor.id))))).toMatchObject({ id: survivor.id, enterpriseId: target.id, origin: 'legacy_import' })
-    expect(await json(await fetch(api(String(moved.id))))).toMatchObject({ id: moved.id, enterpriseId: target.id, origin: 'legacy_import' })
-    expect(await json(await fetch(api(String(originalReceipt.versionId))))).toEqual(original)
+    expect((await get(api(String(duplicate.id)))).status).toBe(404)
+    expect(await json(await get(api(String(survivor.id))))).toMatchObject({ id: survivor.id, enterpriseId: target.id, origin: 'legacy_import' })
+    expect(await json(await get(api(String(moved.id))))).toMatchObject({ id: moved.id, enterpriseId: target.id, origin: 'legacy_import' })
+    expect(await json(await get(api(String(originalReceipt.versionId))))).toEqual(original)
     expect(await json(await post(command))).toEqual(originalReceipt)
   })
 
   it('bounds scoped history while unrelated large raw evidence is never materialized', async () => {
+    const original = await json(await get(api('current?' + scope)))
     const other = await insertEnterprise({ name: '性能夹具企业', nameNorm: '性能夹具企业' })
     const hugeReason = '原始历史长说明'.repeat(2000)
     await db.insert(differenceReason).values(Array.from({ length: 200 }, (_, n): typeof differenceReason.$inferInsert => ({
@@ -485,7 +510,7 @@ describe('ticket 102 public decision lifecycle', () => {
     await seedPostgresPlatformQuery(db, { interface: 'apply_list', queryKey: 'unrelated102', rdjb: '2', queriedAt: '2026-10-19', status: 'success', rawResponse: 'LARGE_RAW_UNRELATED'.repeat(400000) })
     const scoped = { enterpriseId: other.id, titleCode: 'specialized_sme', direction: 'extra_in_miit', page: 2, pageSize: 50 }
     const search = new URLSearchParams(Object.entries(scoped).map(([k,v]) => [k,String(v)])).toString()
-    const response = await fetch(api('history?' + search))
+    const response = await get(api('history?' + search))
     expect(response.status).toBe(200)
     const history = await json(response)
     expect(history).toMatchObject({ total: 200, page: 2, pageSize: 50 })
@@ -494,13 +519,13 @@ describe('ticket 102 public decision lifecycle', () => {
     expect(history.rows[0]).toMatchObject({ detailsAvailable: true })
     expect(Buffer.byteLength(JSON.stringify(history))).toBeLessThan(256 * 1024)
     expect(value(await rpc('list_difference_decision_history', scoped))).toEqual(history)
-    const exact = await json(await fetch(api(String(history.rows[0].id))))
+    const exact = await json(await get(api(String(history.rows[0].id))))
     expect(exact.reasonNote).toBe(hugeReason)
     const mcpList = await rpc('list_differences', { pageSize: 1 })
     expect(mcpList.body.result.isError).not.toBe(true)
     expect(value(mcpList).rows).toHaveLength(1)
     expect(JSON.stringify(value(mcpList))).not.toContain('LARGE_RAW_UNRELATED')
-    expect((await json(await fetch(api('current?' + scope)))).current.status).toBe('needs_review')
+    expect(await json(await get(api('current?' + scope)))).toEqual(original)
     await db.execute(sql`ANALYZE difference_reason`)
     const plan = await db.execute(sql`EXPLAIN (COSTS OFF) SELECT id FROM difference_reason
      WHERE enterprise_id=${other.id} AND title_code='specialized_sme' AND direction='extra_in_miit'

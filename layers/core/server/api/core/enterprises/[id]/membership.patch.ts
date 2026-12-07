@@ -1,6 +1,5 @@
 import { setEnterpriseRemoved } from '../../../../utils/enterprise-directory-postgres-write'
 import { z } from 'zod'
-import { requireApiToken } from '../../../../utils/api-guard'
 import { directoryInput, directoryResult, usePostgresDirectoryWriteDb, enterpriseId } from '../../../../utils/enterprise-directory-route'
 
 defineRouteMeta({ openAPI: {
@@ -14,7 +13,6 @@ defineRouteMeta({ openAPI: {
 } })
 const membership = z.strictObject({ expectedRevision: z.number().int().positive(), removedReason: z.string().trim().min(1).max(4000).nullable() })
 export default defineEventHandler(async event => {
-  requireApiToken(event)
   const id = directoryInput(enterpriseId, getRouterParam(event, 'id'))
   const body = directoryInput(membership, await readBody(event))
   return directoryResult(() => {

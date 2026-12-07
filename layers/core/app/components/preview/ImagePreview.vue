@@ -4,6 +4,7 @@ import { FileImage } from '@lucide/vue'
 import PreviewStates from '#core/app/components/preview/PreviewStates.vue'
 import PreviewToolbar from '#core/app/components/preview/PreviewToolbar.vue'
 import { describeLoadError, fitZoom, nextZoom, resolvePreviewKind, retrySrc, ZOOM_ABS_MAX } from '#core/lib/preview'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 
 /**
  * 图片预览。自研,不引第三方查看器 —— 要的东西很少:滚轮缩放、拖拽平移、
@@ -55,6 +56,7 @@ const title = computed(() => props.name || props.src.split('/').pop() || props.s
 
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const errorMessage = ref('')
+const forbidden = ref(false)
 let diagnosticGeneration = 0
 const viewport = ref<HTMLElement | null>(null)
 const img = ref<HTMLImageElement | null>(null)
@@ -147,6 +149,7 @@ function actualSize() {
 async function onLoad(e: Event) {
   const el = e.target as HTMLImageElement
   natural.value = { w: el.naturalWidth, h: el.naturalHeight }
+  forbidden.value = false
   status.value = 'ready'
   // Ready controls can wrap onto another toolbar row. Measure after that layout,
   // and never let a duplicate load override a zoom performed in the meantime.
@@ -156,14 +159,18 @@ async function onLoad(e: Event) {
 async function onError() {
   const target = props.src, generation = ++diagnosticGeneration
   status.value = 'error'
+  forbidden.value = false
   errorMessage.value = '图片没能加载,文件可能已损坏或路径失效。'
   try {
     if (new URL(target, location.origin).origin !== location.origin) return
-    const response = await fetch(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
+    const response = await fetchProtectedAppResource(target, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' })
     if (generation !== diagnosticGeneration) { await response.body?.cancel(); return }
     if (!response.ok) {
       const body = await response.json().catch(() => null)
-      if (generation === diagnosticGeneration && props.src === target && status.value === 'error') errorMessage.value = describeLoadError(new Error(body?.data?.code ?? body?.message ?? String(response.status)))
+      if (generation === diagnosticGeneration && props.src === target && status.value === 'error') {
+        forbidden.value = response.status === 403
+        errorMessage.value = describeLoadError(new Error(body?.data?.code ?? body?.message ?? String(response.status)))
+      }
     } else await response.body?.cancel()
   } catch { /* Keep the image failure when the status cannot be read. */ }
 }
@@ -188,6 +195,7 @@ function retry() {
   if (status.value !== 'error') return
   ++diagnosticGeneration
   errorMessage.value = ''
+  forbidden.value = false
   status.value = 'loading'
   retryAttempt.value += 1
 }
@@ -300,6 +308,7 @@ watch(
     ++diagnosticGeneration
     status.value = 'loading'
     errorMessage.value = ''
+    forbidden.value = false
     // 换图就重新计次:新图要从**原地址**开始,不该继承上一张的重试标记
     // (页图库换页时用的是同一个组件实例,不重置就会把 `retry=N` 带到下一张上)。
     retryAttempt.value = 0
@@ -350,7 +359,7 @@ const imgStyle = computed(() => ({
       :reset-to-fit-on-narrow="true"
       rotatable
       :rotation="rotation"
-      :href="src"
+      :href="forbidden ? null : src"
       :actions-disabled="status === 'error'"
       :fullscreen="fullscreen"
       @update:zoom="onZoomModel"
@@ -378,6 +387,7 @@ const imgStyle = computed(() => ({
         class="absolute inset-0"
         :status="status"
         :message="errorMessage"
+        :forbidden="forbidden"
         retryable
         @retry="retry"
       />

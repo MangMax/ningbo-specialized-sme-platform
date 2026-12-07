@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { editableDictionaryKinds } from '#core/lib/dictionaries'
-import { sameOriginBrowserAccess } from '../../../utils/browser-page-access'
 import { directoryResult, usePostgresDirectoryWriteDb } from '../../../utils/enterprise-directory-route'
 import { savePostgresDictionaryEntry } from '../../../utils/dictionaries'
 
@@ -20,9 +19,6 @@ defineRouteMeta({ openAPI: { tags: ['字典管理'], summary: '新增选项或�
 } })
 
 export default defineEventHandler(async event => {
-  if (!sameOriginBrowserAccess(event, 'x-dictionary-browser')) {
-    throw createError({ statusCode: 403, message: '请从字典管理页面保存。' })
-  }
   const kind = z.enum(editableDictionaryKinds).safeParse(getRouterParam(event, 'kind'))
   if (!kind.success) throw createError({ statusCode: 404, message: '找不到可编辑的字典。' })
   const parsed = entry.safeParse(await readBody(event))

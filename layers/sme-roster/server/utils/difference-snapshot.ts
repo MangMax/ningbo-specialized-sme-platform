@@ -12,7 +12,9 @@ import { record } from '../../../../db/postgresql/ledger-tables'
 import { newJobId } from '../../../core/lib/job'
 import type { PlatformLiveQueryResult } from '../../lib/platform/live-query'
 import { runPlatformLiveQuery } from './platform-live-query'
-import type { JobSpec } from '../../../core/server/utils/job-contract'
+import { appLog, type LogContext } from '../../../core/lib/logging'
+import { jobInitiatorFromAdmin, jobReopenerFromAdmin, type JobSpec } from '../../../core/server/public'
+import type { AdminPrincipal } from '../../../core/server/utils/auth-contract'
 import type { PostgresJobContext } from '../../../core/server/utils/job-runner-postgres'
 
 import { reusePostgresCollectedPlatformResult } from './platform-collection-reuse'
@@ -196,11 +198,18 @@ async function backupPostgresSnapshot(db: NodePgDatabase, filesDir: string, id: 
   },{ isolationLevel:'repeatable read',accessMode:'read only' })
 }
 
-async function postgresSnapshotOperation(db: NodePgDatabase, filesDir: string, raw: unknown) {
+async function postgresSnapshotOperation(
+  db: NodePgDatabase,
+  filesDir: string,
+  raw: unknown,
+  principal?: Pick<AdminPrincipal, 'id' | 'via'>,
+  logContext?: LogContext,
+) {
   const parsed = snapshotInput.safeParse(raw)
   if (!parsed.success) return fail(400,'Invalid snapshot action or parameters')
   const input = parsed.data
   if (input.action !== 'read') {
+    if (!principal) return fail(401, 'Snapshot creation or retry requires an authenticated administrator')
     requireJobsWritable()
     startJobs(filesDir)
   }
@@ -213,9 +222,27 @@ async function postgresSnapshotOperation(db: NodePgDatabase, filesDir: string, r
     const actual = await fileDigest(receipt.path).catch(()=>null)
     if (actual!==receipt.sha256) return fail(409,'Backup checksum mismatch')
     if (row.state!=='done' && row.state!=='failed' && row.state!=='cancelled') return fail(409,'Snapshot is active')
-    const reopened = await reopenJob(db,row.id,row.kind,{ state:row.state,claimToken:snapshot.claimToken },row.params)
-    return reopened?.row ?? fail(409,'Snapshot is active')
+    const reopener = jobReopenerFromAdmin(principal!)
+    const reopened = await reopenJob(db,row.id,row.kind,{ state:row.state,claimToken:snapshot.claimToken },row.params,undefined,reopener)
+    if (!reopened) return fail(409,'Snapshot is active')
+    appLog(
+      {
+        module: 'sme-roster',
+        source: 'task',
+        operation: 'difference.snapshot.retry',
+        outcome: 'started',
+        taskId: reopened.row.id,
+        resourceType: 'admin',
+        resourceId: reopener.id,
+      },
+      logContext,
+    )
+    return reopened.row
   }
+  if (input.clientRequestId.startsWith('schedule:')) {
+    return fail(400, 'clientRequestId 不能以 schedule: 开头')
+  }
+  const initiator = jobInitiatorFromAdmin(principal!)
   return db.transaction(async tx => {
     await lockPostgresJobAdmission(tx,SNAPSHOT_KIND)
     const existing = (await findPostgresJobRequest(tx,SNAPSHOT_KIND,input.clientRequestId))?.row
@@ -231,14 +258,19 @@ async function postgresSnapshotOperation(db: NodePgDatabase, filesDir: string, r
     const result = initialSnapshot(id,scope)
     const params = { clientRequestId:input.clientRequestId,snapshotAt,backup,
       ...(input.enterpriseIds ? {enterpriseIds:input.enterpriseIds} : {}) }
-    const { row,claimToken } = await createPostgresJob(tx,{ id,kind:SNAPSHOT_KIND,params,
+    const { row,claimToken } = await createPostgresJob(tx,{ id,kind:SNAPSHOT_KIND,params,initiator,
       requestKey:input.clientRequestId,progress:{done:0,total:result.items.length} })
     if (!await setPostgresJobResult(tx,id,{state:'queued',claimToken},result)) throw new Error('Snapshot task was not admitted')
     return { ...row,result }
   })
 }
 
-export function snapshotRuntimeOperation(filesDir: string, raw: unknown) {
+export function snapshotRuntimeOperation(
+  filesDir: string,
+  raw: unknown,
+  principal?: Pick<AdminPrincipal, 'id' | 'via'>,
+  logContext?: LogContext,
+) {
   const pg = useJobsDb()
-  return postgresSnapshotOperation(pg, filesDir, raw)
+  return postgresSnapshotOperation(pg, filesDir, raw, principal, logContext)
 }

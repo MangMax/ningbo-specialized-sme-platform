@@ -1,8 +1,11 @@
 import { isDeepStrictEqual } from 'node:util'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { Pool } from 'pg'
-import { appLog, type LogContext } from '../../lib/logging'
+import { authUser } from '../../../../db/postgresql/auth-tables'
+import { getAppModules } from '../../../../lib/app-modules'
+import { jobSchedules } from '../../../../lib/job-schedules'
+import { appLog, logActorFromPrincipal, type LogContext } from '../../lib/logging'
 import { jobLogModule } from '../../lib/logging/module'
 import { makeProgress, newJobId } from '../../lib/job'
 import { getJobSpec, jobSpecs } from './job-spec-registry'
@@ -11,7 +14,11 @@ import {
   countActivePostgresJobs, findPostgresJobRequest, lockPostgresJobAdmission, queuedPostgresJobIds,
   setPostgresJobProgress, setPostgresJobResult, type PostgresJobSnapshot,
 } from './job-store-postgres'
-import type { JobCompletion, JobDto, JobParseResult } from './job-contract'
+import {
+  validateJobInitiator,
+  type JobAdminVia, type JobCompletion, type JobDto, type JobExecutionPrincipal,
+  type JobInitiator, type JobParseResult, type JobReopener, type JobRow,
+} from './job-contract'
 import type { TaskSummary, TaskSummaryProjection } from '../../lib/task-center'
 
 export type PostgresJobDb = NodePgDatabase & { $client: Pool }
@@ -19,6 +26,7 @@ export type PostgresJobTransaction = Parameters<Parameters<NodePgDatabase['trans
 interface SubmitPostgresJobInput {
   kind: string
   params: Record<string, unknown>
+  initiator: JobInitiator
   id?: string
   /** Captured IDs only. They are never persisted in params or receipts. */
   logContext?: LogContext
@@ -32,6 +40,7 @@ export interface PostgresJobContext {
   readonly filesDir: string
   readonly signal: AbortSignal
   readonly logContext: Readonly<LogContext>
+  readonly executionPrincipal: Readonly<JobExecutionPrincipal>
   progress(done: number, total: number): Promise<void>
   checkpoint(result: unknown, transaction?: NodePgDatabase): Promise<void>
   cancelled(): Promise<boolean>
@@ -50,7 +59,7 @@ export interface PostgresJobSpec {
   projectResult?(db: NodePgDatabase, job: JobDto): Promise<unknown>
   taskCenter?: {
     summaries(db: NodePgDatabase, ids: string[], detail: boolean, access: TaskSummaryAccess): Promise<Map<string, TaskSummaryProjection>>
-    retry?(db: NodePgDatabase, task: TaskSummary, context: LogContext): Promise<unknown>
+    retry?(db: NodePgDatabase, task: TaskSummary, context: LogContext, reopenedBy: JobReopener): Promise<unknown>
   }
   prepare?(tx: PostgresJobTransaction, params: Record<string, unknown>): Promise<unknown>
   run(ctx: PostgresJobContext, params: Record<string, unknown>, inputSnapshot: unknown): Promise<JobCompletion>
@@ -71,7 +80,11 @@ export async function stageJob(tx: PostgresJobTransaction, input: SubmitPostgres
   const spec = getJobSpec(input.kind)
   const handler = postgresJobHandler(input.kind)
   if (!spec || !handler) throw admissionError(501, `任务种类尚未接入 PostgreSQL:${input.kind}`)
+  const initiator = validateJobInitiator(input.kind, input.initiator)
   const params = JSON.parse(JSON.stringify(input.params)) as Record<string, unknown>
+  if (initiator.type !== 'service' && typeof params.clientRequestId === 'string' && params.clientRequestId.trim().startsWith('schedule:')) {
+    throw admissionError(400, 'clientRequestId 不能以 schedule: 开头')
+  }
   if (spec.deduplicateRequest || spec.maxPending) await lockPostgresJobAdmission(tx, input.kind)
   let requestKey: string | undefined
   if (spec.deduplicateRequest) {
@@ -91,10 +104,83 @@ export async function stageJob(tx: PostgresJobTransaction, input: SubmitPostgres
   }
   const inputSnapshot = await handler.prepare?.(tx, params)
   const { row } = await createPostgresJob(tx, {
-    id: input.id ?? newJobId(), kind: input.kind, params, requestKey, inputSnapshot,
+    id: input.id ?? newJobId(), kind: input.kind, params, initiator, requestKey, inputSnapshot,
     progress: { done: 0, total: spec.total?.(params) ?? 1 },
   })
   return { row, inserted: true }
+}
+
+type ExecutionAuthorizationResult =
+  | { ok: true; principal: Readonly<JobExecutionPrincipal> }
+  | { ok: false; errorCode: 'initiator_unknown' | 'initiator_revoked' | 'initiator_invalid'; message: string }
+
+function isAdminVia(value: string | null): value is JobAdminVia {
+  return value === 'session' || value === 'api_key'
+}
+
+async function isActiveAdmin(connection: Pick<NodePgDatabase, 'select'>, userId: string): Promise<boolean> {
+  const [owner] = await connection
+    .select({ role: authUser.role, banned: authUser.banned })
+    .from(authUser)
+    .where(eq(authUser.id, userId))
+    .limit(1).for('share')
+  return Boolean(owner && owner.role === 'admin' && !owner.banned)
+}
+
+async function verifyJobExecutionAuthorization(
+  connection: Pick<NodePgDatabase, 'select'>,
+  row: JobRow,
+): Promise<ExecutionAuthorizationResult> {
+  if (row.lastReopenedById && isAdminVia(row.lastReopenedVia)) {
+    if (!await isActiveAdmin(connection, row.lastReopenedById)) {
+      return { ok: false, errorCode: 'initiator_revoked', message: '任务授权管理员账号已停用或无权限，已阻止执行' }
+    }
+    const initiatedBy = row.initiatedByType === 'admin' && row.initiatedById && isAdminVia(row.initiatedVia)
+      ? { type: 'admin' as const, id: row.initiatedById, via: row.initiatedVia }
+      : { type: 'unknown' as const }
+    const principal: JobExecutionPrincipal = {
+      type: 'job_worker',
+      id: `worker:${row.kind}`,
+      via: 'job_runner',
+      initiatedBy,
+      reopenedBy: { type: 'admin', id: row.lastReopenedById, via: row.lastReopenedVia },
+    }
+    return { ok: true, principal: Object.freeze(principal) }
+  }
+
+  if (row.initiatedByType === null && row.initiatedById === null && row.initiatedVia === null) {
+    return { ok: false, errorCode: 'initiator_unknown', message: '任务缺少有效发起身份，已拒绝执行（请由管理员显式重试授权）' }
+  }
+
+  if (row.initiatedByType === 'admin' && row.initiatedById && isAdminVia(row.initiatedVia)) {
+    if (!await isActiveAdmin(connection, row.initiatedById)) {
+      return { ok: false, errorCode: 'initiator_revoked', message: '任务发起管理员账号已停用或无权限，已阻止执行' }
+    }
+    const principal: JobExecutionPrincipal = {
+      type: 'job_worker',
+      id: `worker:${row.kind}`,
+      via: 'job_runner',
+      initiatedBy: { type: 'admin', id: row.initiatedById, via: row.initiatedVia },
+    }
+    return { ok: true, principal: Object.freeze(principal) }
+  }
+
+  if (row.initiatedByType === 'service') {
+    const isScheduledKind = jobSchedules(getAppModules()).some(entry => entry.kind === row.kind)
+    if (isScheduledKind && row.initiatedVia === 'nitro_schedule' && row.initiatedById === `scheduler:${row.kind}`) {
+      return {
+        ok: true,
+        principal: Object.freeze({
+          type: 'service',
+          id: row.initiatedById,
+          via: 'nitro_schedule',
+        }),
+      }
+    }
+    return { ok: false, errorCode: 'initiator_invalid', message: '定时服务任务身份校验失败，已阻止执行' }
+  }
+
+  return { ok: false, errorCode: 'initiator_invalid', message: '任务发起身份不合法，已阻止执行' }
 }
 
 const pollIntervalMs = 500
@@ -107,17 +193,36 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
   let admissionSequence = 0
   const admitted = new Map<string, { context: Readonly<LogContext>; committedAt?: number }>()
 
-  async function runJob(connection: NodePgDatabase, job: PostgresJobSnapshot, signal: AbortSignal) {
+  async function runJob(
+    connection: NodePgDatabase,
+    job: PostgresJobSnapshot,
+    executionPrincipal: Readonly<JobExecutionPrincipal>,
+    signal: AbortSignal,
+  ) {
     const { row, claimToken } = job
     if (!claimToken) throw new Error('缺少 PostgreSQL 任务领取令牌')
     const { id, kind, params } = row
     const admission = admitted.get(id)
     admitted.delete(id)
-    const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(kind), taskId: id })
+    const logContext = Object.freeze({
+      ...admission?.context, module: jobLogModule(kind), taskId: id,
+      actor: logActorFromPrincipal(executionPrincipal),
+    })
     const expected = { state: 'running', claimToken } as const
+    const finish = async (outcome: Parameters<typeof completePostgresJob>[2], errorCodeOverride?: string) => {
+      const finished = await completePostgresJob(connection, job, outcome)
+      if (finished) appLog({
+        source: 'task', operation: 'task.finished', taskId: id,
+        outcome: finished.row.state === 'done' ? 'success' : finished.row.state === 'cancelled' ? 'cancelled' : 'failure',
+        counts: finished.row.progress,
+        errorCode: finished.row.state === 'failed' ? (errorCodeOverride ?? 'job_failed') : undefined,
+      }, logContext)
+    }
+
     let lastProgress = -Infinity
     const ctx: PostgresJobContext = {
       db: connection, jobId: id, filesDir, signal, logContext,
+      executionPrincipal,
       trackSubmissions: run => trackSubmission(run, logContext),
       async progress(done, total) {
         if (!await setPostgresJobProgress(connection, id, expected, { done, total })) throw new Error('任务领取已失效')
@@ -134,15 +239,6 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
     }
 
     appLog({ source: 'task', operation: 'task.started', outcome: 'started', taskId: id }, logContext)
-    const finish = async (outcome: Parameters<typeof completePostgresJob>[2]) => {
-      const finished = await completePostgresJob(connection, job, outcome)
-      if (finished) appLog({
-        source: 'task', operation: 'task.finished', taskId: id,
-        outcome: finished.row.state === 'done' ? 'success' : finished.row.state === 'cancelled' ? 'cancelled' : 'failure',
-        counts: finished.row.progress,
-        errorCode: finished.row.state === 'failed' ? 'job_failed' : undefined,
-      }, logContext)
-    }
     try {
       const handler = postgresJobHandler(kind)
       if (!handler) throw new Error('任务种类尚未接入 PostgreSQL')
@@ -175,13 +271,24 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
       locked = acquired.rows[0]!.locked
       if (!locked) return
       for (const row of await recoverPostgresJobs(connection)) {
-        appLog({ module: jobLogModule(row.kind), source: 'task', operation: 'task.recovered', outcome: 'failure', taskId: row.id, errorCode: 'job_interrupted' })
+        appLog({
+          module: jobLogModule(row.kind), source: row.identityMissing ? 'auth' : 'task',
+          operation: row.identityMissing ? 'task.authorization.denied' : 'task.recovered',
+          outcome: row.identityMissing ? 'denied' : 'failure',
+          level: row.identityMissing ? 'warn' : 'error',
+          taskId: row.id,
+          errorCode: row.identityMissing ? 'initiator_unknown' : 'job_interrupted',
+        })
       }
       while (!stopping && !abort.signal.aborted) {
         const kinds = jobSpecs().filter(spec => postgresJobHandler(spec.kind)).map(spec => spec.kind)
         const visibleAdmissions = admissionSequence
-        const job = await claimNextPostgresJob(connection, kinds)
-        if (!job) {
+        const claimed = await claimNextPostgresJob(
+          connection,
+          kinds,
+          verifyJobExecutionAuthorization,
+        )
+        if (claimed.status === 'empty') {
           // SKIP LOCKED can miss a queued row. A snapshot read distinguishes
           // those rows from jobs cancelled or already handled by another instance.
           const visibleIds = [...admitted].filter(([, entry]) =>
@@ -190,7 +297,24 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
           for (const id of visibleIds) if (!queued.has(id)) admitted.delete(id)
           return
         }
-        await runJob(connection, job, abort.signal)
+        if (claimed.status === 'denied') {
+          const { row } = claimed.job
+          const admission = admitted.get(row.id)
+          admitted.delete(row.id)
+          const logContext = Object.freeze({ ...admission?.context, module: jobLogModule(row.kind), taskId: row.id })
+          appLog({
+            source: 'auth', operation: 'task.authorization.denied', outcome: 'denied', level: 'warn',
+            taskId: row.id, errorCode: claimed.errorCode,
+          }, logContext)
+          appLog({
+            source: 'task', operation: 'task.finished', taskId: row.id,
+            outcome: 'failure',
+            counts: row.progress,
+            errorCode: claimed.errorCode,
+          }, logContext)
+          continue
+        }
+        await runJob(connection, claimed.job, claimed.principal, abort.signal)
       }
     } finally {
       if (locked && !abort.signal.aborted) {

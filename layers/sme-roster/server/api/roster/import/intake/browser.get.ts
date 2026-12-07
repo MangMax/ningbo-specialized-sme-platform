@@ -3,7 +3,7 @@ import { listPostgresAnnouncementIntakes } from '../../../../utils/announcement-
 import { usePostgresRosterDb } from '../../../../utils/postgres-roster-db'
 
 defineRouteMeta({ openAPI: {
-  tags: ['名录'], summary: '列出公布名单入库批次', security: [],
+  tags: ['名录'], summary: '列出公布名单入库批次',
   responses: { 200: { description: '公布名单批次摘要，按登记 ID 倒序' } },
 } })
 

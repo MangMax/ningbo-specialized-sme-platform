@@ -126,6 +126,28 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
   const stdout = enableStdout ? boundedLogOutput(process.stdout, maxEventBytes + 1) : undefined
   let closing: Promise<void> | undefined
 
+  async function writeAudit(tx: LogTransaction, event: LogEvent, policy: { retentionDays: number; maxBytes: number; storageBytes: number }, now: number) {
+    const detail = JSON.stringify(event)
+    const added = Buffer.byteLength(detail)
+    if (added > maxEventBytes) {
+      return { stored: 0, code: 'event_too_large' }
+    }
+    const bytes = await maintain(tx, tables, now, policy.retentionDays, policy.maxBytes - added, policy.storageBytes)
+    if (bytes + added > policy.maxBytes) {
+      return { stored: 0, code: 'storage_full' }
+    }
+    await tx.insert(logEvents).values({
+      id: event.id, timestamp: event.timestamp, level: event.level, source: event.source,
+      module: event.module ?? null, operation: event.operation, outcome: event.outcome,
+      requestId: event.requestId ?? null, traceId: event.traceId ?? null, taskId: event.taskId ?? null,
+      fileId: null, batchId: null,
+      resourceId: event.resourceId === undefined ? null : String(event.resourceId),
+      detail,
+    })
+    await tx.update(logPolicy).set({ logicalBytes: BigInt(bytes + added) }).where(eq(logPolicy.id, policyId))
+    return { stored: 1 }
+  }
+
   async function execute(action: string, data: unknown, now: number, signal: AbortSignal): Promise<unknown> {
     let client: PoolClient | undefined
     let released = false
@@ -140,7 +162,8 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
       signal.addEventListener('abort', abort, { once: true })
       const readOnly = action === 'detail' || (action === 'policy' && !data)
       const db = drizzle({ client })
-      return await db.transaction(async tx => {
+      let auditLine: string | undefined
+      const result = await db.transaction(async tx => {
         // Take the writer lock in its own statement. A READ COMMITTED snapshot
         // taken before waiting for the lock could otherwise see an old joined
         // collection row alongside the new storage policy.
@@ -151,7 +174,7 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
         switch (action) {
           case 'policy': {
             if (!data) { result = policy; break }
-            const patch = data as LogPolicyPatch
+            const { patch, audit } = data as { patch: LogPolicyPatch; audit: LogEvent }
             const bytes = await maintain(tx, tables, now, patch.retentionDays, patch.maxBytes, policy.storageBytes)
             if (bytes > patch.maxBytes) { result = { transitionPending: true }; break }
             const collection = {
@@ -166,6 +189,9 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
               collection: JSON.stringify({ version: 2, collection, fieldControls }),
               revision: BigInt(policy.revision) + BigInt(1),
             }).where(eq(logCollection.id, policyId))
+            const written = await writeAudit(tx, audit, { ...patch, storageBytes: bytes }, now)
+            if (!written.stored) throw new Error(written.code)
+            if (stdout && collectionAllows(audit, collection)) auditLine = JSON.stringify(audit)
             result = await readPolicy(tx, tables)
             break
           }
@@ -174,11 +200,15 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             result = null
             break
           case 'clear': {
-            const filter = predicate(logEvents, data as Filter)
-            if (!filter.matches) { result = { deleted: 0, hasMore: false }; break }
-            const { deleted } = await deleteOldest(tx, tables, filter.where, 'cleared')
-            const more = await tx.select({ seq: logEvents.seq }).from(logEvents).where(filter.where).limit(1)
-            result = { deleted, hasMore: more.length > 0 }
+            const { filter: input, audit } = data as { filter: Filter; audit: LogEvent }
+            const filter = predicate(logEvents, input)
+            const removed = filter.matches ? await deleteOldest(tx, tables, filter.where, 'cleared') : { deleted: 0, bytes: 0 }
+            const more = filter.matches ? await tx.select({ seq: logEvents.seq }).from(logEvents).where(filter.where).limit(1) : []
+            audit.counts = { done: removed.deleted }
+            const written = await writeAudit(tx, audit, { ...policy, storageBytes: policy.storageBytes - removed.bytes }, now)
+            if (!written.stored) throw new Error(written.code)
+            if (stdout && collectionAllows(audit, policy.collection)) auditLine = JSON.stringify(audit)
+            result = { deleted: removed.deleted, hasMore: more.length > 0 }
             break
           }
           case 'list': {
@@ -276,12 +306,19 @@ export function createPostgresLogStorage(connectionString: string, maxEventBytes
             result = { stored, filtered: events.length - collected.length, oversized: projected.length - allowed.length, fallbackSkipped, code }
             break
           }
+          case 'write_auth_audit':
+            result = await writeAudit(tx, data as LogEvent, policy, now)
+            break
           default: throw new Error('unsupported_log_command')
         }
         if (signal.aborted) throw new Error('logging_timeout')
-        commitSent = action === 'write'
+        commitSent = action === 'write' || action === 'write_auth_audit' || action === 'clear' || (action === 'policy' && !!data)
         return result
       }, readOnly ? { isolationLevel: 'repeatable read', accessMode: 'read only' } : undefined)
+      if ((action === 'policy' && data) || action === 'clear') {
+        return { value: result, fallbackSkipped: auditLine && !stdout!.write(auditLine + '\n') ? 1 : 0 }
+      }
+      return result
     } catch (error) {
       if (client && !released && client.getTransactionStatus() !== 'I') abort()
       throw new PostgresLogError(failureCode(error), commitSent ? 'unknown' : 'not_written')

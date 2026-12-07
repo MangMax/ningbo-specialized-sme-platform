@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import { usePostgresDirectoryDb } from '../../../../../../../db/postgresql/client'
 import { postgresLeadListExport } from '../../../../../../../db/postgresql/lead-tables'
 import { isJobId } from '#core/lib/job'
-import { requireTaskCenterAccess } from '#core/server/utils/task-center-access'
+import { getEventAuthPrincipal } from '#core/server/utils/auth-principal'
 import { getJob } from '#core/server/public'
 import { LEAD_LIST_EXPORT } from '../../../../../lib/export-contract'
 
@@ -17,7 +17,7 @@ defineRouteMeta({ openAPI: {
 } })
 
 export default defineEventHandler(async event => {
-  requireTaskCenterAccess(event)
+  if (!getEventAuthPrincipal(event)) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
   const id = getRouterParam(event, 'jobId')
   if (!isJobId(id)) throw createError({ statusCode: 400, message: '任务编号有误' })
   const db = usePostgresDirectoryDb()
@@ -35,7 +35,7 @@ export default defineEventHandler(async event => {
   setHeader(event, 'Content-Type', XLSX_MIME)
   setHeader(event, 'Content-Disposition', `attachment; filename="lead-list-${artifact.versionId}.xlsx"; filename*=UTF-8''${encodeURIComponent(rawName).replaceAll("'", '%27')}`)
   setHeader(event, 'X-Content-Type-Options', 'nosniff')
-  setHeader(event, 'Cache-Control', 'no-store')
+  setHeader(event, 'Cache-Control', 'private, no-store')
   setHeader(event, 'Content-Length', String(bytes.length))
   return bytes
 })

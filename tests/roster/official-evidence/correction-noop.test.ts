@@ -1,3 +1,4 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { completeInProcessPostgresIntake } from '../imports/fixtures/in-process-intake-postgres'
 import { useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 import { postgresFixtureRows } from './fixtures/postgres-rows'
@@ -39,8 +40,8 @@ async function fixture() {
     await client.query("INSERT INTO stored_file(id,rel_path,filename,ext,bytes,sha256,created_at) VALUES($1,$2,$2,'txt',$3,$4,'synthetic')", [id, path, Buffer.byteLength(text), sha256])
     await client.query("INSERT INTO roster_file_classification(file_id,source,kind,title_code) VALUES($1,'jxj','announcement','specialized_sme')", [id])
   }
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-r3', filesDir }))
-  const server = createServer(toNodeListener(createApp().use(router)))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir }))
+  const server = createServer(toNodeListener(createApp().use(await fixtureRestAuth('synthetic-r3')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   closes.push(() => new Promise<void>(resolve => server.close(() => resolve())))
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Expected owned TCP listener')

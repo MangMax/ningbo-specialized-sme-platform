@@ -22,14 +22,44 @@ export function contentFailureMessage(error: unknown): string | null {
   return null
 }
 
+const GENERIC_FORBIDDEN_MESSAGES = new Set(['forbidden', 'error'])
+
+export function extractForbiddenServerMessage(error: unknown): string | null {
+  const err = error as {
+    statusCode?: number
+    status?: number
+    statusMessage?: string
+    response?: { status?: number }
+    data?: { message?: string; statusMessage?: string; error?: { message?: string; code?: string } }
+  }
+  const status = err?.statusCode ?? err?.status ?? err?.response?.status
+  if (status !== 403) return null
+  const candidate = err?.data?.error?.message ?? err?.data?.message ?? err?.data?.statusMessage ?? err?.statusMessage
+  if (typeof candidate !== 'string') return null
+  const trimmed = candidate.trim()
+  if (!trimmed || GENERIC_FORBIDDEN_MESSAGES.has(trimmed.toLowerCase())) return null
+  return trimmed
+}
+
 /** `$fetch` 抛出的错误里那句服务端说明;认不出来用 `fallback` 兜底。 */
 export function describeFetchError(error: unknown, fallback = '操作失败,请重试。'): string {
   const contentFailure = contentFailureMessage(error)
   if (contentFailure) return contentFailure
   const err = error as {
+    statusCode?: number
+    status?: number
     statusMessage?: string
-    data?: { message?: string; statusMessage?: string }
+    response?: { status?: number }
+    data?: { message?: string; statusMessage?: string; error?: { message?: string; code?: string } }
     message?: string
   }
-  return err?.data?.message ?? err?.data?.statusMessage ?? err?.statusMessage ?? fallback
+  const status = err?.statusCode ?? err?.status ?? err?.response?.status
+  const serverMessage = err?.data?.error?.message ?? err?.data?.message ?? err?.data?.statusMessage ?? err?.statusMessage
+  if (status === 401) {
+    return '当前会话已失效，请重新登录。'
+  }
+  if (status === 403) {
+    return extractForbiddenServerMessage(error) ?? '当前账号无权执行此操作，已保留当前页面数据。'
+  }
+  return serverMessage ?? fallback
 }

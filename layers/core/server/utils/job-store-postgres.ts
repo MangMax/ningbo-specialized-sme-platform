@@ -5,7 +5,11 @@ import { and, asc, count, desc, eq, getTableColumns, inArray, isNotNull, isNull,
 import { job } from '../../../../db/postgresql/job-tables'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { isTerminalJobState, makeProgress, type JobProgress, type JobState } from '../../lib/job'
-import { DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT, progressPhaseMatch, toJobDto, toJobSummary, type JobQuery, type JobRow } from './job-contract'
+import {
+  DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT, progressPhaseMatch, toJobDto, toJobSummary,
+  validateJobInitiator, validateJobReopener,
+  type JobInitiator, type JobQuery, type JobReopener, type JobRow,
+} from './job-contract'
 
 type Executor = Pick<NodePgDatabase, 'select' | 'insert' | 'update' | '$with' | 'with' | 'execute'>
 type TerminalState = Extract<JobState, 'done' | 'failed' | 'cancelled'>
@@ -20,7 +24,18 @@ type JobColumns = Pick<JobRow, 'id' | 'kind' | 'state' | 'createdAt' | 'startedA
   progress: string
 }
 
-type StoredJob = JobColumns & { params: string; result: string | null; error: string | null; claimToken: string | null; inputSnapshot: string | null }
+type StoredJob = JobColumns & {
+  params: string
+  result: string | null
+  error: string | null
+  claimToken: string | null
+  inputSnapshot: string | null
+  initiatedByType: string | null
+  initiatedById: string | null
+  initiatedVia: string | null
+  lastReopenedById: string | null
+  lastReopenedVia: string | null
+}
 type StoredJobSummary = JobColumns & { hasResult: boolean; hasError: boolean; phaseAvailable: number | boolean | null }
 
 export interface PostgresJobSnapshot {
@@ -146,15 +161,22 @@ export async function createPostgresJob(db: Executor, input: {
   id: string
   kind: string
   params: Record<string, unknown>
+  initiator: JobInitiator
   progress?: JobProgress
   requestKey?: string
   inputSnapshot?: unknown
 }) {
+  const initiator = validateJobInitiator(input.kind, input.initiator)
   const progress = makeProgress(input.progress?.done ?? 0, input.progress?.total ?? 1)
   const [row] = await db.insert(job).values({
     id: input.id, kind: input.kind, params: JSON.stringify(input.params), state: 'queued',
     progress: JSON.stringify(progress), createdAt: new Date().toISOString(),
     requestKey: postgresTextRequestKey(input.requestKey), inputSnapshot: JSON.stringify(input.inputSnapshot ?? null),
+    initiatedByType: initiator.type,
+    initiatedById: initiator.id,
+    initiatedVia: initiator.via,
+    lastReopenedById: null,
+    lastReopenedVia: null,
   }).returning(jobColumns)
   return decodeJob(row!)
 }
@@ -192,12 +214,16 @@ function encodeResult(result: unknown) {
 
 export function reopenJob(
   db: Executor, id: string, kind: string, expected: PostgresJobExpectation<TerminalState>, params: Record<string, unknown>,
-  inputSnapshot?: unknown,
+  inputSnapshot: unknown,
+  reopenedBy: JobReopener,
 ) {
+  const reopener = validateJobReopener(reopenedBy)
   return readJob(db.update(job).set({
     state: 'queued', cancelRequested: false, params: JSON.stringify(params), error: null, startedAt: null, finishedAt: null,
     claimToken: sql`gen_random_uuid()`,
     inputSnapshot: inputSnapshot === undefined ? undefined : JSON.stringify(inputSnapshot),
+    lastReopenedById: reopener.id,
+    lastReopenedVia: reopener.via,
   }).where(and(compareJob(id, expected), eq(job.kind, kind), inArray(job.state, terminalStates))).returning(jobColumns))
 }
 
@@ -211,24 +237,74 @@ export async function queuedPostgresJobIds(db: Executor, ids: string[]) {
   return queued
 }
 
-export function claimNextPostgresJob(db: Executor, kinds: string[]) {
-  if (!kinds.length) return Promise.resolve(null)
-  const candidate = db.$with('candidate').as(db.select({ id: job.id }).from(job)
-    .where(and(eq(job.state, 'queued'), isNotNull(job.claimToken), inArray(job.kind, kinds)))
-    .orderBy(asc(job.createdAt), asc(job.id)).limit(1).for('update', { skipLocked: true }))
-  return readJob(db.with(candidate).update(job).set({
-    state: 'running', startedAt: new Date().toISOString(), claimToken: sql`gen_random_uuid()`,
-  }).where(inArray(job.id, db.select({ id: candidate.id }).from(candidate))).returning(jobColumns))
+export type ClaimAuthorizedJobResult<Authorized> =
+  | { status: 'empty' }
+  | { status: 'claimed'; job: PostgresJobSnapshot; principal: Authorized }
+  | { status: 'denied'; job: PostgresJobSnapshot; errorCode: string }
+
+export async function claimNextPostgresJob<Authorized>(
+  db: NodePgDatabase,
+  kinds: string[],
+  authorize: (tx: Executor, row: JobRow) => Promise<
+    | { ok: true; principal: Authorized }
+    | { ok: false; errorCode: string; message: string }
+  >,
+): Promise<ClaimAuthorizedJobResult<Authorized>> {
+  if (!kinds.length) return { status: 'empty' }
+  return db.transaction(async tx => {
+    const candidate = await readJob(
+      tx.select(jobColumns).from(job)
+        .where(and(eq(job.state, 'queued'), isNotNull(job.claimToken), inArray(job.kind, kinds)))
+        .orderBy(asc(job.createdAt), asc(job.id)).limit(1).for('update', { skipLocked: true }),
+    )
+    if (!candidate) return { status: 'empty' as const }
+
+    const decision = await authorize(tx, candidate.row)
+    if (!decision.ok) {
+      const denied = await readJob(
+        tx.update(job).set({
+          state: 'failed',
+          error: decision.message,
+          finishedAt: new Date().toISOString(),
+        }).where(compareJob(candidate.row.id, { state: 'queued', claimToken: candidate.claimToken })).returning(jobColumns),
+      )
+      if (!denied) throw new Error('已锁定的任务无法标记为授权失败')
+      return {
+        status: 'denied' as const,
+        job: denied,
+        errorCode: decision.errorCode,
+      }
+    }
+
+    const claimed = await readJob(
+      tx.update(job).set({
+        state: 'running',
+        startedAt: new Date().toISOString(),
+        claimToken: sql`gen_random_uuid()`,
+      }).where(compareJob(candidate.row.id, { state: 'queued', claimToken: candidate.claimToken })).returning(jobColumns),
+    )
+    if (!claimed) return { status: 'empty' as const }
+    return { status: 'claimed' as const, job: claimed, principal: decision.principal }
+  })
 }
 
 const interrupted = '服务重启,任务未完成(进行中的任务不跨进程恢复,请重新提交)'
+const unknownInitiator = '任务缺少有效发起身份，已拒绝执行（请由管理员显式重试授权）'
 const cancelledBeforeStart = '任务在开始前被取消,未执行'
 const cancelledWhileRunning = '已按取消请求停止(尽力而为:取消在任务的下一个检查点生效),已完成的部分见 result'
 
 export function recoverPostgresJobs(db: Executor) {
-  return db.update(job).set({ state: 'failed', error: interrupted, finishedAt: new Date().toISOString() })
+  return db.update(job).set({
+    state: 'failed',
+    error: sql`CASE WHEN ${job.initiatedByType} IS NULL AND ${job.lastReopenedById} IS NULL THEN ${unknownInitiator} ELSE ${interrupted} END`,
+    finishedAt: new Date().toISOString(),
+  })
     .where(or(eq(job.state, 'running'), and(eq(job.state, 'queued'), isNull(job.claimToken))))
-    .returning({ id: job.id, kind: job.kind })
+    .returning({
+      id: job.id,
+      kind: job.kind,
+      identityMissing: sql<boolean>`(${job.initiatedByType} IS NULL AND ${job.lastReopenedById} IS NULL)`,
+    })
 }
 
 export async function postgresJobCancellationRequested(db: Executor, id: string, claimToken: string) {
@@ -237,7 +313,7 @@ export async function postgresJobCancellationRequested(db: Executor, id: string,
   return row?.requested ?? true
 }
 
-export async function cancelPostgresJob(db: NodePgDatabase, id: string, logContext?: LogContext) {
+export async function cancelPostgresJob(db: NodePgDatabase, id: string, logContext?: LogContext, cancelledBy?: JobReopener) {
   const outcome = await db.transaction(async tx => {
     const [row] = await tx.select({ state: job.state, kind: job.kind }).from(job).where(eq(job.id, id)).for('update')
     if (!row) return null
@@ -254,11 +330,20 @@ export async function cancelPostgresJob(db: NodePgDatabase, id: string, logConte
   })
   if (!outcome) return null
   const { kind, updated, ...response } = outcome
-  if (updated) appLog({
-    module: jobLogModule(kind), source: 'task', taskId: id,
-    operation: response.cancelled ? 'task.finished' : 'task.cancel_requested',
-    outcome: response.cancelled ? 'cancelled' : 'started',
-  }, logContext)
+  if (updated) {
+    const module = jobLogModule(kind)
+    appLog({
+      module, source: 'task', taskId: id,
+      operation: response.cancelled ? 'task.finished' : 'task.cancel_requested',
+      outcome: response.cancelled ? 'cancelled' : 'started',
+    }, logContext)
+    appLog({
+      module, source: 'task', taskId: id,
+      operation: 'job.cancel',
+      outcome: response.cancelled ? 'cancelled' : 'started',
+      ...(cancelledBy ? { resourceType: 'admin', resourceId: cancelledBy.id } : {}),
+    }, logContext)
+  }
   return response
 }
 

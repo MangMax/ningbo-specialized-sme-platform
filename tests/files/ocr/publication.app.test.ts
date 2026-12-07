@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { ocrResult, storedFile } from '../../../db/postgresql/file-tables'
 import { job } from '../../../db/postgresql/job-tables'
@@ -76,7 +78,7 @@ beforeAll(async () => {
     .get('/api/files/:id/ocr-pages/:page', read).put('/api/files/:id/ocr-pages/:page', save)
   const tools = await Promise.all([import('../../../layers/core/server/mcp/tools/get_ocr_result'), import('../../../layers/core/server/mcp/tools/save_ocr_result')])
   router.all('/mcp', fixtureMcpEndpoint(tools.map(tool => tool.default), 'issue309-mcp'))
-  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(router)))
+  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(await fixtureRestAuth('issue309-api')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   client = new Client({ name: 'issue309-client', version: '1' })
@@ -93,6 +95,7 @@ afterAll(async () => {
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   clearJobSpecs()
   await closePostgresDirectoryDb()
+  await closePostgresAuthDb()
   pg?.close()
   vi.unstubAllGlobals(); vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
@@ -132,7 +135,7 @@ async function submit(file: string, resumeJobId?: string, extra: Record<string, 
 async function status(id: string) { return (await request(`/api/jobs/${id}`)).json() }
 async function call(name: string, args: Record<string, unknown>) {
   const result = await client.callTool({ name, arguments: args })
-  expect(result.isError).not.toBe(true)
+  expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
   return JSON.parse((result.content as Array<{ text: string }>)[0]!.text)
 }
 
@@ -528,7 +531,7 @@ it("terminal source claim metadata survives stale checkpoints, finishes, reconci
   const stale = { state: 'running', claimToken: terminal.claimToken } as const
   expect(await setPostgresJobResult(db, parent, stale, { publication: 'stale whole result' })).toBe(false)
   expect(await setPostgresJobProgress(db, parent, stale, { done: 0, total: 99 })).toBe(false)
-  expect(await claimNextPostgresJob(db, ['ocr'])).toBe(null)
+  expect(await claimNextPostgresJob(db, ['ocr'], async () => { throw new Error('terminal job selected') })).toEqual({ status: 'empty' })
   expect(await completePostgresJob(db, terminal, { state: 'done', result: { stale: true } })).toBe(null)
   expect(await recoverPostgresJobs(db)).toEqual([])
   expect(await status(parent)).toEqual(before)

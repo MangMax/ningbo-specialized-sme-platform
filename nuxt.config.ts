@@ -51,9 +51,32 @@ export default defineNuxtConfig({
     // MCP tool definitions are discovered in the installed layers. The
     // protocol entry applies the token policy to each request.
     '@nuxtjs/mcp-toolkit',
+    '@nuxtjs/better-auth',
     'evlog/nuxt',
     '@nuxt/icon',
   ],
+
+  // 页面守卫与服务端 API/MCP 主体解析明确分离（ADR 2026-12-06 §5.1）：
+  // /api/** 与 /mcp 显式跳过 @nuxtjs/better-auth 的 route-access.js，交由服务端统一守卫处理；
+  // 业务页面由客户端路由中间件保护，未登录在挂载页面前跳转 /login?redirect=<localPath>。
+  auth: {
+    redirects: {
+      login: '/login',
+      guest: '/',
+      authenticated: '/',
+      logout: '/login',
+    },
+    preserveRedirect: true,
+    redirectQueryKey: 'redirect',
+  },
+
+  routeRules: {
+    '/api/**': { auth: false },
+    '/api': { auth: false },
+    '/mcp': { auth: false },
+    '/login': { auth: { only: 'guest', redirectTo: '/' } },
+    '/**': { auth: { only: 'user', user: { role: 'admin', banned: false }, redirectTo: '/login' } },
+  },
 
   // 日志配置页的折叠面板图标（#180）。provider: 'none' + serverBundle: false
   // 关闭运行时 Iconify API 与服务端 icon 路由；品牌色保留在 svg 模式。
@@ -91,23 +114,8 @@ export default defineNuxtConfig({
     // 跨源白名单(逗号分隔);默认只放行本机开发来源,避免 tus 默认的 `*`。
     tusAllowedOrigins:
       'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3470,http://127.0.0.1:3470',
-    /**
-     * MCP **写入** tool 的鉴权 token(票 18)。
-     *
-     * 空字符串 = **写入整体关闭**(只读 tool 不受影响)。这是有意的默认:反向默认
-     * (空 = 放行)会让「忘了配」变成「静默的公开写入口」。
-     *
-     * 生产/测试用 `NUXT_MCP_TOKEN` 覆盖 —— **凭证不入库、不入仓库**,仓库里只有
-     * `.env.example` 占位()。
-     */
+    // 历史凭证值仅用于任务回读和导出脱敏。
     mcpToken: '',
-    /**
-     * **HTTP 能力面**的鉴权 token(票 19):`POST /api/jobs` 与 `DELETE /api/jobs/:id`。
-     *
-     * 与 `mcpToken` 同一套反向默认(空 = 写/任务类整体关闭),但**是另一个变量**:
-     * 两个面各一把钥匙就可以各自吊销(见 `server/utils/api-auth.ts` 顶部)。
-     * 想让两边共用一个值,把两个变量设成一样即可 —— 那是配置时的选择。
-     */
     apiToken: '',
     /**
      * **通路 a(在线 PaddleOCR API)的凭证**(票 14)。
@@ -159,6 +167,9 @@ export default defineNuxtConfig({
         const endpoint = nitro.options.handlers.find(handler => handler.route === '/mcp' && !handler.middleware)
         if (!endpoint) throw new Error('MCP Toolkit did not register /mcp')
         endpoint.handler = fileURLToPath(new URL('./server/roster-mcp-http.ts', import.meta.url))
+        const authEndpoint = nitro.options.handlers.find(handler => handler.route === '/api/auth/**' && !handler.middleware)
+        if (!authEndpoint) throw new Error('@nuxtjs/better-auth did not register /api/auth/**')
+        authEndpoint.handler = fileURLToPath(new URL('./server/auth-http.ts', import.meta.url))
       }
       if (nitro.options.dev) {
         nitro.options.handlers.push({
@@ -191,7 +202,7 @@ export default defineNuxtConfig({
       meta: {
         title: '专精特新台账看板 — 代理 HTTP 能力面',
         description:
-          '文件库与台账的 HTTP 接口。写/任务类接口需要 token(`NUXT_API_TOKEN`)。' +
+          '文件库与台账的 HTTP 接口。受保护的业务接口按操作接受管理员会话或获准的 REST API 密钥。' +
           '长活走异步:`POST /api/jobs` 拿 jobId,再 `GET /api/jobs/{id}` 轮询。',
         version: '1.0.0',
       },

@@ -1,72 +1,114 @@
-/** 需要 MCP token 的工具。用于构造匿名工具清单，并在协议校验前对受限调用返回 HTTP 401。 */
-export const MCP_WRITE_TOOLS = [
-  'list_runtime_logs',
-  'get_runtime_log',
-  'get_runtime_log_policy',
-  'set_runtime_log_policy',
-  'clear_runtime_logs',
-  'save_difference_decision',
-  'preflight_qualification_decision',
-  'commit_qualification_decision',
-  'difference_snapshot',
-  'maintain_enterprise_alias',
-  'save_ocr_result',
-  'delete_ocr_result',
-  'set_file_category',
-  'update_file',
-  'remove_file',
-  'restore_file',
-  'quarantine_file',
-  'recover_file',
-  'save_parse_result',
-  'preflight_file_parse_result',
-  'commit_file_parse_result',
-  'save_roster_batch',
-  'submit_platform_batch',
-  'retry_platform_batch',
-  'preflight_event_corrections',
-  'commit_event_corrections',
-  // Protected read-only receipts share the existing credential gate.
-  'get_roster_import_receipt',
-  'list_roster_import_receipts',
-  'list_roster_import_items',
-  'patch_enterprise_profile',
-  'preflight_title_cycle_disposition',
-  'commit_title_cycle_disposition',
-  'preflight_enterprise_fact',
-  'commit_enterprise_fact',
+import type { AuthPrincipal } from '../layers/core/server/utils/auth-contract'
+import type { AuthorizationResult } from '../layers/core/server/utils/auth-principal'
+import {
+  CORE_MCP_TOOL_AUTH_POLICIES,
+  MCP_CATALOG_PAGE_SIZE,
+  MCP_FILTERED_CATALOG_METHODS,
+  MCP_PAGINATED_LIST_METHODS,
+  authorizeMcpPromptName,
+  authorizeMcpResourceUri,
+  authorizeMcpToolCall as authorizeMcpToolCallWithPolicies,
+  computeMcpCursorFingerprint,
+  decodeMcpBoundCursor,
+  encodeMcpBoundCursor,
+  filterVisibleMcpTools as filterVisibleMcpToolsWithPolicies,
+  isMcpToolVisibleToPrincipal as isMcpToolVisibleWithPolicies,
+  mcpJsonRpcErrorResponse,
+  mcpStructuredActor,
+  mcpTextActor,
+  prepareAuthorizedMcpJsonRpc as prepareAuthorizedMcpJsonRpcWithPolicies,
+  requireMcpEventPrincipal,
+  rewriteMcpResponseCursors,
+  type McpFilteredCatalogMethod,
+  type McpPromptPolicy,
+  type McpResourcePolicy,
+  type McpToolPolicy,
+  type PrepareMcpJsonRpcInput,
+  type PrepareMcpJsonRpcResult,
+  type PreparedCatalogListRequest,
+} from '../layers/core/server/utils/mcp-authorization'
+import { SME_ROSTER_MCP_TOOL_AUTH_POLICIES } from '../layers/sme-roster/server/modules/sme-roster/mcp-auth-policies'
 
-  'preflight_roster_evidence_corrections',
-  'commit_roster_evidence_corrections',
-  'get_roster_evidence_correction_batch',
-] as const
+/**
+ * Root composition of all registered MCP tool, resource, and prompt authorization policies
+ * across layers (core + sme-roster). Core never hardcodes business-module tools.
+ */
+export const MCP_TOOL_AUTH_POLICIES = {
+  ...CORE_MCP_TOOL_AUTH_POLICIES,
+  ...SME_ROSTER_MCP_TOOL_AUTH_POLICIES,
+} as const satisfies Record<string, McpToolPolicy>
 
-/** 写入 tool 名(字面量联合)。 */
-export type McpWriteTool = (typeof MCP_WRITE_TOOLS)[number]
+export type McpRegisteredToolName = keyof typeof MCP_TOOL_AUTH_POLICIES
 
-/** 判据:`name` 是不是写入 tool。 */
-export function isMcpWriteTool(name: string): name is McpWriteTool {
-  return (MCP_WRITE_TOOLS as readonly string[]).includes(name)
+export const MCP_REGISTERED_TOOLS = Object.keys(MCP_TOOL_AUTH_POLICIES) as McpRegisteredToolName[]
+
+/**
+ * Production currently registers 0 MCP Resources / ResourceTemplates / Prompts.
+ * Any future module resources/prompts must declare explicit policies here;
+ * unregistered URIs/names fail closed (403 forbidden).
+ */
+export const MCP_RESOURCE_AUTH_POLICIES: readonly McpResourcePolicy[] = []
+export const MCP_PROMPT_AUTH_POLICIES: readonly McpPromptPolicy[] = []
+
+export function isMcpToolRegistered(name: string): name is McpRegisteredToolName {
+  return Object.prototype.hasOwnProperty.call(MCP_TOOL_AUTH_POLICIES, name)
 }
 
-/** 一条 JSON-RPC 消息里,本次调用的是不是写入 tool。 */
-function writeToolCallOf(message: unknown): McpWriteTool | null {
-  if (!message || typeof message !== 'object' || Array.isArray(message)) return null
-  const m = message as { method?: unknown; params?: unknown }
-  if (m.method !== 'tools/call') return null
-  if (!m.params || typeof m.params !== 'object') return null
-  const name = (m.params as { name?: unknown }).name
-  return typeof name === 'string' && isMcpWriteTool(name) ? name : null
+export function isMcpToolVisibleToPrincipal(
+  name: string,
+  principal: AuthPrincipal,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = MCP_TOOL_AUTH_POLICIES,
+): boolean {
+  return isMcpToolVisibleWithPolicies(name, principal, toolPolicies)
 }
 
-/** 找到单条或批量请求中的第一个受限调用。工具清单还会在协议处理时限制可调用项。 */
-export function writeToolCallIn(body: unknown): McpWriteTool | null {
-  if (Array.isArray(body)) {
-    for (const message of body) {
-      const hit = writeToolCallOf(message)
-      if (hit) return hit
-    }
-    return null
-  }
-  return writeToolCallOf(body)
+export function filterVisibleMcpTools(
+  knownTools: Iterable<string>,
+  principal: AuthPrincipal,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = MCP_TOOL_AUTH_POLICIES,
+): Set<string> {
+  return filterVisibleMcpToolsWithPolicies(knownTools, principal, toolPolicies)
+}
+
+export function authorizeMcpToolCall(
+  principal: AuthPrincipal,
+  toolName: unknown,
+  args: unknown,
+  toolPolicies: Readonly<Record<string, McpToolPolicy>> = MCP_TOOL_AUTH_POLICIES,
+): AuthorizationResult {
+  return authorizeMcpToolCallWithPolicies(principal, toolName, args, toolPolicies)
+}
+
+export function prepareAuthorizedMcpJsonRpc(
+  input: PrepareMcpJsonRpcInput,
+): PrepareMcpJsonRpcResult {
+  return prepareAuthorizedMcpJsonRpcWithPolicies({
+    ...input,
+    toolPolicies: input.toolPolicies ?? MCP_TOOL_AUTH_POLICIES,
+    resourcePolicies: input.resourcePolicies ?? MCP_RESOURCE_AUTH_POLICIES,
+    promptPolicies: input.promptPolicies ?? MCP_PROMPT_AUTH_POLICIES,
+  })
+}
+
+export {
+  MCP_CATALOG_PAGE_SIZE,
+  MCP_FILTERED_CATALOG_METHODS,
+  MCP_PAGINATED_LIST_METHODS,
+  authorizeMcpPromptName,
+  authorizeMcpResourceUri,
+  computeMcpCursorFingerprint,
+  decodeMcpBoundCursor,
+  encodeMcpBoundCursor,
+  mcpJsonRpcErrorResponse,
+  mcpStructuredActor,
+  mcpTextActor,
+  requireMcpEventPrincipal,
+  rewriteMcpResponseCursors,
+  type McpFilteredCatalogMethod,
+  type McpPromptPolicy,
+  type McpResourcePolicy,
+  type McpToolPolicy,
+  type PrepareMcpJsonRpcInput,
+  type PrepareMcpJsonRpcResult,
+  type PreparedCatalogListRequest,
 }

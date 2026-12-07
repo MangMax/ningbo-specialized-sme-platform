@@ -1,3 +1,4 @@
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
@@ -22,16 +23,18 @@ const root = mkdtempSync(join(tmpdir(), 'qualification-status-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let child: ReturnType<typeof spawnOwnedChild> | undefined
 let client: Client | undefined
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
 let base = '', output = '', year = 0
 let eligibleId = 0, pendingId = 0, reviewId = 0
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-// Opens only on an explicitly granted future HTTP test run. No reader/native mocks.
 let developmentSpec: any
 beforeAll(async () => {
   developmentSpec = await readDevelopmentDiscovery()
   postgres = await postgresRuntimeFixture({ dir: root })
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', postgres.url)
-  const f = qualificationMatrix(usePostgresDirectoryDb())
+  const db = usePostgresDirectoryDb()
+  await registerFixtureAdmin(db.$client, 'synthetic408-http-token')
+  const f = qualificationMatrix(db)
   year = new Date().getUTCFullYear()
   const eligible = await f.formal('synthetic_408_public_eligible', [{ eventType: 'award', year, decidedYear: year, batchSeq: 1 }], { uscc: '91330200000000408X' })
   const pending = await f.formal('synthetic_408_public_pending', [{ eventType: 'award', year: year - 4, decidedYear: year - 4, batchSeq: 1 }, { eventType: 'review', year: year - 4, decidedYear: null, batchSeq: 1, reviewOutcome: null }], { uscc: '913302000000004091' })
@@ -46,9 +49,10 @@ beforeAll(async () => {
   })
   for (const stream of [child.stdout, child.stderr]) stream?.on('data', data => { output = (output + String(data)).slice(-12000) })
   try {
-    await waitForHttp(base + '/api/jobs/kinds', { timeoutMs: 60000, child })
+    await waitForHttp(base + '/api/health', { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(base)
     client = new Client({ name: 'synthetic408-public-contract', version: '1' })
-    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp')))
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: session.headers } }))
   } catch (error) {
     const failures: unknown[] = [error]
     try { await client?.close() } catch (closeError) { failures.push(closeError) }
@@ -82,7 +86,7 @@ function verifySnapshot(snapshot: CurrentQualificationSnapshot, result: CurrentQ
 }
 async function http(query: Record<string, string> = {}) {
   const before = databaseContent(), started = Date.now()
-  const response = await fetch(base + '/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...query }))
+  const response = await fetch(base + '/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...query }), { headers: session.headers })
   const body: CurrentQualifiedResult = await response.json()
   expect(response.status, JSON.stringify(body)).toBe(200)
   expect(response.headers.get('cache-control')).toContain('no-store')
@@ -185,7 +189,7 @@ it("real_date_precision_and_deep_pages_keep_legacy_totals", async () => {
 it("real_http_400_and_sdk_original_argument_validation_keep_bounds", async () => {
   const before = databaseContent()
   for (const args of [{ titleCode: 'invalid' }, { pageSize: 201 }, { maintenanceBatch: 2 }, { recognitionFrom: '2024-02-30', recognitionTo: '2024-12-31' }, { unsupported: true }]) {
-    const response = await fetch(base + '/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...Object.fromEntries(Object.entries(args).map(([key, value]) => [key, String(value)])) }))
+    const response = await fetch(base + '/api/roster/current-enterprises?' + new URLSearchParams({ titleCode: 'innovative_sme', ...Object.fromEntries(Object.entries(args).map(([key, value]) => [key, String(value)])) }), { headers: session.headers })
     expect(response.status).toBe(400)
     await expect(client!.callTool({ name: 'list_current_qualified_enterprises', arguments: { titleCode: 'innovative_sme', ...args } }, CallToolResultSchema))
       .rejects.toMatchObject({ code: 400, message: expect.stringContaining('Invalid or unsupported current qualified enterprise query parameters') })
@@ -199,7 +203,7 @@ it("real_executor_unavailable_is_503_then_retry_recovers_not_zero", async () => 
   const before = databaseContent()
   postgres!.psql(['-c', 'ALTER TABLE business.record RENAME TO record_temporarily_unavailable'])
   try {
-    const response = await fetch(base + '/api/roster/current-enterprises?titleCode=innovative_sme')
+    const response = await fetch(base + '/api/roster/current-enterprises?titleCode=innovative_sme', { headers: session.headers })
     expect(response.status).toBe(503)
     expect(await response.text()).not.toContain('"rows":[]')
   } finally { postgres!.psql(['-c', 'ALTER TABLE business.record_temporarily_unavailable RENAME TO record']) }

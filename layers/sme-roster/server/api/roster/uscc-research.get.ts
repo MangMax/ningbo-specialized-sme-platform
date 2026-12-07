@@ -5,8 +5,6 @@ import { parseUsccChecklistQuery } from '#sme-roster/server/utils/uscc-research-
 /**
  * **缺统一社会信用代码企业的待查清单 + 库内补录计划**（RL-06）。
  *
- * 读接口**不鉴权**（与既有分法一致：读不鉴权，写/任务鉴权）。返回两样东西：
- *
  *  1. `checklist` —— 仍缺统代的企业的**待查清单**：企业名 / 地区 / 称号 /
  *     **来源文件与可用页码** / 该企业的**接口匹配追溯**（为什么它还没解决）。
  *     筛选参数与总表同口径（`q` / `title` / `district` / 分页）。

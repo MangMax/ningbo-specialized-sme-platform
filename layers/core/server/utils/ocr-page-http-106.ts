@@ -1,21 +1,15 @@
 import { requestLogContext } from '../../lib/logging'
-import { createError, getHeader, getQuery, getRouterParam, readBody, setHeader, type H3Event } from 'h3'
+import { createError, getQuery, getRouterParam, readBody, setHeader, type H3Event } from 'h3'
 import { z } from 'zod'
-import { readApiToken, resolveApiAuth, unauthorizedApiMessage } from './api-auth'
 import { deleteOcrFilePage, requireOcrFileTarget } from './ocr-files'
 import { getOcrResultForFile, ocrExpectedVersionSchema, ocrPageSchema, saveOcrImport } from './ocr-page-lifecycle'
 
 const writeBody = z.object({ markdown: z.string(), engine: z.string().optional(), model: z.string().nullable().optional(), expectedVersion: ocrExpectedVersionSchema.nonoptional() }).strict()
 const deleteBody = z.object({ expectedVersion: ocrExpectedVersionSchema.nonoptional() }).strict()
 
-/** Authenticated agent HTTP adapter; legacy local UI routes retain their documented policy. */
 export async function ocrPageHttp106(event: H3Event, action: 'get' | 'save' | 'delete') {
-  setHeader(event, 'cache-control', 'no-store')
+  setHeader(event, 'cache-control', action === 'get' ? 'private, no-store' : 'no-store')
   const config = useRuntimeConfig()
-  if (action !== 'get') {
-    const auth = resolveApiAuth({ given: readApiToken({ authorization: getHeader(event, 'authorization'), 'x-api-token': getHeader(event, 'x-api-token') }), configured: config.apiToken })
-    if (!auth.writeAuthorized) throw createError({ statusCode: 401, message: unauthorizedApiMessage(auth.reason) })
-  }
   const id = getRouterParam(event, 'id')
   const rawPage = getRouterParam(event, 'page')
   if (!id || !/^[1-9]\d*$/.test(id) || !rawPage || !/^[1-9]\d*$/.test(rawPage)) throw createError({ statusCode: 400, message: 'fileId 与 page 必须是正整数' })

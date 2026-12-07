@@ -1,3 +1,4 @@
+import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
 import { readDevelopmentDiscovery, businessIdentity, expectedBusinessIdentity } from './fixtures/specialized-export'
@@ -21,10 +22,9 @@ const endpoint = '/api/roster/exports/current/innovative-sme'
 const token = 'synthetic-export-119-token'
 const app = nativeAppAdapter({ dir, token })
 let db: typeof app.db
-const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` }
+const { headers, terminal, url } = app
 const year = new Date().getFullYear()
 let starting: Promise<void> | undefined
-const url = app.url
 const json = (response: Response): Promise<any> => response.json()
 const submit = async (clientRequestId: string, extra = {}) => {
   await startService()
@@ -46,17 +46,6 @@ async function record(enterpriseId: number, name: string, events: Event[] = [awa
 async function candidate(name: string, events: Event[] = [award], title = titleCode) {
   const enterprise = (await db.insert(s.enterprise).values({ name, nameNorm: name, usccNorm: `TEST-119-${name}`, district: '鄞州区', city: '宁波市' }).returning())[0]!
   return { enterprise, ...await record(enterprise.id, name, events, title) }
-}
-async function terminal(id: string) {
-  const deadline = Date.now() + 30000
-  while (Date.now() < deadline) {
-    const response = await fetch(url('/api/jobs/' + id))
-    expect(response.status).toBe(200)
-    const job = await json(response)
-    if (['done', 'failed', 'cancelled'].includes(job.state)) return job
-    await new Promise(resolve => setTimeout(resolve, 30))
-  }
-  throw new Error('export did not finish: ' + id)
 }
 function rows(wb: ExcelJS.Workbook, sheet: string) {
   const ws = wb.getWorksheet(sheet)!
@@ -207,14 +196,14 @@ it('创新型入口鉴权参数边界与OpenAPI可发现', async () => {
   await startService()
   const spec = discovery
   const operation = spec.paths[endpoint].post
-  expect(operation.security).toEqual([{ bearerAuth: [] }])
+  expect(operation.security).toEqual(REST_ADMIN_SECURITY)
   expect(operation.requestBody.content['application/json'].schema.additionalProperties).toBe(false)
   expect(operation.responses['202']).toBeDefined()
   expect(spec.paths['/api/jobs/kinds'].get.responses['200']).toBeDefined()
-  const kinds = await fetch(url('/api/jobs/kinds'))
+  const kinds = await app.request('/api/jobs/kinds')
   expect(kinds.status).toBe(200)
   expect((await kinds.json()).kinds).toContainEqual(expect.objectContaining({ kind: 'current-roster-export', status: 'ready' }))
-  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual([{ bearerAuth: [] }])
+  expect(spec.paths['/api/job-artifacts/{id}'].get.security).toEqual(REST_ADMIN_SECURITY)
   for (const body of [{}, [], null, { clientRequestId: '' }, { clientRequestId: ' ' }, { clientRequestId: 'x'.repeat(129) }, { clientRequestId: '119-invalid', titleCode }, { clientRequestId: '119-invalid', asOf: '2020-01-01' }, { clientRequestId: '119-invalid', unknown: true }]) {
     expect((await fetch(url(endpoint), { method: 'POST', headers, body: JSON.stringify(body) })).status).toBe(400)
   }
@@ -223,7 +212,7 @@ it('创新型入口鉴权参数边界与OpenAPI可发现', async () => {
   for (const authorization of ['', 'Bearer wrong']) expect((await fetch(url(endpoint), { method: 'POST', headers: { 'content-type': 'application/json', authorization }, body: JSON.stringify({ clientRequestId: '119-no-auth' }) })).status).toBe(401)
   const { job, bytes } = await workbook('b'.repeat(128))
   for (const authorization of ['', 'Bearer wrong']) expect((await fetch(url(job.result.artifact.downloadUrl), { headers: { authorization } })).status).toBe(401)
-  const alternate = await fetch(url(job.result.artifact.downloadUrl), { headers: { 'x-api-token': token } })
+  const alternate = await fetch(url(job.result.artifact.downloadUrl), { headers: { 'x-api-key': token } })
   expect(alternate.status).toBe(200)
   expect(Buffer.from(await alternate.arrayBuffer())).toEqual(bytes)
   expect((await fetch(url('/api/job-artifacts/not-a-disk-path'), { headers })).status).toBe(400)
@@ -261,7 +250,7 @@ it('上级继承仍受主体与事实时点边界约束并优先自身期间', a
   expect(job.result.counts).toEqual({ eligible: 2, pending: 0, excluded: 4 })
   expect(job.result.total).toBe(6)
   for (const [state, sheet] of [['effective','有效企业'], ['expired','已到期'], ['terminated','已注销（吊销）'], ['moved_out','已迁出'], ['unrecognized','未认定']]) {
-    const response = await fetch(url(`/api/roster/current-enterprises?titleCode=innovative_sme&status=${state}`))
+    const response = await app.request(`/api/roster/current-enterprises?titleCode=innovative_sme&status=${state}`)
     expect(response.status).toBe(200)
     const body = await response.json()
     expect(body.total).toBe(expected[state!]!.length)

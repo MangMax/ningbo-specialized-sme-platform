@@ -1,7 +1,9 @@
+import type { McpEvent } from '@nuxtjs/mcp-toolkit/server'
 import { z } from 'zod'
 import { validatePolicy } from '../../lib/logging/service'
-import { applicationLogs, UNLABELED_LOG_MODULE } from '../../lib/logging'
+import { applicationLogs, requestLogContext, UNLABELED_LOG_MODULE } from '../../lib/logging'
 import { dispatchLogAction, type LogAction } from '../../lib/logging/application'
+import { getEventAuthPrincipal } from './auth-principal'
 /** SDK schemas stay thin; the same application validates both transports. */
 export const logFilterSchema = {
   module: z.string().max(128).describe(`模块 id，或 ${UNLABELED_LOG_MODULE}（未标注）`).optional(),
@@ -13,9 +15,15 @@ export const logFilterSchema = {
   batchId: z.union([z.string().max(128), z.number().int()]).optional(),
   resourceId: z.union([z.string().max(128), z.number().int()]).optional(),
 }
-/** Only called through the token-protected MCP catalog. No fabricated actor/token. */
-export async function loggingMcpResult(action: LogAction, input: Record<string, unknown>) {
-  const result = await dispatchLogAction(applicationLogs(), action, input, true)
+/** Resolve trusted principal from the MCP event and dispatch through the shared log boundary. */
+export async function loggingMcpResult(action: LogAction, input: Record<string, unknown>, event: McpEvent) {
+  const principal = getEventAuthPrincipal(event)
+  const logContext = requestLogContext(event)
+  const result = await dispatchLogAction(applicationLogs(), action, input, principal, {
+    surface: 'mcp',
+    requestId: logContext.requestId,
+    traceId: logContext.traceId,
+  })
   if (result.status !== 200) return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify(result.body) }] }
   return result.body as Record<string, unknown>
 }

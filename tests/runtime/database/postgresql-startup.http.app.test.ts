@@ -4,10 +4,13 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { defaultKeyHasher } from '@better-auth/api-key'
+import { hashPassword } from 'better-auth/crypto'
 import pg from 'pg'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { expect, it, vi } from 'vitest'
+import { AUTH_API_KEY_PRESETS } from '../../../layers/core/server/utils/auth-contract'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import coreManifest from '../../../layers/core/lib/core/manifest'
@@ -17,9 +20,10 @@ const bin = process.env.TEST_POSTGRES_STARTUP_BIN || process.env.ROSTER_TEST_POS
 
 vi.mock('../../../server/install-application', () => ({ installApplicationServer() {} }))
 
-async function openTaskEvents(base: string) {
+async function openTaskEvents(base: string, headers: HeadersInit) {
   const controller = new AbortController()
   const response = await fetch(`${base}/api/task-center/events`, {
+    headers,
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
   })
   expect(response.status).toBe(200)
@@ -68,6 +72,37 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
     const logConnection = new URL(fixture.url)
     logConnection.username = 'fixture_logs'
     const apiToken = 'startup-fixture-token'
+    const headers = { authorization: `Bearer ${apiToken}` }
+    const adminEmail = 'startup-admin@example.com'
+    const adminPassword = 'StartupAdminPass#2026'
+    const adminPasswordHash = await hashPassword(adminPassword)
+    const apiKeyHash = await defaultKeyHasher(apiToken)
+    const restPermissions = JSON.stringify(AUTH_API_KEY_PRESETS.rest_automation.permissions)
+    query(`
+      INSERT INTO business.auth_user (id, name, email, email_verified, created_at, updated_at, role, banned)
+      VALUES ('startup-admin-u1', 'Startup Admin', '${adminEmail}', true, now(), now(), 'admin', false);
+      INSERT INTO business.auth_account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+      VALUES ('startup-admin-a1', 'startup-admin-u1', 'credential', 'startup-admin-u1', '${adminPasswordHash.replaceAll("'", "''")}', now(), now());
+      INSERT INTO business.auth_api_key (
+        id, config_id, name, start, reference_id, prefix, key,
+        enabled, rate_limit_enabled, rate_limit_time_window, rate_limit_max, request_count,
+        created_at, updated_at, permissions
+      )
+      VALUES (
+        'startup-admin-k1', 'default', 'startup-rest', 'startu', 'startup-admin-u1', 'nbrest_', '${apiKeyHash.replaceAll("'", "''")}',
+        true, false, 60000, 60000, 0, now(), now(), '${restPermissions.replaceAll("'", "''")}'
+      );
+    `)
+    async function signInStartupAdmin(base: string) {
+      const res = await fetch(`${base}/api/auth/sign-in/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: base },
+        body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+      })
+      expect(res.status).toBe(200)
+      const cookie = res.headers.getSetCookie().map(c => c.split(';', 1)[0]!).join('; ')
+      return { cookie, origin: base, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
+    }
     async function withApp(readOnly: boolean, checks: (base: string) => Promise<void>) {
       const port = await reserveLoopbackPort()
       const child = spawnCompiledApp(port, {
@@ -77,6 +112,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
           CI: undefined, TEST: undefined,
           NUXT_DB_READONLY: readOnly ? '1' : '0',
           NUXT_POSTGRES_DIRECTORY_URL: fixture.url,
+          NUXT_POSTGRES_AUTH_URL: fixture.url,
           NUXT_POSTGRES_LOG_URL: readOnly ? logConnection.href : undefined,
           NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'),
           NUXT_FILES_DIR: join(dir, 'files'),
@@ -104,14 +140,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
 
     await withApp(false, async base => {
       const healthUrl = `${base}/api/health`
-      expect(await (await fetch(healthUrl)).json()).toEqual({
-        titles: [
-          { code: 'little_giant', nameZh: '专精特新“小巨人”', level: 'national', rank: 1 },
-          { code: 'specialized_sme', nameZh: '专精特新中小企业', level: 'municipal', rank: 2 },
-          { code: 'innovative_sme', nameZh: '创新型中小企业', level: 'municipal', rank: 3 },
-        ],
-        recordCount: 1,
-      })
+      expect(await (await fetch(healthUrl)).json()).toEqual({ ok: true, status: 'ok' })
       query('ALTER TABLE runtime_logs.log_policy RENAME TO offline_policy')
       const unavailable = await fetch(healthUrl, { headers: { accept: 'application/json' } })
       expect(unavailable.status).toBe(503)
@@ -124,14 +153,17 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       expect(await noJobSchema.json()).toMatchObject({ data: { code: 'postgresql_runtime_unavailable' } })
       query('ALTER TABLE business.job RENAME COLUMN offline_cancel TO cancel_requested')
       expect((await fetch(healthUrl)).status).toBe(200)
-      const { kinds } = await (await fetch(`${base}/api/jobs/kinds`)).json()
+      const kindsResponse = await fetch(`${base}/api/jobs/kinds`, { headers })
+      expect(kindsResponse.status).toBe(200)
+      const { kinds } = await kindsResponse.json()
       expect(kinds).toEqual(expect.arrayContaining([
         'render-pages', 'ocr', 'difference-snapshot', 'platform-query-batch',
         'current-roster-export', 'lead-lists-version-export',
       ].map(kind => expect.objectContaining({ kind, status: 'ready' }))))
+      const sessionHeaders = await signInStartupAdmin(base)
       const credentials = await fetch(`${base}/api/settings/credentials`, {
         method: 'PATCH',
-        headers: { authorization: `Bearer ${apiToken}`, 'content-type': 'application/json' },
+        headers: sessionHeaders,
         body: JSON.stringify({ 'core.ocrToken': 'fixture-ocr-credential' }),
       })
       expect(credentials.status).toBe(200)
@@ -149,17 +181,17 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         '{"attempt":1,"items":[],"completeness":"complete"}', '2026-11-20T00:00:00.000Z'),
       ('${snapshotId}', 'difference-snapshot', '{}', 'done', '{"completeness":"complete"}', '2026-11-20T00:00:00.000Z')`)
     await withApp(true, async base => {
-      const headers = { authorization: `Bearer ${apiToken}` }
-      const get = async (path: string) => {
-        const response = await fetch(base + path, { headers })
+      const sessionHeaders = await signInStartupAdmin(base)
+      const get = async (path: string, customHeaders: Record<string, string> = headers) => {
+        const response = await fetch(base + path, { headers: customHeaders })
         expect(response.status, path).toBe(200)
         return response.json()
       }
       expect(await get('/api/jobs?view=summary')).toMatchObject({ total: 3 })
-      expect(await get('/api/settings/credentials')).toMatchObject({
+      expect(await get('/api/settings/credentials', { cookie: sessionHeaders.cookie })).toMatchObject({
         'core.ocrToken': { configured: true, source: 'saved', masked: 'fix********ial' },
       })
-      expect(await get('/api/logs/policy')).toMatchObject({ retentionDays: 30, maxBytes: 1048576 })
+      expect(await get('/api/logs/policy', { cookie: sessionHeaders.cookie })).toMatchObject({ retentionDays: 30, maxBytes: 1048576 })
       expect(await get('/api/scheduled-tasks')).toMatchObject({
         enabled: false,
         items: expect.arrayContaining([expect.objectContaining({ id: 'roster_export_cleanup', nextRunAt: null })]),
@@ -178,7 +210,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         id: snapshotId, state: 'done', result: { completeness: 'complete' },
       })
       const mcp = new Client({ name: 'pg-startup-fixture', version: '1' })
-      await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers } }))
+      await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers: sessionHeaders } }))
       try {
         const { tools } = await listAllMcpTools(params => mcp.listTools(params))
         expect(tools.map(tool => tool.name).sort()).toEqual([
@@ -217,15 +249,15 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
     const changed = 'event: changed\ndata:'
     const update = `UPDATE business.job SET progress = '{"done":4,"total":8}' WHERE id = '${id}'`
     await withApp(true, async base => {
-      const first = await openTaskEvents(base)
-      const second = await openTaskEvents(base)
+      const first = await openTaskEvents(base, headers)
+      const second = await openTaskEvents(base, headers)
       try {
         expect(await first.nextFrame()).toBe(ready)
         expect(await second.nextFrame()).toBe(ready)
         expect(listeners()).toHaveLength(1)
         first.close()
         await withApp(true, async otherBase => {
-          const other = await openTaskEvents(otherBase)
+          const other = await openTaskEvents(otherBase, headers)
           try {
             expect(await other.nextFrame()).toBe(ready)
             expect(listeners()).toHaveLength(2)
@@ -245,7 +277,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
             expect(await next).toBe(changed)
             expect(await other.nextFrame()).toBe(changed)
             for (const endpoint of [base, otherBase]) {
-              const response = await fetch(`${endpoint}/api/task-center/${id}`)
+              const response = await fetch(`${endpoint}/api/task-center/${id}`, { headers })
               expect(await response.json()).toMatchObject({ progress: { done: 4, total: 8 } })
             }
 
@@ -263,7 +295,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
       }
 
       query('DROP TRIGGER task_center_changed ON business.job')
-      const unavailable = await openTaskEvents(base)
+      const unavailable = await openTaskEvents(base, headers)
       try {
         expect(await unavailable.nextFrame()).toBeNull()
       } finally {
@@ -272,15 +304,15 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
 
       fixture.psql(['-f', 'db/postgresql/job-notifications.sql'])
       query(`UPDATE business.job SET progress = '{"done":5,"total":8}' WHERE id = '${id}'`)
-      const reconnected = await openTaskEvents(base)
+      const reconnected = await openTaskEvents(base, headers)
       expect(await reconnected.nextFrame()).toBe(ready)
-      const snapshot = await fetch(`${base}/api/task-center/${id}`)
+      const snapshot = await fetch(`${base}/api/task-center/${id}`, { headers })
       expect(await snapshot.json()).toMatchObject({ progress: { done: 5, total: 8 } })
       expect(await reconnected.nextFrame()).toBe(': heartbeat')
       reconnected.close()
       await expect.poll(listeners).toEqual([])
 
-      const openAtShutdown = await openTaskEvents(base)
+      const openAtShutdown = await openTaskEvents(base, headers)
       expect(await openAtShutdown.nextFrame()).toBe(ready)
     })
     await expect.poll(listeners).toEqual([])

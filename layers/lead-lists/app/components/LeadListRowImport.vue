@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '#core/app/components/ui/table'
 import { Textarea } from '#core/app/components/ui/textarea'
 import { MAX_LEAD_WORKBOOK_BYTES, readLeadWorkbook, readPastedLeadRows, type LeadImport } from '../../lib/import-rows'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 
 const formId = useId()
 const props = defineProps<{ sourceWorkbook?: { id: number; name: string } }>()
@@ -54,7 +55,7 @@ function openSourceWorkbook() {
   const source = props.sourceWorkbook
   if (!source) return
   void importWorkbook(async () => {
-    const response = await fetch(`/api/files/${source.id}`)
+    const response = await fetchProtectedAppResource(`/api/files/${source.id}`)
     if (!response.ok || response.headers.get('x-file-content-status') !== 'verified'
         || response.headers.get('x-file-id') !== String(source.id)) {
       throw new Error('无法确认原工作簿，请重新选择原件或另选核对工作簿。')

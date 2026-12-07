@@ -48,7 +48,7 @@ it('keeps default soft removal available after an explicitly recovered file', as
 it('does not carry an uncertain command into another file when its post-write read completes late', async () => {
   const fetch = await setup()
   document.body.querySelector<HTMLButtonElement>('#delete-disk')!.click(); await flushPromises()
-  await enter('physical-actor', '测试人员'); await enter('physical-basis', '仅隔离文件41'); await enter('physical-token', 'synthetic-token')
+  await enter('physical-basis', '仅隔离文件41')
   let resolveOld!: (value: DeferredRead) => void
   fetch.mockImplementation(async (url, opts) => {
     if (opts?.method) throw new Error('file41 completion unknown')
@@ -70,7 +70,7 @@ it('does not carry an uncertain command into another file when its post-write re
 it('retains the exact failed quarantine envelope and retries its original key despite edited revision readback', async () => {
   const fetch = await setup()
   document.body.querySelector<HTMLButtonElement>('#delete-disk')!.click(); await flushPromises()
-  await enter('physical-actor', '测试人员'); await enter('physical-basis', '合成文件隔离'); await enter('physical-token', 'synthetic-token')
+  await enter('physical-basis', '合成文件隔离')
   fetch.mockImplementation(async (url, opts) => {
     if (opts?.method) throw new Error('completion unknown')
     if (url.endsWith('/maintenance')) return { revision: 8 }
@@ -83,14 +83,14 @@ it('retains the exact failed quarantine envelope and retries its original key de
   const writes = fetch.mock.calls.filter(call => call[1]?.method)
   expect(writes).toHaveLength(2)
   const first = writes[0]![1] as unknown as { body: Record<string, unknown> }
-  expect(first.body).toMatchObject({ expectedRevision: 7, actor: '测试人员', basis: '合成文件隔离' })
+  expect(first.body).toMatchObject({ expectedRevision: 7, basis: '合成文件隔离' })
   expect(first.body.idempotencyKey).toEqual(expect.any(String))
   expect(writes[1]).toEqual(writes[0])
 })
 it('keeps the original uncertain request after absent intent reads and closing then reopening the same file', async () => {
   const fetch = await setup()
   document.body.querySelector<HTMLButtonElement>('#delete-disk')!.click(); await flushPromises()
-  await enter('physical-actor', '测试人员'); await enter('physical-basis', '保留未确认请求'); await enter('physical-token', 'synthetic-token')
+  await enter('physical-basis', '保留未确认请求')
   fetch.mockImplementation(async (url, opts) => {
     if (opts?.method) throw new Error('request outcome unknown')
     if (url.endsWith('/maintenance')) return { revision: 8 }
@@ -104,7 +104,6 @@ it('keeps the original uncertain request after absent intent reads and closing t
   await wrapper.setProps({ open: false }); await flushPromises()
   await wrapper.setProps({ open: true }); await flushPromises()
   expect(button('重试原请求')).toBeDefined()
-  await enter('physical-token', 'synthetic-token')
   button('重试原请求').click(); await flushPromises()
   const writes = fetch.mock.calls.filter(call => call[1]?.method)
   expect(writes).toHaveLength(3)
@@ -114,11 +113,11 @@ it('requires explicit confirmation and fresh revision to recover the read-back i
   const fetch = await setup('quarantined')
   expect(document.body.textContent).toContain('已隔离')
   expect(fetch.mock.calls.every(call => !call[1]?.method)).toBe(true)
-  await enter('physical-actor', '测试人员'); await enter('physical-basis', '恢复原件'); await enter('physical-token', 'synthetic-token')
+  await enter('physical-basis', '恢复原件')
   button('确认恢复原文件').click(); await flushPromises()
   const writes = fetch.mock.calls.filter(call => call[1]?.method)
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toEqual(['/api/files/41/physical-recovery', expect.objectContaining({ method: 'POST', body: expect.objectContaining({ intentId: 'original-intent', expectedRevision: 7, actor: '测试人员', basis: '恢复原件' }) })])
+  expect(writes[0]).toEqual(['/api/files/41/physical-recovery', expect.objectContaining({ method: 'POST', body: expect.objectContaining({ intentId: 'original-intent', expectedRevision: 7, basis: '恢复原件' }) })])
 })
 it('shows recovering and recovered states without automatically issuing recovery', async () => {
   const fetch = await setup('recovering')

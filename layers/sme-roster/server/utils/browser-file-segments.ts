@@ -1,24 +1,24 @@
 import { createError, getRouterParam, readBody, setHeader } from 'h3'
 import { z } from 'zod'
+import { formatStructuredAuditActor } from '../../../core/server/utils/auth-contract'
+import { getEventAuthPrincipal } from '../../../core/server/utils/auth-principal'
 import { usePostgresFileDb } from '../../../core/server/utils/file-store-postgres'
 import { getPostgresParseState, preflightPostgresParse, savePostgresParse } from './parse-maintenance-postgres'
-import { checkBrowserReviewRequest } from './browser-review-access'
 import { parseFrozenCommit310, ParseMaintenanceError } from './parse-maintenance-contract'
 import { requestLogContext } from '../../../core/lib/logging'
 
 const preflight = z.strictObject({ expectedVersion: z.string().regex(/^[a-f0-9]{64}$/), verifyPhysicalPages: z.boolean().optional() })
 const { actor: _actorSchema, ...businessShape } = parseFrozenCommit310.shape
 const commit = z.strictObject({ ...businessShape, parseState: businessShape.parseState.unwrap() })
-const actor = { type: 'agent' as const, id: 'same-origin-file-segments-adapter' }
 
 export function browserFileSegmentsRoute(action: 'read' | 'preflight' | 'commit') {
   return defineEventHandler(async event => {
-    setHeader(event, 'cache-control', 'no-store')
+    setHeader(event, 'cache-control', action === 'read' ? 'private, no-store' : 'no-store')
     const config = useRuntimeConfig()
-    if (action !== 'read') {
-      const gate = checkBrowserReviewRequest(event, { write: true })
-      if (!gate.ok) throw createError({ statusCode: gate.status, message: gate.message })
-    }
+    const principal = getEventAuthPrincipal(event)
+    const actor = principal
+      ? formatStructuredAuditActor(principal)
+      : { type: 'agent' as const, id: 'same-origin-file-segments-adapter' }
     try {
       const rawId = getRouterParam(event, 'id') ?? ''
       if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(Number(rawId))) throw new ParseMaintenanceError(400, '文件 ID 非法')

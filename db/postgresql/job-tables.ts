@@ -17,4 +17,9 @@ export const job = businessSchema.table('job', {
   cancelRequested: boolean('cancel_requested').notNull().default(false),
   requestKey: text('request_key'),
   inputSnapshot: text('input_snapshot'),
+  initiatedByType: text('initiated_by_type'),
+  initiatedById: text('initiated_by_id'),
+  initiatedVia: text('initiated_via'),
+  lastReopenedById: text('last_reopened_by_id'),
+  lastReopenedVia: text('last_reopened_via'),
 })

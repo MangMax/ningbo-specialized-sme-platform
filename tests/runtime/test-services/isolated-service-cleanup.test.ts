@@ -2,7 +2,7 @@ import { type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { expect, it } from 'vitest'
-import { spawnOwnedChild as spawn, forkOwnedChild as fork, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
+import { spawnOwnedChild as spawn, forkOwnedChild as fork, stopOwnedChild, waitForHttp, withTestAuthSecret } from '../../support/owned-process.mjs'
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 it('stops native descendants after the launcher exits without stopping an unrelated service', async () => {
@@ -96,3 +96,27 @@ it.each(['spawn', 'fork'] as const)('collects a descendant born just before %s l
     rmSync(dir, { recursive: true, force: true })
   }
 }, 12000)
+
+it('injects a synthetic Better Auth signing secret only when neither baseEnv nor explicitEnv configures one', () => {
+  const generated = withTestAuthSecret({}, {})
+  expect(generated.NUXT_BETTER_AUTH_SECRET).toMatch(/^test-only-[0-9a-f]{48}$/)
+
+  const fromBase = withTestAuthSecret({ BETTER_AUTH_SECRET: 'ambient-secret-value-at-least-32-chars' }, {})
+  expect(fromBase.BETTER_AUTH_SECRET).toBe('ambient-secret-value-at-least-32-chars')
+  expect(fromBase.NUXT_BETTER_AUTH_SECRET).toBeUndefined()
+
+  const explicitValue = withTestAuthSecret({}, { NUXT_BETTER_AUTH_SECRET: 'explicit-test-secret-at-least-32-chars' })
+  expect(explicitValue.NUXT_BETTER_AUTH_SECRET).toBe('explicit-test-secret-at-least-32-chars')
+
+  const explicitOmitted = withTestAuthSecret(
+    { NUXT_BETTER_AUTH_SECRET: 'ambient-secret-value-at-least-32-chars', NUXT_APP_SECRET: 'ambient-app-secret-at-least-32-chars' },
+    { NUXT_BETTER_AUTH_SECRET: undefined, BETTER_AUTH_SECRET: undefined, BETTER_AUTH_SECRETS: undefined, NUXT_APP_SECRET: undefined },
+  )
+  expect('NUXT_BETTER_AUTH_SECRET' in explicitOmitted).toBe(false)
+  expect('BETTER_AUTH_SECRET' in explicitOmitted).toBe(false)
+  expect('BETTER_AUTH_SECRETS' in explicitOmitted).toBe(false)
+  expect('NUXT_APP_SECRET' in explicitOmitted).toBe(false)
+
+  const explicitEmpty = withTestAuthSecret({}, { NUXT_BETTER_AUTH_SECRET: '' })
+  expect(explicitEmpty.NUXT_BETTER_AUTH_SECRET).toBe('')
+})

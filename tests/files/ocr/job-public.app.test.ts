@@ -1,3 +1,4 @@
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import pg from 'pg'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,6 +26,7 @@ it('公开任务 HTTP 受文件级背压约束,完成结果经 OCR REST/MCP 原�
   try {
     runtime = await postgresRuntimeFixture({ dir })
     pool = new pg.Pool({ connectionString: runtime.url })
+    await registerFixtureAdmin(pool, 'synthetic-api')
     for (const file of files) {
       const bytes = minimalPdf({ pages: 1 })
       writeFileSync(join(filesDir, file), bytes)
@@ -43,6 +45,7 @@ it('公开任务 HTTP 受文件级背压约束,完成结果经 OCR REST/MCP 原�
       stdio: 'ignore',
     })
     await waitForHttp(`${baseUrl}/api/health`, { child })
+    const session = await signInFixtureAdmin(baseUrl)
     const submitted = await fetch(`${baseUrl}/api/jobs`, { method: 'POST', headers: { authorization: 'Bearer synthetic-api', 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ocr', params: { files } }) })
     expect(submitted.status).toBe(202)
     const { jobId } = await submitted.json() as { jobId: string }
@@ -52,7 +55,7 @@ it('公开任务 HTTP 受文件级背压约束,完成结果经 OCR REST/MCP 原�
 
     let task: { state: string; result?: { files: Array<{ file: string; ok: boolean }> } } = { state: 'queued' }
     for (let i = 0; i < 300; i++) {
-      task = await (await fetch(`${baseUrl}/api/jobs/${jobId}`)).json()
+      task = await (await fetch(`${baseUrl}/api/jobs/${jobId}`, { headers: session.headers })).json()
       if (['done', 'failed', 'cancelled'].includes(task.state)) break
       await new Promise(resolve => setTimeout(resolve, 25))
     }
@@ -60,9 +63,9 @@ it('公开任务 HTTP 受文件级背压约束,完成结果经 OCR REST/MCP 原�
     expect(task.result?.files.map(outcome => [outcome.file, outcome.ok])).toEqual(files.map(file => [file, true]))
     expect(api.stats.submits).toBe(3)
     for (const id of ids) {
-      const rest = await (await fetch(`${baseUrl}/api/ocr-results?fileId=${id}&markdown=1`)).json()
+      const rest = await (await fetch(`${baseUrl}/api/ocr-results?fileId=${id}&markdown=1`, { headers: session.headers })).json()
       expect(rest.pages.map((row: { page: number; markdown: string }) => [row.page, row.markdown])).toEqual([[1, '公开原文🙂']])
-      const response = await fetch(`${baseUrl}/mcp`, { method: 'POST', headers: { authorization: 'Bearer synthetic-mcp', 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_ocr_result', arguments: { fileId: id } } }) })
+      const response = await fetch(`${baseUrl}/mcp`, { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_ocr_result', arguments: { fileId: id } } }) })
       expect(response.status).toBe(200)
       const payload = await response.text()
       const rpc = JSON.parse(payload.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? payload)

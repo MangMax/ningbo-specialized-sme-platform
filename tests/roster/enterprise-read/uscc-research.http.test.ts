@@ -60,9 +60,9 @@ function request(key: string, ...usccBackfills: RosterImportUsccBackfill[]): Ros
 }
 
 it('publishes a source-backed plan, commits the missing credit code and returns the same result on replay', async () => {
-  const route = server!.baseUrl + '/api/roster/uscc-research'
-  const response = await fetch(route, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+  const route = '/api/roster/uscc-research'
+  const response = await server!.request(route, {
+    method: 'POST',
     body: JSON.stringify({ enterpriseIds: [targetId], claims: [{ enterpriseId: targetId, uscc: targetUscc, source }] }),
   })
   const { plan } = await response.json()
@@ -75,7 +75,7 @@ it('publishes a source-backed plan, commits the missing credit code and returns 
   expect(await client.commit(plan.request)).toEqual(result)
   const [target] = await db.select().from(enterprise).where(eq(enterprise.id, targetId))
   expect(target).toMatchObject({ usccNorm: targetUscc, qualityFlags: '[]' })
-  const checklist = await fetch(route + '?q=' + encodeURIComponent(targetName))
+  const checklist = await server!.request(route + '?q=' + encodeURIComponent(targetName))
   expect(checklist.status).toBe(200)
   expect((await checklist.json()).checklist.rows).toEqual([])
 })

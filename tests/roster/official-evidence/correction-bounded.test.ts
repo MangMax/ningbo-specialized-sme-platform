@@ -66,7 +66,7 @@ it('bounds fixed evidence preflight and history materialization across unrelated
   const app = await startHttpFixture({ routes: {
     '/point': r => handlePostgresOfficialEvidenceRead({ ...r, kind: 'evidence', action: 'get', id: evidence.id }, { db: reader }),
     '/audit': r => handlePostgresOfficialEvidenceRead({ ...r, kind: 'evidence', action: 'audit', id: evidence.id }, { db: reader }),
-    '/preflight': r => handlePostgresEvidenceCorrectionWrite({ ...r, action: 'preflight' }, { filesDir, apiToken: 'synthetic-token' }),
+    '/preflight': r => handlePostgresEvidenceCorrectionWrite({ ...r, action: 'preflight' }, { filesDir, authorized: r.headers.authorization === 'Bearer synthetic-token' }),
   } })
   // Establish the connection before measuring the first point request.
   await reader.$client.query('SELECT 1')

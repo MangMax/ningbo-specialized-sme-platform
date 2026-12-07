@@ -1,3 +1,4 @@
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ const submit = (key: string, extra = {}) => fetch(url('/api/roster/exports/curre
 async function terminal(id: string) {
   const deadline = Date.now() + 30000
   while (Date.now() < deadline) {
-    const job = await json(await fetch(url('/api/jobs/' + id)))
+    const job = await get('/api/jobs/' + id)
     if (['done','failed','cancelled'].includes(job.state)) return job
     await new Promise(r => setTimeout(r, 30))
   }
@@ -65,7 +66,7 @@ async function startService() {
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore','pipe','pipe'], env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${join(dir,'clock.mjs')}`, NUXT_BUILD_DIR: join(dir,'build'), ...postgres.env, NUXT_DB_READONLY: '0', NUXT_ROSTER_EXPORT_DIR: join(dir, 'exports'), NUXT_API_TOKEN: token, NUXT_FILES_DIR: join(dir,'files'), NUXT_INCOMING_DIR: join(dir,'incoming') } })
   let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-12000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(url('/api/jobs/kinds'), { timeoutMs: 60000, child }) } catch (e) { await service.stop(); throw new Error(String(e) + output) }
+  try { await waitForHttp(url('/api/health'), { timeoutMs: 60000, child }) } catch (e) { await service.stop(); throw new Error(String(e) + output) }
 }
 const cases = ['已迁出','已注销','待确认事实','未知生效','未来生效','已撤回','已替换']
 const ids: number[] = []
@@ -75,6 +76,7 @@ beforeAll(async () => {
   writeFileSync(join(dir,'clock.mjs'), `const RealDate = Date; globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : ['2026-11-04T12:00:00.000Z'])) } static now() { return 1793793600000 } };`)
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, token)
   db = drizzle(pool)
   for (const name of cases) ids.push((await candidate(name, [{eventType:'award',year:2026,batchSeq:1}])).enterprise.id)
   await startService()

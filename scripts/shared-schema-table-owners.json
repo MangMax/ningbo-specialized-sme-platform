@@ -4,6 +4,11 @@
     "enterprise_indicator_adoption"
   ],
   "core": [
+    "auth_account",
+    "auth_api_key",
+    "auth_session",
+    "auth_user",
+    "auth_verification",
     "enterprise",
     "enterprise_address",
     "enterprise_alias",

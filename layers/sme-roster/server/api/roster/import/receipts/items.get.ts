@@ -4,7 +4,7 @@ defineRouteMeta({
   "openAPI": {
     "tags": ["导入回执"],
     "summary": "分页读取导入逐项结果",
-    "description": "batchId、idempotencyKey 或历史 receiptId 三选一。稳定按原项序号分页；pageSize 最大 50。只返回索引、ok、kind、ref 和错误码/字段，不含大 detail、错误原文或请求。需 API token。 显式 projection=snapshot|eventIds 选择一个归并旧容器快照或事件ID页。source=private_batch+batchId 或 redacted_receipt+receiptId二选一，itemIndex/oldRecordId必需，不允许idempotencyKey/page/latest receipt。snapshot不嵌套eventIds，后者cursor绑定完整selector。receipt缺快照not_retained，不回退batch；原item列表不变。独立 projection=qualification 读取成功 announcement record_event 的原 after capture 与原候选 diagnostics；source/ID仍精确互斥，itemIndex必需，不要求且拒收oldRecordId，也拒收idempotencyKey/page/pageSize/cursor。qualification的maxBytes默认65536，旧分支默认16384；均可传1..65536整数。两个历史槽不从当前T2/事件/可变preflight补造。diagnostics明确captured/items、not_retained/legacy_receipt或unavailable/read_unavailable；脱敏改变一个槽时不影响另一安全槽。整个公开封套超过maxBytes返回413 response_limit/requiredBytes，无partial。",
+    "description": "batchId、idempotencyKey 或历史 receiptId 三选一。稳定按原项序号分页；pageSize 最大 50。只返回索引、ok、kind、ref 和错误码/字段，不含大 detail、错误原文或请求。需要管理员会话或具备业务读取权限的 REST API 密钥。 显式 projection=snapshot|eventIds 选择一个归并旧容器快照或事件ID页。source=private_batch+batchId 或 redacted_receipt+receiptId二选一，itemIndex/oldRecordId必需，不允许idempotencyKey/page/latest receipt。snapshot不嵌套eventIds，后者cursor绑定完整selector。receipt缺快照not_retained，不回退batch；原item列表不变。独立 projection=qualification 读取成功 announcement record_event 的原 after capture 与原候选 diagnostics；source/ID仍精确互斥，itemIndex必需，不要求且拒收oldRecordId，也拒收idempotencyKey/page/pageSize/cursor。qualification的maxBytes默认65536，旧分支默认16384；均可传1..65536整数。两个历史槽不从当前T2/事件/可变preflight补造。diagnostics明确captured/items、not_retained/legacy_receipt或unavailable/read_unavailable；脱敏改变一个槽时不影响另一安全槽。整个公开封套超过maxBytes返回413 response_limit/requiredBytes，无partial。",
     "security": [{"bearerAuth": []}],
     "parameters": [
       {"name": "batchId", "in": "query", "schema": {"type": "integer", "minimum": 1}},
@@ -221,7 +221,8 @@ defineRouteMeta({
         }
       },
       "400": {"description": "invalid_query：选择器、分页或字节偏移不合法"},
-      "401": {"description": "unauthorized：API token 缺失、不匹配或未配置"},
+      "401": {"description": "管理员会话或 API 密钥无效"},
+      "403": {"description": "API 密钥缺少 REST 或业务读取权限"},
       "404": {"description": "missing 精确source不存在（旧列表保持not_found）；qualification未知精确source或item为not_found"},
       "409": {"description": "selector_mismatch / ambiguity；不取第一项"},
       "413": {"description": "field_limit / response_limit；仅小错误与requiredBytes，不截原文。qualification最终封套含两个slot及全部metadata，超maxBytes返回response_limit与完整requiredBytes，无partial"}

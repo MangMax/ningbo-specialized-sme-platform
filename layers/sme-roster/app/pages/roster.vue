@@ -482,7 +482,7 @@ useHead({ title: ENTERPRISE_LIST_TITLE })
       </template>
 
       <TableLoadingStatus kind="ledger" :loading="isLoading" label="正在搜索…" />
-      <TableFailureState v-if="error" title="企业列表暂时无法加载" :compact="!!displayedResult" :pending="isLoading" :description="failureDescription" @retry="retry" />
+      <TableFailureState v-if="error" title="企业列表暂时无法加载" :error="error" :compact="!!displayedResult" :pending="isLoading" :description="failureDescription" @retry="retry" />
       <RosterEnterpriseListTable
         v-if="!error || displayedResult"
         :columns="visible" :rules="displayedRules" @sort="sortColumn"

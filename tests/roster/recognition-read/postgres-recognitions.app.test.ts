@@ -38,7 +38,7 @@ describe('PostgreSQL first recognition and ledger years', () => {
   })
 
   async function read(path: string) {
-    const response = await fetch(app.url('/api/roster/' + path), { signal: AbortSignal.timeout(5000) })
+    const response = await app.request('/api/roster/' + path, { signal: AbortSignal.timeout(5000) })
     expect(response.status, await response.clone().text()).toBe(200)
     return response.json()
   }
@@ -91,7 +91,7 @@ describe('PostgreSQL first recognition and ledger years', () => {
         `, [holder!.pid])
         return rows[0]?.waiting
       }).toBe(true)
-      const other = await fetch(app.url('/api/jobs/kinds'), { signal: AbortSignal.timeout(1000) })
+      const other = await app.request('/api/jobs/kinds', { signal: AbortSignal.timeout(1000) })
       expect(other.status).toBe(200)
     } finally {
       try { await lock.query('ROLLBACK') } finally { lock.release() }

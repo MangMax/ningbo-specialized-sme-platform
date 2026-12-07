@@ -1,3 +1,4 @@
+import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -20,16 +21,26 @@ const root = join(dir, 'files')
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let pool: pg.Pool
 let db: ReturnType<typeof drizzle<Record<string, never>>>
+const readHeaders = { authorization: 'Bearer synthetic-api-token' }
 let service: { baseUrl: string; stop(): Promise<void>; crash(): Promise<void> }
 let serverOutput = ''
 let seq = 0
-async function rest(path: string, method = 'GET', body?: unknown, token: string | false = 'synthetic-api-token') {
-  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpReadonlyKey: { id: string; key: string }
+let mcpIngestionKey: { id: string; key: string }
+async function rest(path: string, method = 'GET', body?: unknown, token?: string | false) {
+  const headers: Record<string, string> = token === undefined
+    ? session.headers
+    : { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const raw = await res.text()
   return { status: res.status, body: (() => { try { return JSON.parse(raw) } catch { return raw } })() as any }
 }
-async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call') {
-  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
+async function rpc(name: string, args: unknown, token?: string | false, method = 'tools/call') {
+  const headers: Record<string, string> = token === undefined
+    ? { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }
+    : { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { status: res.status, body, value: body.result?.content?.[0]?.text ? (() => { try { return JSON.parse(body.result.content[0].text) } catch { return body.result.content[0].text } })() : body.result }
@@ -66,13 +77,19 @@ async function startService() {
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...runtime.env, NUXT_BUILD_DIR: join(dir, 'nuxt-build'), NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: root, NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { serverOutput = (serverOutput + data).slice(-12000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child), crash: async () => { const exited = new Promise<void>(resolveExit => child.once('exit', () => resolveExit())); process.kill(-child.pid!, 'SIGKILL'); await exited; await stopOwnedChild(child) } }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
+  try {
+    await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    if (!mcpReadonlyKey) mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'physical-mcp-ro', session)
+    if (!mcpIngestionKey) mcpIngestionKey = await issueFixtureApiKey(service.baseUrl, 'mcp_ingestion', 'physical-mcp-ing', session)
+  } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
 }
 let discovery: any
 beforeAll(async () => {
   discovery = await readDevelopmentDiscovery()
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle<Record<string, never>>(pool)
   await startService()
 }, 120_000)
@@ -120,7 +137,7 @@ describe("recoverable physical command", () => {
     expect((await rest(`${f.id}/physical-recovery`, 'POST', { intentId: deleted.body.intent.id, ...recovery })).body).toEqual(restored.value)
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', controls)).body).toEqual(deleted.body)
     expect(existsSync(join(root, f.relPath))).toBe(true)
-    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`)).text()).toBe('original synthetic file bytes')
+    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: readHeaders })).text()).toBe('original synthetic file bytes')
     expect((await rpc('get_file_physical_intent', { fileId: f.id })).value).toEqual((await rest(`${f.id}/physical-recovery`)).body)
   })
   it('retains original bytes after quarantine rename and DB failure and explicitly recovers pending intent', async () => {
@@ -225,13 +242,13 @@ describe("recoverable physical command", () => {
     const [eventRow] = await db.insert(recordEvent).values({ recordId: recordRow.id, eventType: 'award', year: 2024 }).returning()
     ok(eventRow, 'Record event fixture insert did not return a row')
     await db.insert(recordEvidence).values({ recordEventId: eventRow.id, sourceFile: f.relPath, attachment: '附件1', listNo: 1, page: 1 })
-    const sourceBefore = await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`)).json()
+    const sourceBefore = await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`, { headers: readHeaders })).json()
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', await modernControls(f.id))).status).toBe(409)
     expect((await rest(`${f.id}/physical-recovery`)).status).toBe(404)
     expect((await rest(`${f.id}`, 'DELETE')).body).toEqual({ removed: true, diskDeleted: false, referenceCount: 1 })
     expect((await modernRest(`${f.id}/restore`, 'POST')).status).toBe(200)
-    expect(await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`)).json()).toEqual(sourceBefore)
-    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`)).text()).toBe('original synthetic file bytes')
+    expect(await (await fetch(`${service.baseUrl}/api/enterprises/${enterpriseRow.id}`, { headers: readHeaders })).json()).toEqual(sourceBefore)
+    expect(await (await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: readHeaders })).text()).toBe('original synthetic file bytes')
   })
   it.each(['relpath', 'symlink', 'parent-symlink'] as const)(
     'rejects physical quarantine when %s escapes the file root',
@@ -251,15 +268,17 @@ describe("recoverable physical command", () => {
     const f = await file()
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', await modernControls(f.id), false)).status).toBe(401)
     expect((await rest(`${f.id}?deleteDisk=1`, 'DELETE', {})).status).toBe(400)
-    const publicTools = (await listTools(false)).tools.map((t: any) => t.name)
-    const privateTools = (await listTools('synthetic-mcp-token')).tools.map((t: any) => t.name)
+    expect((await rpc('', {}, false, 'tools/list')).status).toBe(401)
+    const publicTools = (await listTools(mcpReadonlyKey.key)).tools.map((t: any) => t.name)
+    const privateTools = (await listTools(mcpIngestionKey.key)).tools.map((t: any) => t.name)
     for (const name of ['quarantine_file', 'recover_file']) {
       expect(publicTools).not.toContain(name)
       expect(privateTools).toContain(name)
       expect((await rpc(name, { fileId: f.id, ...await modernControls(f.id) }, false)).status).toBe(401)
+      expect((await rpc(name, { fileId: f.id, ...await modernControls(f.id) }, mcpReadonlyKey.key)).status).toBe(403)
     }
     const spec = discovery
-    expect(spec.paths['/api/files/{id}/physical-recovery'].post.requestBody.content['application/json'].schema.required).toEqual(['intentId', 'expectedRevision', 'idempotencyKey', 'actor', 'basis'])
+    expect(spec.paths['/api/files/{id}/physical-recovery'].post.requestBody.content['application/json'].schema.required).toEqual(['intentId', 'expectedRevision', 'idempotencyKey', 'basis'])
     expect((await rest(`${f.id}/maintenance`)).body).toMatchObject({ total: 0, file: { removedAt: null } })
   })
 

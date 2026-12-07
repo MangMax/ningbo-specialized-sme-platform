@@ -1,3 +1,4 @@
+import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readPostgresOfficialPlanFacts } from '../../../layers/sme-roster/server/utils/official-evidence-postgres'
 import { execFileSync } from 'node:child_process'
@@ -26,7 +27,9 @@ for(const name of ['files','incoming','logs','tmp']) mkdirSync(join(dir,name))
 writeFileSync(join(dir,'emptydotenv'),'')
 const text='synthetic transport official source\n',sha256=createHash('sha256').update(text).digest('hex')
 writeFileSync(join(filesDir,'notice.txt'),text)
-const apiToken='synthetic-c-api',mcpToken='synthetic-c-mcp',trace:unknown[]=[]
+const apiToken='synthetic-c-api',trace:unknown[]=[]
+let mcpToken=''
+let mcpReadonlyToken=''
 let discovery: unknown
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pgPool: pg.Pool
@@ -41,6 +44,7 @@ const usedSeedUsccs=new Set<string>()
 beforeAll(async()=>{
   postgres = await postgresRuntimeFixture({ dir })
   pgPool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pgPool, apiToken)
   // Seed the file catalog; roster and evidence data enter through public commands.
   await rows("INSERT INTO stored_file(id,rel_path,filename,ext,bytes,sha256,created_at) VALUES(1,'notice.txt','notice.txt','txt',$1,$2,'synthetic')", Buffer.byteLength(text), sha256)
   await rows("INSERT INTO roster_file_classification(file_id, source, kind, title_code) VALUES (1, 'jxj', 'announcement', 'specialized_sme')")
@@ -48,12 +52,15 @@ beforeAll(async()=>{
   const cwd=resolve(import.meta.dirname,'../../..'),port=await reserveLoopbackPort()
   const env:Record<string,string>={}
   for(const key of ['PATH','HOME','USER','LOGNAME','SHELL','LANG','LC_ALL']) if(process.env[key]!==undefined) env[key]=process.env[key]!
-  Object.assign(env,{TMPDIR:join(dir,'tmp'),...postgres.env,NUXT_FILES_DIR:filesDir,NUXT_INCOMING_DIR:join(dir,'incoming'),NUXT_LOG_DIR:join(dir,'logs'),NUXT_CURATED_PATH:join(dir,'curated.json'),NUXT_RECONCILE_PATH:join(dir,'reconcile.json'),NUXT_API_TOKEN:apiToken,NUXT_MCP_TOKEN:mcpToken,CI:'1'})
+  Object.assign(env,{TMPDIR:join(dir,'tmp'),...postgres.env,NUXT_FILES_DIR:filesDir,NUXT_INCOMING_DIR:join(dir,'incoming'),NUXT_LOG_DIR:join(dir,'logs'),NUXT_CURATED_PATH:join(dir,'curated.json'),NUXT_RECONCILE_PATH:join(dir,'reconcile.json'),NUXT_API_TOKEN:apiToken,CI:'1'})
   child=spawnCompiledApp(port,{cwd,stdio:['ignore','pipe','pipe'],env})
   let output='';for(const stream of [child.stdout,child.stderr]) stream?.on('data',data=>{output+=String(data);writeFileSync(join(dir,'nuxt.log'),output)})
   base=`http://127.0.0.1:${port}`
   writeFileSync(join(dir,'owned-launch.json'),JSON.stringify({pid:child.pid,port,envKeys:Object.keys(env),cwd,args:child.spawnargs,defaultBuildDir:join(cwd,'.nuxt')},null,2))
   await waitForHttp(base+'/api/health',{timeoutMs:60000,child})
+  const session=await signInFixtureAdmin(base)
+  mcpToken=(await issueFixtureApiKey(base,'mcp_ingestion','official-reads-mcp',session)).key
+  mcpReadonlyToken=(await issueFixtureApiKey(base,'mcp_readonly','official-reads-mcp-ro',session)).key
 },90000)
 afterAll(async()=>{
   try {
@@ -67,8 +74,9 @@ afterAll(async()=>{
     }
   }
 })
-async function http(path:string,body?:unknown,token:string|null=apiToken) {
-  const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})})
+async function http(path: string, body?: unknown, credential: string | Record<string, string> | null = apiToken) {
+  const headers = typeof credential === 'string' ? { authorization: 'Bearer ' + credential } : credential
+  const r=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})})
   const output:unknown=await r.json();trace.push({transport:'http',path,body,status:r.status,output})
   return {status:r.status,body:output}
 }
@@ -138,9 +146,10 @@ async function seed(merge=false,transport:'http'|'mcp'='http') {
 }
 function query(args:Record<string,string|number>) {return new URLSearchParams(Object.entries(args).map(([k,v])=>[k,String(v)])).toString()}
 
-it('discovers bounded opt-in fields on actual OpenAPI and MCP schemas while keeping old exact tools public',async()=>{
-  const tools = (await listTools(null)).tools
-  expect(tools.map(t=>t.name)).toContain('get_roster_evidence');expect(tools.map(t=>t.name)).toContain('get_official_event');expect(tools.map(t=>t.name)).not.toContain('list_roster_import_items')
+it('discovers bounded opt-in fields on actual OpenAPI and MCP schemas for authenticated callers',async()=>{
+  expect((await rpc('',{},null,'tools/list')).status).toBe(401)
+  const tools = (await listTools(mcpReadonlyToken)).tools
+  expect(tools.map(t=>t.name)).toContain('get_roster_evidence');expect(tools.map(t=>t.name)).toContain('get_official_event');expect(tools.map(t=>t.name)).toContain('list_roster_import_items')
   const evidence=tools.find(t=>t.name==='get_roster_evidence')!;expect(evidence.inputSchema).toMatchObject({properties:{official:{enum:['latest','history']},pageSize:{maximum:50},maxBytes:{maximum:65536}}})
   const auth = (await listTools(mcpToken)).tools
   for (const name of ['list_enterprise_difference_comparisons', 'refresh_enterprise_differences']) {
@@ -159,8 +168,8 @@ it('reads exact fact evidence and event with HTTP and actual MCP JSON-RPC parity
   for(const [path,name,args] of [[`/api/roster/evidence/${s.old.evidenceId}?official=latest`,'get_roster_evidence',{id:s.old.evidenceId,official:'latest'}],[`/api/roster/events/${s.old.eventId}?official=latest`,'get_official_event',{eventId:s.old.eventId,official:'latest'}]] as const) {
     const rest=await http(path);expect(rest.status).toBe(200);expect(rest.body).toMatchObject(name==='get_roster_evidence'?{official:{row:{nameRaw:'2021旧名',path:'notice.txt',sha256,bytes:Buffer.byteLength(text)}}}:{official:{rows:[{nameRaw:'2021旧名'}]}});const mcp=rpcValue(await rpc(name,args));expect(mcp.isError).toBe(false);expect(mcp.body).toEqual(rest.body)
   }
-  expect((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).status).toBe(200)
-  expect(rpcValue(await rpc('get_roster_evidence',{id:s.old.evidenceId},null)).body).toEqual((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).body)
+  expect((await http(`/api/roster/evidence/${s.old.evidenceId}`,undefined,null)).status).toBe(401)
+  expect(rpcValue(await rpc('get_roster_evidence',{id:s.old.evidenceId})).body).toEqual((await http(`/api/roster/evidence/${s.old.evidenceId}`)).body)
 })
 it('preflights and captures a no-USCC official row for the manually selected same-name enterprise', async () => {
   const name = '同名公布证据企业'
@@ -202,8 +211,10 @@ it('preflights and captures a no-USCC official row for the manually selected sam
 })
 
 it('authenticates sensitive opt-in independently on actual HTTP and MCP before malformed or missing selectors',async()=>{
-  for(const token of [null,mcpToken]) expect((await http('/api/roster/evidence/999999?official=latest',undefined,token)).status).toBe(401)
-  for(const token of [null,apiToken]) expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},token)).status).toBe(401)
+  expect((await http('/api/roster/evidence/999999?official=latest',undefined,null)).status).toBe(401)
+  expect((await http('/api/roster/evidence/999999?official=latest',undefined,mcpToken)).status).toBe(403)
+  expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},null)).status).toBe(401)
+  expect((await rpc('get_roster_evidence',{id:999999,official:'latest'},apiToken)).status).toBe(403)
   expect((await rpc('get_official_event',{eventId:999999,official:'latest'},null)).status).toBe(401)
   expect((await rpc('list_roster_import_items',{projection:'snapshot',source:'private_batch',batchId:1,itemIndex:0,oldRecordId:1},null)).status).toBe(401)
 })
@@ -275,10 +286,10 @@ it('transport legacy selectors retain original domain error results', async () =
   }
 })
 it('transport auth and opt-in errors keep top-level envelopes', async () => {
-  for (const token of [null, 'wrong-399-token', apiToken]) {
+  for (const [token, expectedStatus] of [[null, 401], ['wrong-399-token', 401], [apiToken, 403]] as const) {
     for (const args of [{ batchId: 1, pageSize: 51 }, {}, { projection: 'snapshot', source: 'private_batch', batchId: 1 }]) {
       const result = await rpc('list_roster_import_items', args, token)
-      expect(result.status).toBe(401); expect(result.body).toMatchObject({ error: { code: -32001 } }); expect(result.body).not.toHaveProperty('result')
+      expect(result.status).toBe(expectedStatus); expect(result.body).toHaveProperty('error.code'); expect(result.body).not.toHaveProperty('result')
     }
   }
   for (const args of [{ batchId: 1, extra: 1 }, { batchId: 1, projection: null }, { batchId: 1, source: 'default' }, { batchId: 1, itemIndex: 0 }, { projection: 'snapshot', source: 'private_batch', batchId: 1, itemIndex: 0, oldRecordId: 1, pageSize: 20 }, { projection: 'eventIds', source: 'redacted_receipt', receiptId: 1, itemIndex: 0, oldRecordId: 1, pageSize: 51 }]) {
@@ -428,10 +439,10 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       ['/api/roster/decision-lifecycle/' + decisionVersionId, 'get_difference_decision', { id: decisionVersionId }],
       ['/api/roster/decision-lifecycle/history?' + entries + '&pageSize=1&page=2', 'list_difference_decision_history', { ...scope, page: 2, pageSize: 1 }],
     ] as const
-    const nativeTool = async (name: string, args: Record<string, unknown>) => {
+    const nativeTool = async (name: string, args: Record<string, unknown>, headers: Record<string, string> = { authorization: 'Bearer ' + mcpToken }) => {
       const response = await app.request('/mcp', {
         method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream',
-          'mcp-protocol-version': '2025-06-18', authorization: 'Bearer ' + mcpToken },
+          'mcp-protocol-version': '2025-06-18', ...headers },
         body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } }),
       })
       const raw = await response.text()
@@ -510,7 +521,8 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       return workbook.getWorksheet('台账')!.getSheetValues()
     }
     const [legacyRows, nativeRows] = await Promise.all([
-      workbookRows(await fetch(base + exportPath)), workbookRows(await app.request(exportPath)),
+      fetch(base + exportPath, { headers: { authorization: `Bearer ${apiToken}` } }).then(workbookRows),
+      app.request(exportPath).then(workbookRows),
     ])
     expect(nativeRows).toEqual(legacyRows)
     expect(JSON.stringify(nativeRows)).toContain('2021旧名')
@@ -688,14 +700,17 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
       operations: [{ eventId: event.id, recordId: eventBefore.record.id, enterpriseId: eventBefore.record.enterpriseId,
         expectedRevision: eventBefore.event.revision, patch: { batchSeq: (eventBefore.event.batchSeq ?? 0) + 42 } }],
     }
+    // The correction and decision plans bind the authenticated actor across transports.
+    const sourceAdmin = await signInFixtureAdmin(base)
+    const restoredAdmin = await app.signInAdmin()
     const eventRoot = '/api/roster/events/corrections/'
     const nativeEventCommand = (action: string, body: unknown) => app.request(eventRoot + action, {
-      method: 'POST', body: JSON.stringify(body),
+      method: 'POST', headers: restoredAdmin.headers, body: JSON.stringify(body),
     })
     const proof = z.object({ stage: z.string(), status: z.literal('captured'), target: z.object({ enterpriseId: z.number() }),
       assessment: z.object({ assessmentVersion: z.literal('enterprise-qualification-407-v1'), ruleVersion: z.literal('current-roster-116-v8'),
         titles: z.array(z.unknown()).length(3) }) })
-    const legacyEventPlan = await http(eventRoot + 'preflight', eventRequest)
+    const legacyEventPlan = await http(eventRoot + 'preflight', eventRequest, sourceAdmin.headers)
     const nativeEventPlanResponse = await nativeEventCommand('preflight', eventRequest)
     const nativeEventPlan = await nativeEventPlanResponse.json()
     expect(legacyEventPlan.status, JSON.stringify(legacyEventPlan.body)).toBe(200)
@@ -703,16 +718,16 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     expect(nativeEventPlan).toMatchObject({ targets: z.object({ targets: z.array(z.unknown()) }).parse(legacyEventPlan.body).targets })
     expect(nativeEventPlan.planHash).toEqual(z.object({ planHash: z.string() }).parse(legacyEventPlan.body).planHash)
     expect(proof.parse(nativeEventPlan.qualificationReadback)).toEqual(proof.parse(z.object({ qualificationReadback: z.unknown() }).parse(legacyEventPlan.body).qualificationReadback))
-    expect(await nativeTool('preflight_event_corrections', eventRequest)).toEqual({ body: nativeEventPlan, isError: false })
+    expect(await nativeTool('preflight_event_corrections', eventRequest, restoredAdmin.headers)).toEqual({ body: nativeEventPlan, isError: false })
     const eventCommand = { request: eventRequest, planHash: nativeEventPlan.planHash }
-    const legacyEventCommit = await http(eventRoot + 'commit', eventCommand)
+    const legacyEventCommit = await http(eventRoot + 'commit', eventCommand, sourceAdmin.headers)
     const responsesToEvent = await Promise.all([nativeEventCommand('commit', eventCommand), nativeEventCommand('commit', eventCommand)])
     const eventReceipts = await Promise.all(responsesToEvent.map(response => response.json()))
     expect(legacyEventCommit.status, JSON.stringify(legacyEventCommit.body)).toBe(200)
     expect(responsesToEvent.map(response => response.status), JSON.stringify(eventReceipts)).toEqual([200, 200])
     expect(eventReceipts[0]).toEqual(eventReceipts[1])
     expect(proof.parse(eventReceipts[0].qualificationReadback)).toEqual(proof.parse(z.object({ qualificationReadback: z.unknown() }).parse(legacyEventCommit.body).qualificationReadback))
-    expect(await nativeTool('commit_event_corrections', eventCommand)).toEqual({ body: eventReceipts[0], isError: false })
+    expect(await nativeTool('commit_event_corrections', eventCommand, restoredAdmin.headers)).toEqual({ body: eventReceipts[0], isError: false })
     const corrected = await (await app.request(eventPath)).json()
     expect(corrected.event).toMatchObject({ id: event.id, revision: eventBefore.event.revision + 1, batchSeq: eventRequest.operations[0]!.patch.batchSeq })
     expect(corrected.evidence).toEqual(priorNative.evidence)
@@ -720,13 +735,13 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     expect(eventAudit.rows).toEqual([expect.objectContaining({ eventId: event.id, before: priorNative.event, after: corrected.event })])
 
     const decisionRoot = '/api/roster/decision-lifecycle/'
-    const decide = (action: string, body: unknown) => app.request(decisionRoot + action, { method: 'POST', body: JSON.stringify(body) })
+    const decide = (action: string, body: unknown) => app.request(decisionRoot + action, { method: 'POST', headers: restoredAdmin.headers, body: JSON.stringify(body) })
     const migration = { ...legacyDecision, ...activeScope, expectedCurrentId: activeDecisionId, idempotencyKey: 'native-qualification-decision',
       decision: { status: 'confirmed_reason', reasonCode: 'moved_in', measureCode: 'record_moved_in', verificationStatus: 'confirmed',
         evidenceQueryId: archiveCoordinates.queryId, evidenceRelationId: archiveCoordinates.relationId, movedIn: { city: '南通' },
         currentQualification: { titleCode: scope.titleCode, validFrom: '2025-07-22T00:00:00Z', validUntil: '2028-07-22T00:00:00Z',
           basis: '合成独立资格', publicationCheck: { status: 'not_found', scope: '合成公布范围' } } } }
-    const legacyPlan = await http(decisionRoot + 'qualification-preflight', migration)
+    const legacyPlan = await http(decisionRoot + 'qualification-preflight', migration, sourceAdmin.headers)
     expect(legacyPlan.status, JSON.stringify(legacyPlan.body)).toBe(200)
     const pgPreview = await decide('qualification-preflight', migration)
     const pgPlan = await pgPreview.json()
@@ -738,7 +753,7 @@ it.runIf(!!pgBin)('restores import receipts and exact immutable projections with
     const qualificationReceipt = await decided.json()
     const commitDiagnostic = decided.ok ? undefined : JSON.stringify(qualificationReceipt) + '\n' + readFileSync(join(pgDir, 'pg.log'), 'utf8').slice(-4000)
     expect(decided.status, commitDiagnostic).toBe(200)
-    expect(await nativeTool('commit_qualification_decision', qualifiedCommand)).toEqual({ body: qualificationReceipt, isError: false })
+    expect(await nativeTool('commit_qualification_decision', qualifiedCommand, restoredAdmin.headers)).toEqual({ body: qualificationReceipt, isError: false })
     const decisionsPath = decisionRoot + 'current?' + new URLSearchParams(Object.entries(activeScope).map(([key,value]) => [key,String(value)]))
     const qualificationDecision = await (await app.request(decisionsPath)).json()
     expect(qualificationDecision).toMatchObject({ versionId: qualificationReceipt.versionId,

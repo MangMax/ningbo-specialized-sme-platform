@@ -1,3 +1,4 @@
+import { fixtureSessionTextActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -24,16 +25,26 @@ const recordedAt = '2025-01-01T00:00:00Z'
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let pool: pg.Pool
 let db: ReturnType<typeof drizzle>
+const apiHeaders = { authorization: 'Bearer synthetic-api-token' }
 let service: { baseUrl: string; stop(): Promise<void> }
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpIngestionKey: { id: string; key: string }
+let mcpReadonlyKey: { id: string; key: string }
 let serverOutput = ''
 let seq = 0
-async function rest(path: string, method = 'GET', body?: unknown, token: string | false = 'synthetic-api-token') {
-  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+async function rest(path: string, method = 'GET', body?: unknown, token?: string | false) {
+  const headers: Record<string, string> = token === undefined
+    ? session.headers
+    : { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/api/files/${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const raw = await res.text()
   return { status: res.status, body: (() => { try { return JSON.parse(raw) } catch { return raw } })() as any }
 }
-async function rpc(name: string, args: unknown, token: string | false = 'synthetic-mcp-token', method = 'tools/call', protocolVersion = '2025-06-18') {
-  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
+async function rpc(name: string, args: unknown, token?: string | false, method = 'tools/call', protocolVersion = '2025-06-18') {
+  const headers: Record<string, string> = token === undefined
+    ? { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion }
+    : { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': protocolVersion, ...(token ? { authorization: `Bearer ${token}` } : {}) }
+  const res = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params: method === 'tools/call' ? { name, arguments: args } : args }) })
   const raw = await res.text()
   const body = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   return { status: res.status, body, value: body.result?.content?.[0]?.text ? (() => { try { return JSON.parse(body.result.content[0].text) } catch { return body.result.content[0].text } })() : body.result }
@@ -47,11 +58,11 @@ async function modernControls(id: number) {
   const state = await rest(`${id}/maintenance`)
   return { expectedRevision: state.body.revision ?? 0, idempotencyKey: `fixture-command-${++seq}`, actor: 'fixture-agent', basis: 'Synthetic public-seam fixture command' }
 }
-async function modernRest(path: string, method: string, body: Record<string, unknown> = {}, token: string | false = 'synthetic-api-token') {
+async function modernRest(path: string, method: string, body: Record<string, unknown> = {}, token?: string | false) {
   const id = Number(path.split('/')[0])
   return rest(path, method, { ...await modernControls(id), ...body }, token)
 }
-async function writeRpc(name: string, args: Record<string, unknown>, token: string | false = 'synthetic-mcp-token') {
+async function writeRpc(name: string, args: Record<string, unknown>, token?: string | false) {
   const id = Number(args.fileId ?? fileIds.get(String(args.relPath)))
   return rpc(name, { ...await modernControls(id), ...args }, token)
 }
@@ -69,13 +80,19 @@ beforeAll(async () => {
   discovery = await readDevelopmentDiscovery()
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle({ client: pool })
   const cwd = resolve(import.meta.dirname, '../../..')
   const port = await reserveLoopbackPort()
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'nuxt-build'), ...runtime.env, NUXT_DB_READONLY: '0', NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: root, NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { serverOutput = (serverOutput + data).slice(-12000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
+  try {
+    await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    mcpIngestionKey = await issueFixtureApiKey(service.baseUrl, 'mcp_ingestion', 'file-maint-mcp', session)
+    mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'file-maint-mcp-ro', session)
+  } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${serverOutput}`) }
 }, 90000)
 afterAll(async () => {
   try {
@@ -103,7 +120,7 @@ describe("file maintenance public transports", () => {
     assert.ok(stored, 'Expected the reference file to be inserted')
     const { id } = stored
     const getList = async (query = '') => {
-      const res = await fetch(service.baseUrl + '/api/files' + query)
+      const res = await fetch(service.baseUrl + '/api/files' + query, { headers: apiHeaders })
       expect(res.status).toBe(200)
       return await res.json()
     }
@@ -161,7 +178,7 @@ describe("file maintenance public transports", () => {
     const pdf = minimalPdf({ pages: 2 })
     const meta = { filename, source: 'jxj', kind: 'announcement' }
     const metadata = Object.entries(meta).map(([key, value]) => `${key} ${Buffer.from(value).toString('base64')}`).join(',')
-    const uploadHeaders = { 'Tus-Resumable': '1.0.0' }
+    const uploadHeaders = { ...apiHeaders, 'Tus-Resumable': '1.0.0' }
     const created = await fetch(service.baseUrl + '/api/uploads', {
       method: 'POST',
       headers: { ...uploadHeaders, 'Upload-Length': String(pdf.length), 'Upload-Metadata': metadata },
@@ -192,42 +209,65 @@ describe("file maintenance public transports", () => {
       parts: [{ titleCode: 'specialized_sme', eventKind: 'award', year: 2025, batch: 2, rowCount: 3 }],
     })
     expect(saved).toMatchObject({ status: 200, body: { state: { fileId: id, parseState: 'parsed', parts: [{ year: 2025, rowCount: 3 }] } } })
-    const filtered = await fetch(service.baseUrl + `/api/files?source=jxj&categoryState=set&parseState=parsed&q=${filename}`)
+    const filtered = await fetch(service.baseUrl + `/api/files?source=jxj&categoryState=set&parseState=parsed&q=${filename}`, { headers: apiHeaders })
     expect(await filtered.json()).toMatchObject({ total: 1, rows: [{ id, year: 2025, parseState: 'parsed' }] })
 
     const removed = await rest(String(id), 'DELETE')
     expect(removed).toMatchObject({ status: 200, body: { removed: true, diskDeleted: false } })
-    const listing = await fetch(service.baseUrl + `/api/files?q=${filename}`)
+    const listing = await fetch(service.baseUrl + `/api/files?q=${filename}`, { headers: apiHeaders })
     expect(await listing.json()).toEqual({ total: 0, rows: [] })
     const after = await rest(`${id}/parse-result`)
     expect(after.body).toMatchObject({ fileId: id, removedAt: expect.any(String), parseState: 'parsed' })
-    const preview = await fetch(service.baseUrl + `/api/files/${id}`)
+    const preview = await fetch(service.baseUrl + `/api/files/${id}`, { headers: apiHeaders })
     expect(preview.status).toBe(200)
     expect(Buffer.from(await preview.arrayBuffer())).toEqual(Buffer.from(pdf))
   })
 
   it('accepts exact baseline REST and MCP payloads and invalidates modern revisions after legacy writes', async () => {
     const f = await file()
-    expect((await rest(`${f.id}`, 'PATCH', { year: 2025 }, false)).status).toBe(200)
-    expect((await rest(`${f.id}`, 'PATCH', { displayName: 'baseline display.txt' }, false)).status).toBe(200)
-    expect((await rest(`${f.id}`, 'PATCH', {}, false)).status).toBe(200)
+    await pool.query(`INSERT INTO business.file_maintenance_audit
+      (file_id, revision, action, request_hash, mode, before_json, after_json, created_at)
+      VALUES ($1, 1, 'update', 'historical-classification', 'legacy', '{}', '{}', '2024-01-01')`, [f.id])
+    expect((await rest(`${f.id}`, 'PATCH', { year: 2025 }, false)).status).toBe(401)
+    expect((await rest(`${f.id}`, 'PATCH', { year: 2025 })).status).toBe(200)
+    expect((await rest(`${f.id}`, 'PATCH', { displayName: 'baseline display.txt' })).status).toBe(200)
+    expect((await rest(`${f.id}`, 'PATCH', {}, false)).status).toBe(401)
+    expect((await rest(`${f.id}`, 'PATCH', {})).status).toBe(200)
     const before = (await rest(`${f.id}/maintenance`)).body
-    const legacy = await rpc('set_file_category', { fileId: f.id, year: 2026 })
+    expect(before.rows.map((row: { actor: string | null }) => row.actor)).toEqual([null, fixtureSessionTextActor, fixtureSessionTextActor])
+    const legacy = await rpc('set_file_category', { fileId: f.id, year: 2026 }, mcpIngestionKey.key)
     expect(legacy.value.file.year).toBe(2026)
     expect(Object.keys(legacy.value)).toEqual(['file'])
     expect(Object.keys(legacy.value.file)).not.toContain('revision')
     const after = (await rest(`${f.id}/maintenance`)).body
     expect(after.revision).toBe(before.revision + 1)
-    expect(after.rows.at(-1)).toMatchObject({ mode: 'legacy', actor: null, basis: null })
-    const registered = await rest('register', 'POST', { relPath: f.relPath, source: 'jxj', kind: 'announcement', year: '2024', batch: '1' }, false)
+    expect(after.total).toBe(before.total + 1)
+    expect(after.rows.find((r: { revision: number }) => r.revision === 1)).toMatchObject({ mode: 'legacy', actor: null, basis: null })
+    expect(after.rows.at(-1)).toMatchObject({ mode: 'legacy', actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, basis: null })
+    expect((await pool.query(`SELECT actor, mode FROM business.file_maintenance_audit
+      WHERE file_id = $1 AND revision > $2`, [f.id, before.revision])).rows).toEqual([
+      { actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, mode: 'legacy' },
+    ])
+    const registered = await rest('register', 'POST', { relPath: f.relPath, source: 'jxj', kind: 'announcement', year: '2024', batch: '1' })
     expect(registered.status).toBe(200)
     expect(registered.body.id).toBe(f.id)
     expect((await rest(`${f.id}/maintenance`)).body.revision).toBe(after.revision + 1)
     const stale = await rest(`${f.id}`, 'PATCH', { year: 2027, expectedRevision: before.revision, idempotencyKey: `modern-stale-${f.id}`, actor: 'fixture-agent', basis: 'Synthetic test reviewed year' })
     expect(stale.status).toBe(409)
-    const removed = await rest(`${f.id}`, 'DELETE', undefined, false)
+    const controls = await modernControls(f.id)
+    const category = { fileId: f.id, year: 2028, ...controls }
+    const updated = await rpc('set_file_category', category, mcpIngestionKey.key)
+    expect(updated.value.file.year).toBe(2028)
+    expect((await rpc('set_file_category', category, mcpIngestionKey.key)).value).toEqual(updated.value)
+    const versioned = await rest(`${f.id}/maintenance`)
+    expect(versioned.body.revision).toBe(controls.expectedRevision + 1)
+    expect(versioned.body.rows.at(-1)).toMatchObject({
+      mode: 'versioned', actor: `admin:fixture-admin-u1:key:${mcpIngestionKey.id}`, basis: controls.basis,
+    })
+    const removed = await rest(`${f.id}`, 'DELETE')
     expect(removed.status).toBe(200)
     expect(Object.keys(removed.body).sort()).toEqual(['diskDeleted', 'referenceCount', 'removed'])
+    expect((await rest(`${f.id}/maintenance`)).body.rows.at(-1)).toMatchObject({ action: 'remove', mode: 'legacy', actor: fixtureSessionTextActor, basis: null })
   })
   it('publishes the shared maintenance controls, restore operation and bounded history in OpenAPI', async () => {
     const spec = discovery
@@ -245,7 +285,7 @@ describe("file maintenance public transports", () => {
       expect((await rest(`${f.id}`, 'DELETE', part)).status).toBe(400)
       expect((await rest(`${f.id}/restore`, 'POST', part)).status).toBe(400)
       for (const version of ['2025-06-18', '2025-11-25']) {
-        const update = await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        const update = await rpc('update_file', { fileId: f.id, patch: { year: 2025 }, ...part }, mcpIngestionKey.key, 'tools/call', version)
         expect(update.status).toBe(200)
         if (version === '2025-06-18') {
           expect(update.body).toMatchObject({ jsonrpc: '2.0', error: { code: -32602, message: expect.stringContaining('Invalid input:') } })
@@ -254,7 +294,7 @@ describe("file maintenance public transports", () => {
           expect(update.body.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('Invalid input:') }] })
           expect(update.body).not.toHaveProperty('error')
         }
-        const category = await rpc('set_file_category', { fileId: f.id, year: 2025, ...part }, 'synthetic-mcp-token', 'tools/call', version)
+        const category = await rpc('set_file_category', { fileId: f.id, year: 2025, ...part }, mcpIngestionKey.key, 'tools/call', version)
         expect(category.status).toBe(200)
         expect(category.body.result).toMatchObject({ isError: true })
       }
@@ -374,7 +414,7 @@ describe("file maintenance public transports", () => {
       fileId: f.id, titleCode: 'specialized_sme', eventKind: 'award', year: 2024, batch: 1,
       attachment: '附件1', rowCount: 1, origin: 'agent',
     })
-    const publicJson = async (path: string) => (await fetch(`${service.baseUrl}${path}`)).json()
+    const publicJson = async (path: string) => (await fetch(`${service.baseUrl}${path}`, { headers: apiHeaders })).json()
     const detailBefore = await publicJson(`/api/enterprises/${owner!.id}`)
     const ocrBefore = await publicJson(`/api/ocr-results?fileId=${f.id}&markdown=1`)
     const before = (await rest(`${f.id}/maintenance`)).body.file
@@ -387,21 +427,22 @@ describe("file maintenance public transports", () => {
     expect(after).toMatchObject({ id: before.id, relPath: before.relPath, filename: before.filename, bytes: before.bytes, sha256: before.sha256, referenceCount: 1, parts: before.parts })
     expect(await publicJson(`/api/enterprises/${owner!.id}`)).toEqual(detailBefore)
     expect(await publicJson(`/api/ocr-results?fileId=${f.id}&markdown=1`)).toEqual(ocrBefore)
-    const preview = await fetch(`${service.baseUrl}/api/files/${f.relPath}`)
+    const preview = await fetch(`${service.baseUrl}/api/files/${f.relPath}`, { headers: apiHeaders })
     expect(await preview.text()).toBe('original synthetic file bytes')
   })
-  it('rejects unauthenticated external writes and keeps new MCP writes undiscoverable without its own token', async () => {
+  it('rejects unauthenticated external writes and limits MCP write discovery to authorized principals', async () => {
     const f = await file()
     for (const [method, path, body] of [['PATCH', `${f.id}`, { year: 2026 }], ['DELETE', `${f.id}`, {}], ['POST', `${f.id}/restore`, {}]] as const) {
       expect((await modernRest(path, method, body, false)).status).toBe(401)
-      expect((await modernRest(path, method, body, 'synthetic-mcp-token')).status).toBe(401)
+      expect((await modernRest(path, method, body, mcpIngestionKey.key)).status).toBe(403)
     }
     for (const name of ['update_file', 'remove_file', 'restore_file']) {
       expect((await rpc(name, { fileId: f.id, patch: { year: 2026 } }, false)).status).toBe(401)
-      expect((await rpc(name, { fileId: f.id }, 'synthetic-api-token')).status).toBe(401)
+      expect((await rpc(name, { fileId: f.id }, 'synthetic-api-token')).status).toBe(403)
     }
-    const publicTools = (await listTools(false)).tools.map((tool: any) => tool.name)
-    const privateTools = (await listTools('synthetic-mcp-token')).tools.map((tool: any) => tool.name)
+    expect((await rpc('', {}, false, 'tools/list')).status).toBe(401)
+    const publicTools = (await listTools(mcpReadonlyKey.key)).tools.map((tool: any) => tool.name)
+    const privateTools = (await listTools(mcpIngestionKey.key)).tools.map((tool: any) => tool.name)
     for (const name of ['update_file', 'remove_file', 'restore_file']) { expect(publicTools).not.toContain(name); expect(privateTools).toContain(name) }
     const before = await rest(`${f.id}/maintenance`)
     expect(before.body).toMatchObject({ revision: 0, total: 0, file: { year: 2024, removedAt: null } })
@@ -439,7 +480,7 @@ describe("file maintenance public transports", () => {
     const readback = await rest(`${f.id}/maintenance?pageSize=1`)
     expect(readback.body).toMatchObject({ revision: 2, total: 2, page: 1, pageSize: 1 })
     expect(readback.body.rows).toHaveLength(1)
-    expect(readback.body.rows[0]).toMatchObject({ action: 'update', actor: 'fixture-agent', basis: 'Checked original notice', before: { year: 2024 }, after: { year: 2025 }, revision: 1 })
+    expect(readback.body.rows[0]).toMatchObject({ action: 'update', actor: fixtureSessionTextActor, basis: 'Checked original notice', before: { year: 2024 }, after: { year: 2025 }, revision: 1 })
     const secondPage = await rest(`${f.id}/maintenance?pageSize=1&page=2`)
     expect(secondPage.body.rows[0].revision).toBe(2)
   })

@@ -1,3 +1,4 @@
+import { assertMethod } from 'h3'
 import { record } from '../../db/postgresql/ledger-tables'
 import { title } from '../../db/postgresql/title-table'
 import { usePostgresDirectoryDb } from '../../db/postgresql/client'
@@ -8,25 +9,25 @@ defineRouteMeta({
   openAPI: {
     tags: ['系统'],
     summary: '健康检查',
-    description: '只读检查 PostgreSQL 业务库、任务表和日志连接。',
+    description: '只读检查 PostgreSQL 业务库、任务表和日志连接，返回最小存活响应。',
     responses: {
-      200: { description: '`{ titles, recordCount }`。' },
+      200: { description: '`{ ok: true, status: "ok" }`。' },
       503: { description: 'PostgreSQL 19 或原生 schema 尚未就绪。' },
     },
   },
 })
 
-export default defineEventHandler(async () => {
+export default defineEventHandler(async event => {
+  assertMethod(event, 'GET')
   try {
     const postgres = usePostgresDirectoryDb()
-    const health = await postgres.transaction(async tx => {
-      const titles = await tx.select().from(title).orderBy(title.rank, title.code)
-      const recordCount = await tx.$count(record)
-      return { titles, recordCount }
+    await postgres.transaction(async tx => {
+      await tx.select({ code: title.code }).from(title).limit(1)
+      await tx.$count(record)
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
     await checkPostgresJobStorage(postgres)
     await applicationLogs().policy()
-    return health
+    return { ok: true, status: 'ok' as const }
   } catch {
     throw createError({
       statusCode: 503,

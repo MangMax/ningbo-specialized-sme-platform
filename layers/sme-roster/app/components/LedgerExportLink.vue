@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref } from 'vue'
 import { ExternalLink } from '@lucide/vue'
 import { Button } from '#core/app/components/ui/button'
 import { LEDGER_EXPORT_LABEL } from '#sme-roster/lib/roster/ledger-view'
+import { fetchProtectedAppResource } from '#core/lib/admin-auth-client'
 
 const props = defineProps<{ href: string }>()
 const busy = ref(false)
@@ -14,7 +15,7 @@ async function download() {
   if (busy.value) return
   busy.value = true
   try {
-    const response = await fetch(props.href, { signal: controller.signal })
+    const response = await fetchProtectedAppResource(props.href, { signal: controller.signal })
     if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
       throw new Error('Workbook unavailable')
     }

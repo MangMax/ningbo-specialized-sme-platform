@@ -1,6 +1,8 @@
 import { appLog, type LogContext } from '../../../core/lib/logging'
+import type { AdminPrincipal } from '../../../core/server/utils/auth-contract'
 import { logImportFailure } from './roster-import-logging'
 import { asyncImportReceiptMcpResult } from './import-receipt-model'
+import { injectRosterImportPayloadActors } from './roster-import-actor'
 import { validateNativeImportRequest } from './roster-import-model'
 import { runPostgresMixedImport } from './roster-mixed-import-postgres'
 
@@ -8,14 +10,14 @@ import { runPostgresMixedImport } from './roster-mixed-import-postgres'
 export function submitRosterImportMcp(action: 'preflight' | 'commit', input: {
   idempotencyKey: string; sourceKind: 'announcement' | 'platform_export' | 'platform_archive' | 'alias_evidence'
   sourceIdentity: string; sourceSha256?: string; payload: Record<string, unknown>
-}, context: LogContext) {
+}, context: LogContext, principal?: AdminPrincipal) {
   return asyncImportReceiptMcpResult(async () => {
     const validated = validateNativeImportRequest({
       idempotencyKey: input.idempotencyKey,
       sourceKind: input.sourceKind,
       sourceIdentity: input.sourceIdentity,
       sourceSha256: input.sourceSha256 ?? null,
-      payload: input.payload,
+      payload: injectRosterImportPayloadActors(input.payload, principal),
     })
     if (!validated.ok) {
       appLog({ module: 'sme-roster', source: 'import', operation: `import.submission.${action}`, outcome: 'denied', errorCode: 'invalid_import_request' }, context)

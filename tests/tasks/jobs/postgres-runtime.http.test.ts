@@ -7,13 +7,18 @@ import * as h3 from 'h3'
 import pg from 'pg'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { registerJob } from '../../../layers/core/server/utils/job-spec-registry'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
+import { signInFixtureAdmin } from '../../support/admin-auth'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 const bin = process.env.TEST_POSTGRES_JOBS_BIN || process.env.ROSTER_TEST_POSTGRES_BIN
 let dir: string, base: string, server: ReturnType<typeof createServer>, pool: pg.Pool
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
 const token = 'fixture-job-api-secret'
+const fixtureInitiator = { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' } as const
 const exportKind = 'current-roster-export'
 const historicalExports = [
   { key: 'id\0suffix', jsonKey: '"id\\u0000suffix"' },
@@ -28,7 +33,11 @@ const historicalExports = [
   key, id: '01ARZ3NDEKTSV4RRFFQ69G5FA' + i,
   params: '{"clientRequestId":' + jsonKey + ', "titleCode":"little_giant"}',
 }))
-const request = (path: string, init?: RequestInit) => fetch(base + path, init)
+const rawRequest = (path: string, init?: RequestInit) => fetch(base + path, init)
+const request = (path: string, init?: RequestInit) => fetch(base + path, {
+  ...init,
+  headers: { authorization: 'Bearer ' + token, ...(init?.headers as Record<string, string> | undefined) },
+})
 const submit = (kind: string, params = {}) => request('/api/jobs', {
   method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
   body: JSON.stringify({ kind, params }),
@@ -54,9 +63,8 @@ beforeAll(async () => {
   for (const name of ['defineEventHandler', 'getQuery', 'getRouterParam', 'createError', 'readBody', 'setResponseStatus', 'setHeader', 'getRequestURL', 'getHeader'] as const) {
     vi.stubGlobal(name, h3[name])
   }
-  const { createCredentialsHandler, credentialRevealHandler } = await import('../../../layers/core/server/utils/credentials-route')
+  const { credentialsHandler: settings, credentialRevealHandler } = await import('../../../layers/core/server/utils/credentials-route')
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
-  const settings = createCredentialsHandler()
   const router = h3.createRouter()
     .get('/api/settings/credentials', settings)
     .patch('/api/settings/credentials', settings)
@@ -78,9 +86,12 @@ beforeAll(async () => {
     .get('/api/task-center/:id', (await import('../../../layers/core/server/api/task-center/[id].get')).default)
     .post('/api/task-center/:id/cancel', (await import('../../../layers/core/server/api/task-center/[id]/cancel.post')).default)
     .post('/api/task-center/:id/retry', (await import('../../../layers/core/server/api/task-center/[id]/retry.post')).default)
-  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(router)))
+    .post('/api/auth/sign-in/email', (await import('../../../server/auth-http')).default)
+  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(await fixtureRestAuth(token)).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  vi.stubEnv('NUXT_PUBLIC_SITE_URL', base)
+  session = await signInFixtureAdmin(base)
 }, 30_000)
 
 afterAll(async () => {
@@ -88,7 +99,7 @@ afterAll(async () => {
     if (server) await new Promise<void>(resolve => server.close(() => resolve()))
     await (await import("../../../layers/core/server/utils/postgres-jobs")).stopJobs()
     await (await import('../../../layers/core/lib/logging')).closeApplicationLogging()
-    await closePostgresDirectoryDb()
+    await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
     await pool?.end()
   } finally {
     vi.unstubAllGlobals()
@@ -254,12 +265,12 @@ it.runIf(!!bin)('recovers a lost running claim while preserving its checkpoint a
   await expect.poll(async () => (await read(interrupted)).result).toEqual({ completed: ['无损证据'] })
   const rolledBack = newJobId()
   await expect(db.transaction(async tx => {
-    await stageJob(tx, { id: rolledBack, kind, params: {} })
+    await stageJob(tx, { id: rolledBack, kind, params: {}, initiator: fixtureInitiator })
     throw new Error('rollback fixture')
   })).rejects.toThrow('rollback fixture')
   expect((await request('/api/jobs/' + rolledBack)).status).toBe(404)
   const queued = newJobId()
-  await db.transaction(tx => stageJob(tx, { id: queued, kind, params: {} }))
+  await db.transaction(tx => stageJob(tx, { id: queued, kind, params: {}, initiator: fixtureInitiator }))
   expect(await read(queued)).toMatchObject({ state: 'queued' })
 
   const { rows } = await db.execute<{ terminated: boolean }>(sql`
@@ -331,7 +342,7 @@ it.runIf(!!bin)('uses the PostgreSQL capability catalog and keeps private task d
   expect(list.rows).toHaveLength(2)
   expect(list.rows[0]).toMatchObject({ id: jobId, module: null, capabilities: { retry: false, cancel: false } })
   expect(list.rows[0]).not.toHaveProperty('result')
-  expect((await request(taskUrl + '/cancel', { method: 'POST' })).status).toBe(401)
+  expect((await rawRequest(taskUrl + '/cancel', { method: 'POST' })).status).toBe(401)
   expect((await request(taskUrl + '/retry', { method: 'POST', headers: { authorization: 'Bearer ' + token } })).status).toBe(409)
   for (const path of ['/api/jobs/' + jobId, '/api/jobs?kind=fixture-private']) {
     const text = await (await request(path)).text()
@@ -343,31 +354,31 @@ it.runIf(!!bin)('uses the PostgreSQL capability catalog and keeps private task d
 it.runIf(!!bin)('reads stored settings and rolls back a failed mixed credential update', async () => {
   const route = '/api/settings/credentials'
   const payload = (method: string, body: unknown) => ({
-    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method, headers: session.headers, body: JSON.stringify(body),
   })
-  const initial = await request(route)
+  const initial = await rawRequest(route, { headers: { cookie: session.cookie } })
   expect(initial.status).toBe(200)
   expect(initial.headers.get('cache-control')).toBe('no-store')
   expect(await initial.json()).toMatchObject({
     'core.ocrToken': { configured: true, hasSaved: true, source: 'saved', masked: 'fix********ret', updatedAt: '2026-11-20T00:00:00Z' },
   })
-  const reveal = async (key: string) => (await request(route + '/' + key + '/reveal', { method: 'POST' })).json()
+  const reveal = async (key: string) => (await rawRequest(route + '/' + key + '/reveal', { method: 'POST', headers: session.headers })).json()
   expect(await reveal('core.ocrToken')).toEqual({ value: 'fixture-saved-ocr-secret' })
   await pool.query("ALTER TABLE business.service_credential ADD CHECK (value <> 'session=fixture-rejected')")
-  const failed = await request(route, payload('PATCH', {
+  const failed = await rawRequest(route, payload('PATCH', {
     'core.ocrToken': 'fixture-rolled-back', 'sme-roster.miitCookie': 'session=fixture-rejected',
   }))
   expect(failed.status).toBe(503)
   expect(await failed.text()).not.toMatch(/fixture-|service_credential/)
   expect(await reveal('core.ocrToken')).toEqual({ value: 'fixture-saved-ocr-secret' })
-  const saved = await request(route, payload('PATCH', { 'sme-roster.miitCookie': 'session=fixture-metadata-cookie' }))
+  const saved = await rawRequest(route, payload('PATCH', { 'sme-roster.miitCookie': 'session=fixture-metadata-cookie' }))
   expect(saved.status).toBe(200)
   const { resolveRuntimeCredential } = await import('../../../layers/core/server/utils/credential-state-postgres')
   expect((await resolveRuntimeCredential('sme-roster.miitCookie')).value).toBe('session=fixture-metadata-cookie')
   expect(await reveal('core.ocrToken')).toEqual({ value: 'fixture-saved-ocr-secret' })
   vi.stubEnv('MIIT_COOKIE', 'session=fixture-env-cookie')
   try {
-    const removed = await request(route, payload('DELETE', { key: 'sme-roster.miitCookie' }))
+    const removed = await rawRequest(route, payload('DELETE', { key: 'sme-roster.miitCookie' }))
     expect(removed.status).toBe(200)
     expect(await removed.json()).toMatchObject({ 'sme-roster.miitCookie': { source: 'MIIT_COOKIE', hasSaved: false } })
     expect((await resolveRuntimeCredential('sme-roster.miitCookie')).value).toBe('session=fixture-env-cookie')
@@ -425,7 +436,7 @@ it.runIf(!!bin)('retries only an unfinished platform page in PostgreSQL and pres
     expect(JSON.stringify(task)).not.toContain('合成企业')
     const list = await (await request('/api/task-center?tab=sme-roster&group=platform&state=failed')).json()
     expect(list.rows).toContainEqual(expect.objectContaining({ id: batchId, outcome: task.outcome }))
-    expect((await request(taskPath + '/retry', { method: 'POST' })).status).toBe(401)
+    expect((await rawRequest(taskPath + '/retry', { method: 'POST' })).status).toBe(401)
     rejectPageTwo = false
     const retry = await post(taskPath + '/retry', {})
     expect(retry.status).toBe(202)
@@ -495,8 +506,8 @@ it.runIf(!!bin)('skips a row locked by a transaction and picks it up after the l
   try {
     await expect.poll(async () => (await read(gate)).result).toEqual({ waiting: true })
     await db.transaction(async tx => {
-      await stageJob(tx, { id: first, kind, params: { label: 'first' } })
-      await stageJob(tx, { id: second, kind, params: { label: 'second' } })
+      await stageJob(tx, { id: first, kind, params: { label: 'first' }, initiator: fixtureInitiator })
+      await stageJob(tx, { id: second, kind, params: { label: 'second' }, initiator: fixtureInitiator })
     })
     await client.query('BEGIN')
     await client.query('SELECT id FROM business.job WHERE id=$1 FOR UPDATE', [first])
@@ -586,9 +597,7 @@ it.runIf(!!bin)('serves configured export files through readonly history and aut
     const page = await (await request(list, { headers: auth })).json()
     expect(page).toMatchObject({ authorized: false, exportReady: false, total: 1 })
     expect(page.rows[0]).toMatchObject(expected)
-    expect(await (await request(detail)).json()).toMatchObject({
-      id, export: { canDownload: false, canRegenerate: false },
-    })
+    expect((await rawRequest(detail)).status).toBe(401)
     expect(await (await request('/api/jobs/' + id, { headers: auth })).json()).toMatchObject({
       result: { artifact: { id, availability: 'available' } },
     })
@@ -596,7 +605,7 @@ it.runIf(!!bin)('serves configured export files through readonly history and aut
     expect(download.status).toBe(200)
     expect(download.headers.get('etag')).toBe('"' + artifact.sha256 + '"')
     expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes)
-    expect((await request('/api/job-artifacts/' + id)).status).toBe(401)
+    expect((await rawRequest('/api/job-artifacts/' + id)).status).toBe(401)
   } finally {
     vi.stubEnv('NUXT_DB_READONLY', '0')
   }
@@ -669,13 +678,13 @@ it.runIf(!!bin)('preserves historical export request identifiers during HTTP rep
     expect(row).toMatchObject(expectedSummary)
     expect(row).not.toHaveProperty('items')
   }
+  expect((await rawRequest('/api/task-center/' + historicalExports[0]!.id)).status).toBe(401)
   const detail = await request('/api/task-center/' + historicalExports[0]!.id)
   expect(detail.status).toBe(200)
   expect(await detail.json()).toMatchObject({
     ...expectedSummary,
     items: [],
-    capabilities: { cancel: false, retry: false, reason: '当前请求仅可查看任务。' },
-    export: { titleCode: 'little_giant', canRegenerate: false, canDownload: false },
+    export: { titleCode: 'little_giant', canRegenerate: true, canDownload: false },
   })
 })
 

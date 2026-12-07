@@ -3,7 +3,8 @@ defineRouteMeta({
   "openAPI": {
     "tags": ["正式事实精确读回"],
     "summary": "精确读取正式事件与可选逐出处最新事实",
-    "description": "旧无official请求保持原字段和匿名读取。新增official投影需API token并脱敏；无sidecar明确unknown，不借现名/当前文件补造。新字段4000 UTF16字符，默认16KiB/最高64KiB，超限拒绝；history倒序20/50；event按evidenceId分页且总scope300/301拒绝。",
+    "description": "管理员会话或具备 rest 与 business:read 权限的 API 密钥可读取正式事件。official=latest 按出处 ID 分页返回脱敏的最新事实。未留存的原值标为 unknown_legacy。单字段最多 4000 个 UTF-16 码元，投影默认上限 16 KiB，最高 64 KiB。事件关联超过 300 条出处时返回 413。",
+    "security": [{"bearerAuth": []}, {"apiKeyHeader": []}, {"adminSession": []}, {"localAdminSession": []}],
     "parameters": [
       {"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}},
       {
@@ -11,7 +12,7 @@ defineRouteMeta({
         "in": "query",
         "required": false,
         "schema": {"type": "string", "enum": ["latest"]},
-        "description": "Explicit opt-in requires configured API token; no opt-in preserves legacy public read."
+        "description": "省略时读取事件基本信息。latest 同时返回各出处最新的正式事实。两种读取使用相同权限。"
       },
       {
         "name": "pageSize",
@@ -129,7 +130,8 @@ defineRouteMeta({
         }
       },
       "400": {"description": "严格参数或组合不合法"},
-      "401": {"description": "新增official投影需配置API token"},
+      "401": {"description": "管理员会话或 API 密钥缺失、失效或已撤销"},
+      "403": {"description": "当前凭据缺少 REST 访问或 business:read 权限"},
       "404": {"description": "精确出处/正式事件不存在"},
       "413": {"description": "field_limit/response_limit/source_limit；不截原文"}
     }

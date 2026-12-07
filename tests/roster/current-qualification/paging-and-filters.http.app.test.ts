@@ -2,21 +2,26 @@ import { listAllMcpTools } from '../../support/mcp-tools'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { assertQualificationRowsSnapshotEqual } from '../assertions/current-qualified-rows'
 
-
 import { readDevelopmentDiscovery, specializedExportFixture } from '../current-export/fixtures/specialized-export'
 
 let developmentSpec: any
 beforeAll(async () => { developmentSpec = await readDevelopmentDiscovery() }, 60000)
 const f = specializedExportFixture()
-beforeAll(async () => { await f.candidate('甲企业'); await f.candidate('乙企业'); await f.start() }, 90000)
+let session: Awaited<ReturnType<typeof f.signInAdmin>>
+beforeAll(async () => {
+  await f.candidate('甲企业')
+  await f.candidate('乙企业')
+  await f.start()
+  session = await f.signInAdmin()
+}, 90000)
 afterAll(f.close)
 
 async function query(params: Record<string, string>) {
-  const response = await fetch(f.url('/api/roster/current-enterprises?' + new URLSearchParams(params)))
+  const response = await f.request('/api/roster/current-enterprises?' + new URLSearchParams(params))
   return { response, body: await response.json() as any }
 }
 async function mcp(args: Record<string, unknown>) {
-  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: args } }) })
+  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: args } }) })
   expect(response.status).toBe(200)
   const raw = await response.text()
   const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
@@ -29,7 +34,7 @@ it('publishes the read-only HTTP and MCP contracts', async () => {
   expect(route.parameters.find((item: any) => item.name === 'titleCode')).toMatchObject({ required: true })
   expect(route.responses['503']).toBeDefined()
   const { tools } = await listAllMcpTools(async params => {
-    const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/list', params }) })
+    const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 154, method: 'tools/list', params }) })
     expect(response.status).toBe(200)
     const raw = await response.text()
     const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
@@ -38,23 +43,17 @@ it('publishes the read-only HTTP and MCP contracts', async () => {
   expect(tools.find((tool: any) => tool.name === 'list_current_qualified_enterprises')).toMatchObject({ annotations: { readOnlyHint: true } })
 })
 
-
-
-
-
 it('rejects invalid public query instead of returning an invented empty result', async () => {
   expect((await query({ titleCode: 'not_a_title' })).response.status).toBe(400)
   expect((await query({ titleCode: 'specialized_sme', pageSize: '201' })).response.status).toBe(400)
   expect((await query({ titleCode: 'specialized_sme', firstYear: '2024' })).response.status).toBe(400)
 })
 
-
-
 it.each([
   { name: 'unsupported-filter', extra: { firstYear: '2024' } },
   { name: 'unknown-option', extra: { unsupported154: true } },
 ])('rejects $name at the real MCP transport before SDK stripping', async ({ extra }) => {
-  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'strict-154', method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'specialized_sme', ...extra } } }) })
+  const response = await fetch(f.url('/mcp'), { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 'strict-154', method: 'tools/call', params: { name: 'list_current_qualified_enterprises', arguments: { titleCode: 'specialized_sme', ...extra } } }) })
   const raw = await response.text()
   const payload = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   expect(payload).toMatchObject({ id: 'strict-154', error: { code: -32602 } })

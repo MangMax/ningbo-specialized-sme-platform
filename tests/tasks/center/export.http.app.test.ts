@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import pg from 'pg'
 import { newJobId } from '../../../layers/core/lib/job'
 import ExcelJS from 'exceljs'
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -54,11 +55,21 @@ async function waitForBlockedSnapshot(id: string) {
   `)).rows[0].waiting, { timeout: 15_000 }).toBe(true)
   expect((await read('/api/task-center/' + id)).state).toBe('running')
 }
-async function startService(apiToken: string | null = 'synthetic-121') {
+async function startService(_apiToken: string | null = 'synthetic-121') {
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
-  const env: NodeJS.ProcessEnv = { ...process.env, ...postgres!.env, NUXT_BUILD_DIR: join(dir, 'build'), NUXT_ROSTER_EXPORT_DIR: exportDir, NUXT_DB_READONLY: '0', NUXT_FILES_DIR: join(dir, 'files'), NUXT_INCOMING_DIR: join(dir, 'incoming') }
-  env.NUXT_API_TOKEN = apiToken ?? ''
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...postgres!.env,
+    NUXT_POSTGRES_AUTH_URL: postgres!.url,
+    NUXT_PUBLIC_SITE_URL: baseUrl,
+    NUXT_BETTER_AUTH_SECRET: 'compiled-app-export-test-secret-32chars',
+    NUXT_BUILD_DIR: join(dir, 'build'),
+    NUXT_ROSTER_EXPORT_DIR: exportDir,
+    NUXT_DB_READONLY: '0',
+    NUXT_FILES_DIR: join(dir, 'files'),
+    NUXT_INCOMING_DIR: join(dir, 'incoming'),
+  }
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env })
   let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-6000) })
   stop = () => stopOwnedChild(child)
@@ -67,6 +78,7 @@ async function startService(apiToken: string | null = 'synthetic-121') {
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url })
+  await registerFixtureAdmin(pool, 'synthetic-121')
   const { rows: [enterprise] } = await pool.query(
     "INSERT INTO business.enterprise (name, name_norm, uscc_norm, city) VALUES ('合成现名', '合成现名', '001234567890123456', '宁波市') RETURNING id",
   )
@@ -104,7 +116,8 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
     expect.objectContaining({ name: 'group', in: 'query', schema: { type: 'string' } }),
   ]))
   expect(contract.paths['/api/jobs/kinds'].get.responses['200']).toBeDefined()
-  const { kinds } = await read('/api/jobs/kinds', false)
+  expect((await request('/api/jobs/kinds')).status).toBe(401)
+  const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
     'current-roster-export', 'difference-snapshot',
     'lead-lists-version-export', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
@@ -160,12 +173,16 @@ it('rechecks artifact availability and permissions without leaking raw results o
     JSON.stringify({ ...result, raw: 'PRIVATE_RAW'.repeat(100000), privatePath: '/Users/private/export', artifact: { ...done.export.artifact, filename: '/Users/private/export.xlsx', downloadUrl: 'https://invalid.example/PRIVATE_TOKEN' } }),
     id,
   ])
-  const unauthorized = await read('/api/task-center/' + id, false)
-  expect(unauthorized.export).toMatchObject({ canDownload: false, canRegenerate: false, artifact: { filename: 'current-little_giant.xlsx', downloadUrl: '/api/job-artifacts/' + id } })
+  expect((await request('/api/task-center/' + id)).status).toBe(401)
   expect((await request('/api/job-artifacts/' + id)).status).toBe(401)
-  expect((await read('/api/task-center/' + id)).export.canDownload).toBe(true)
+  expect((await read('/api/task-center/' + id)).export).toMatchObject({
+    canDownload: true,
+    canRegenerate: true,
+    artifact: { filename: 'current-little_giant.xlsx', downloadUrl: '/api/job-artifacts/' + id },
+  })
   for (const path of ['/api/task-center?tab=sme-roster&group=export', '/api/task-center/' + id]) {
-    const response = await request(path), body = await response.text()
+    const response = await request(path, { headers }), body = await response.text()
+    expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     for (const secret of ['PRIVATE_', '/Users/', 'invalid.example', '"params"', '"raw"']) expect(body).not.toContain(secret)
     expect(body.length).toBeLessThan(16000)
@@ -221,8 +238,12 @@ it('restores completed artifacts and interrupted history through the task center
   await stop()
   const interrupted = newJobId()
   await pool.query(`
-    INSERT INTO business.job(id,kind,state,params,progress,created_at)
-    VALUES ($1,'current-roster-export','running','{"titleCode":"little_giant","clientRequestId":"interrupted"}','{"done":1,"total":5}',$2)
+    INSERT INTO business.job(
+      id,kind,state,params,progress,created_at,
+      initiated_by_type,initiated_by_id,initiated_via
+    )
+    VALUES ($1,'current-roster-export','running','{"titleCode":"little_giant","clientRequestId":"interrupted"}','{"done":1,"total":5}',$2,
+            'admin','fixture-admin-u1','api_key')
   `, [interrupted, new Date().toISOString()])
   await startService()
   expect(await read('/api/task-center/' + interrupted)).toMatchObject({ state: 'failed', export: { artifact: null, canDownload: false, canRegenerate: true } })
@@ -253,16 +274,12 @@ it('cross-site and missing-marker requests retain the external REST token path',
   }
 }, 40_000)
 
-it('default same-origin browser flow submits views cancels regenerates and downloads without API token', async () => {
-  await stop()
+it('authenticated browser session submits views cancels regenerates and downloads with same-origin CSRF', async () => {
   await pool.query('UPDATE business.enterprise SET name = $1 WHERE uscc_norm = $2', ['合成现名', '001234567890123456'])
-  await startService(null)
-  const browserHeaders = {
-    'x-task-center-browser': '1', 'sec-fetch-site': 'same-origin',
-    origin: baseUrl, referer: baseUrl + '/tasks', 'content-type': 'application/json',
-  }
+  const session = await signInFixtureAdmin(baseUrl)
+  const browserHeaders = session.headers
   const browserRead = async (path: string) => {
-    const response = await request(path, { headers: browserHeaders })
+    const response = await request(path, { headers: { cookie: session.cookie } })
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -279,7 +296,7 @@ it('default same-origin browser flow submits views cancels regenerates and downl
     expect(summary).toMatchObject({ state: 'done', export: { canDownload: true, canRegenerate: true } })
     const list = await browserRead('/api/task-center?tab=sme-roster&group=export')
     expect(list.rows.some((row: any) => row.id === id)).toBe(true)
-    const download = await request(summary.export.artifact.downloadUrl, { headers: browserHeaders })
+    const download = await request(summary.export.artifact.downloadUrl, { headers: { cookie: session.cookie } })
     expect(download.status).toBe(200)
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await download.arrayBuffer()) as any)
     expect(wb.worksheets.map(w => w.name)).toEqual(['有效企业', '已到期', '已注销（吊销）', '已迁出', '未认定', '口径说明'])
@@ -295,9 +312,8 @@ it('default same-origin browser flow submits views cancels regenerates and downl
     const queuedId = await browserSubmit('browser-cancel-queued')
     expect(await browserRead('/api/task-center/' + queuedId)).toMatchObject({ state: 'queued', capabilities: { cancel: true } })
     const path = '/api/task-center/' + queuedId + '/cancel'
-    for (const invalid of [{ ...browserHeaders, 'sec-fetch-site': 'cross-site' }, { ...browserHeaders, 'x-task-center-browser': '' }]) {
-      expect((await request(path, { method: 'POST', headers: invalid, body: '{}' })).status).toBe(401)
-    }
+    expect((await request(path, { method: 'POST', headers: { ...browserHeaders, 'sec-fetch-site': 'cross-site' }, body: '{}' })).status).toBe(403)
+    expect((await request(path, { method: 'POST', body: '{}' })).status).toBe(401)
     const cancelled = await request(path, { method: 'POST', headers: browserHeaders, body: '{}' })
     expect(cancelled.status).toBe(200)
     expect(await cancelled.json()).toMatchObject({ task: { state: 'cancelled' }, cancelRequested: false })

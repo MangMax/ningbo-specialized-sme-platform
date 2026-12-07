@@ -19,7 +19,7 @@ export default defineApplicationMcpTool({
   description: [
     '通用名录查询，一行 = 企业×称号，保留全部来源、历史事件和出处。',
     '`year` 是事件所涉年份；`firstYear` 是该企业×称号最早正式认定年份；`firstStatus` 使用共享首次认定判定；`dueYear` 是生命周期到期年份。',
-    '`q` 搜企业现名、已确认曾用名或统一社会信用代码。只读，不需要 token。',
+    '`q` 搜企业现名、已确认曾用名或统一社会信用代码。需要 MCP business:read 权限。',
   ].join('\n'),
   inputSchema: z.object({
     title: z.array(z.enum(TITLE_ORDER as [string, ...string[]])).optional(),

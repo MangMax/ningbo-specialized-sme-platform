@@ -11,7 +11,7 @@
  * 客户端不依赖 Nuxt/Nitro 的运行时（只用标准 `fetch`，可注入）。
  *
  * ── 用凭证的方式（硬约束）──────────────────────────────────────────────
- * token 只由**运行时**传进来（服务端 `NUXT_API_TOKEN`；客户端调用方从自己的密钥存储取）。
+ * token 只由**运行时**传进来（调用方从自己的密钥存储取管理员签发的 REST API Key）。
  * 契约、日志、仓库里都**不出现** token 的值 —— 本文件只有 header 名与占位说明。
  *
  * ── 一个批次 = 一次原子写入 ────────────────────────────────────────────
@@ -637,7 +637,7 @@ export class RosterImportApiError extends Error {
 export interface RosterImportClientOptions {
   /** app 基址，如 `http://127.0.0.1:3470`（不带尾斜杠）。 */
   baseUrl: string
-  /** `NUXT_API_TOKEN` 的值。**只从运行时密钥存储取**，不写进仓库/日志。 */
+  /** 具有业务写权限的管理员 REST API Key。**只从运行时密钥存储取**，不写进仓库/日志。 */
   token: string
   /** 注入 fetch（测试/自建代理用）；默认全局 `fetch`。 */
   fetch?: typeof fetch

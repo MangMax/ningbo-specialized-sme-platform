@@ -1,4 +1,5 @@
-import { defineEventHandler } from 'h3'
+import { createError, defineEventHandler } from 'h3'
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
 import { subscribeTaskCenterEvents } from '../../utils/task-center-events'
 
 defineRouteMeta({
@@ -11,7 +12,10 @@ defineRouteMeta({
   },
 })
 
-export default defineEventHandler(() => {
+export default defineEventHandler((event) => {
+  if (!getEventAuthPrincipal(event)) {
+    throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
+  }
   const encoder = new TextEncoder()
   let cleanup: (() => void) | undefined
   const body = new ReadableStream<Uint8Array>({

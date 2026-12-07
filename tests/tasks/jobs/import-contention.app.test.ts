@@ -10,6 +10,7 @@ import { getJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { startJobs, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
 import type { RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
+import { registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 it('persists job completion while another connection waits to import and retains both results', async () => {
@@ -29,6 +30,7 @@ it('persists job completion while another connection waits to import and retains
     vi.stubEnv('NUXT_DB_READONLY', '0')
     pool = new pg.Pool({ connectionString: postgres.url })
     const db = usePostgresDirectoryDb()
+    await registerFixtureAdmin(pool, 'fixture-import-contention-token')
     expect(await runPostgresMixedImport('preflight', request, dir)).toMatchObject({ status: 'preflight' })
     blocker = await pool.connect()
     await blocker.query('BEGIN')
@@ -44,7 +46,11 @@ it('persists job completion while another connection waits to import and retains
       kind: 'synthetic-import-contention', status: 'ready', summary: 'Import contention',
       parse: params => ({ ok: true, params }), postgres: { async run() { return { result: { retained: true } } } },
     })
-    const id = (await startJobs(dir)!.runner.submit({ kind: 'synthetic-import-contention', params: {} })).id
+    const id = (await startJobs(dir)!.runner.submit({
+      kind: 'synthetic-import-contention',
+      params: {},
+      initiator: { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' },
+    })).id
     await expect.poll(async () => (await getJob(db, id))?.row.state).toBe('done')
     expect((await getJob(db, id))?.row).toMatchObject({
       state: 'done', result: { retained: true },

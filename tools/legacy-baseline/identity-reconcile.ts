@@ -335,23 +335,10 @@ export function reconcileLegacyIdentityAndLeadLists(input: IdentityReconcileInpu
     }
   }
 
-  // Detect duplicate USCCs and same-name-different-USCC groups within the source batch itself
   const sourceUsccCount = new Map<string, number>()
-  const sourceNameToUsccs = new Map<string, Set<string>>()
-  const sourceNameCount = new Map<string, number>()
-
   for (const row of input.sourceRows) {
     const uscc = row.rawCreditCode ? normalizeReviewedUscc(row.rawCreditCode) : null
-    const nameNorm = normalizeEnterpriseName(row.rawEnterpriseName)
     if (uscc) sourceUsccCount.set(uscc, (sourceUsccCount.get(uscc) ?? 0) + 1)
-    if (nameNorm) {
-      sourceNameCount.set(nameNorm, (sourceNameCount.get(nameNorm) ?? 0) + 1)
-      if (uscc) {
-        const set = sourceNameToUsccs.get(nameNorm) ?? new Set<string>()
-        set.add(uscc)
-        sourceNameToUsccs.set(nameNorm, set)
-      }
-    }
   }
 
   const linkedRows: IdentityReconcileRowResult[] = []
@@ -388,15 +375,10 @@ export function reconcileLegacyIdentityAndLeadLists(input: IdentityReconcileInpu
       usccVerdict = 'missing'
       const nameCandidates = [...(coreByName.get(nameNorm) ?? [])].sort((a, b) => a - b)
       candidateEnterpriseIds = nameCandidates
-      // Never auto-merge missing USCC rows by name!
       if (nameCandidates.length > 1) {
         reason = 'multiple_candidates'
-      } else if (nameCandidates.length === 1 || (nameNorm && (sourceNameCount.get(nameNorm) ?? 0) > 1)) {
-        reason = nameCandidates.length === 1 && canonicalUsccById.get(nameCandidates[0]!)
-          ? 'same_name_different_enterprise'
-          : 'missing_uscc'
-      } else {
-        reason = 'missing_uscc'
+      } else if (nameCandidates.length === 1 && canonicalUsccById.get(nameCandidates[0]!)) {
+        reason = 'same_name_different_enterprise'
       }
     } else {
       usccVerdict = usccFormatVerdict(uscc)

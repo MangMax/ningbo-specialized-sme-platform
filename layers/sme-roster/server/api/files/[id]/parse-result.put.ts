@@ -1,10 +1,11 @@
 import { parseRoute105 } from '../../../utils/parse-maintenance-route'
 defineRouteMeta({ openAPI: {
+  security: [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }],
   tags: ['Files'], summary: '#105 替换全部代理解析段',
-  description: '需要 NUXT_API_TOKEN。历史unknown结果兼容输出CAS写入;一旦结果bound,段替换缺inputRef即409要求重读预检,不能降回unknown。当前解析推荐POST parse-result/preflight→commit,新commit缺inputRef不降级。parts必填且全量替换;[]恢复evidence派生段。parseState省略置parsed。只写段/解析状态/审计,不写正式出处/OCR。版本/幂等冲突409,同键同载荷先恢复原回执。',
+  description: '使用同源管理员会话或具备 business:write 权限的 REST API 密钥。全量替换 parts。传入空数组可恢复由出处派生的分段。历史解析结果可用 expectedVersion 提交。已绑定输入的结果还须携带预检返回的 inputRef。省略 parseState 时置为 parsed。相同幂等键和请求可读回原回执，版本或输入冲突返回 409。',
   parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer', minimum: 1 } }],
   requestBody: { required: true, content: { 'application/json': { schema: {
-    type: 'object', additionalProperties: false, required: ['parts','expectedVersion','idempotencyKey','actor','reason'], properties: {
+    type: 'object', additionalProperties: false, required: ['parts','expectedVersion','idempotencyKey','reason'], properties: {
       parts: { type: 'array', maxItems: 1000, items: { type: 'object', additionalProperties: false, required: ['titleCode','eventKind'], properties: {
         declarationId: { type: 'string', format: 'uuid', description: '稳定声明身份;修改坐标时携带,不得引用别的文件或已撤回声明' },
         pageRanges: { type: 'array', maxItems: 1000, description: '1起物理页闭区间;省略保留,[]显式清空;非空必须verifyPhysicalPages预检后commit', items: { type: 'object', additionalProperties: false, required: ['start','end'], properties: { start: { type: 'integer', minimum: 1 }, end: { type: 'integer', minimum: 1 } } } },
@@ -13,9 +14,9 @@ defineRouteMeta({ openAPI: {
       } } },
       parseState: { type: 'string', enum: ['unparsed','parsed','failed'] }, expectedVersion: { type: 'string', description: '64位小写SHA-256版本' },
       inputRef: { $ref: '#/paths/~1api~1files~1{id}~1parse-result~1commit/post/requestBody/content/application~1json/schema/properties/inputRef' },
-      idempotencyKey: { type: 'string', description: '去空白后1–200字符' }, actor: { type: 'object', additionalProperties: false, required: ['type','id'], properties: { type: { type: 'string', enum: ['user','agent'] }, id: { type: 'string', description: '去空白后1–200字符' } } }, reason: { type: 'string', description: '去空白后1–2000字符' },
+      idempotencyKey: { type: 'string', description: '去空白后1–200字符' }, actor: { type: 'object', description: '可省略。服务器根据当前会话或密钥记录操作人。', additionalProperties: false, required: ['type','id'], properties: { type: { type: 'string', enum: ['user','agent'] }, id: { type: 'string', description: '去空白后1–200字符' } } }, reason: { type: 'string', description: '去空白后1–2000字符' },
     },
   } } } },
-  responses: { 200: { description: '{receiptId,replayed,state}; state 与 GET 一致。' }, 400: { description: '重复段/非法或未知字段整批拒绝' }, 401: { description: '需鉴权' }, 404: { description: '文件不存在' }, 409: { description: '版本/幂等/已移出冲突' } },
+  responses: { 200: { description: '{receiptId,replayed,state}; state 与 GET 一致。' }, 400: { description: '重复段/非法或未知字段整批拒绝' }, 401: { description: '会话或密钥缺失、过期或已撤销' }, 403: { description: '写权限不足或会话未通过同源校验' }, 404: { description: '文件不存在' }, 409: { description: '版本/幂等/已移出冲突' } },
 } })
 export default parseRoute105('replace')

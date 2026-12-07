@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import * as h3 from 'h3'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
 import { clearJobSpecs, registerJob } from '../../../layers/core/server/utils/job-spec-registry'
 import { stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import type { PostgresJobSpec } from '../../../layers/core/server/utils/job-runner-postgres'
@@ -40,7 +42,7 @@ beforeEach(async () => {
     .get('/api/jobs/:id', detail).delete('/api/jobs/:id', cancel)
     .get('/api/job-artifacts/:id', artifact).get('/api/task-center', tasks)
     .get('/api/task-center/:id', task).post('/api/task-center/:id/cancel', taskCancel)
-  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(router)))
+  server = createServer(h3.toNodeListener(h3.createApp({ debug: false }).use(await fixtureRestAuth('synthetic-a9bc-key')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })
@@ -49,7 +51,7 @@ afterEach(async () => {
   await stopJobs()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
   clearJobSpecs()
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
@@ -85,20 +87,20 @@ it('composes fresh export artifact availability with full redaction while summar
   } }))
   const id = await submit()
   await vi.waitFor(async () => {
-    const state = await (await fetch(base + '/api/jobs/' + id + '?view=summary')).json()
+    const state = await (await fetch(base + '/api/jobs/' + id + '?view=summary', { headers })).json()
     expect(state.state).toBe('done')
   })
-  const response = await fetch(base + '/api/jobs/' + id)
+  const response = await fetch(base + '/api/jobs/' + id, { headers })
   expect(response.status).toBe(200)
   const full = await response.json()
   expect(full).toMatchObject({ id, state: 'done', percent: 100,
     params: { privateToken: '[REDACTED]' }, result: { token: '[REDACTED]', hostPath: '[REDACTED]',
       reference: 'synthetic/ordered-result.json', rows: [{ id: 2 }, { id: 1 }], artifact: { availability: 'missing' } } })
-  expect((await (await fetch(base + '/api/jobs?kind=current-roster-export')).json()).rows).toEqual([full])
-  expect(await (await fetch(base + '/api/jobs/' + id + '?view=full')).json()).toEqual(full)
+  expect((await (await fetch(base + '/api/jobs?kind=current-roster-export', { headers })).json()).rows).toEqual([full])
+  expect(await (await fetch(base + '/api/jobs/' + id + '?view=full', { headers })).json()).toEqual(full)
   const observed = observeJobSelects()
   try {
-    const summary = await (await fetch(base + '/api/jobs/' + id + '?view=summary')).json()
+    const summary = await (await fetch(base + '/api/jobs/' + id + '?view=summary', { headers })).json()
     expect(summary).toMatchObject({ id, percent: 100, resultSummary: { available: true }, detailUrl: '/api/jobs/' + id })
     expect(summary).not.toHaveProperty('params'); expect(summary).not.toHaveProperty('result')
     const sql = observed.queries.map(row => row.sql).join('\n')
@@ -121,28 +123,28 @@ it('retains unknown export progress in generic summary and task-center without b
     return { result: { phase: 'complete' }, cancelled: await ctx.cancelled() }
   })
   const id = await submit(); await running
-  const full = await (await fetch(base + '/api/jobs/' + id)).json()
+  const full = await (await fetch(base + '/api/jobs/' + id, { headers })).json()
   expect(full.percent).toBeNull()
   const observed = observeJobSelects()
   try {
     for (const path of ['/api/jobs/' + id + '?view=summary', '/api/jobs?kind=current-roster-export&view=summary']) {
-      const response = await fetch(base + path); expect(response.status).toBe(200)
+      const response = await fetch(base + path, { headers }); expect(response.status).toBe(200)
       const body = await response.json(), summary = body.rows?.[0] ?? body
       expect(summary).toMatchObject({ id, state: 'running', percent: null, resultSummary: { available: true } })
       expect(summary).not.toHaveProperty('params'); expect(summary).not.toHaveProperty('result')
     }
     // Check the driver response as well as the public summary. The server
     // transfers a bounded phase discriminator even for very large old inputs.
-    expect(observed.queries).toHaveLength(3)
-    expect(Math.max(...observed.queries.map(row => row.bytes))).toBeLessThan(2048)
+    const jobQueries = observed.queries.filter(row => row.sql.includes('"job"'))
+    expect(jobQueries).toHaveLength(3)
+    expect(Math.max(...jobQueries.map(row => row.bytes))).toBeLessThan(2048)
   } finally { observed.close() }
   for (const path of ['/api/task-center?view=summary', '/api/task-center/' + id + '?view=summary']) {
-    const read = await fetch(base + path); expect(read.headers.get('cache-control')).toBe('no-store')
+    expect((await fetch(base + path)).status).toBe(401)
+    const read = await fetch(base + path, { headers }); expect(read.status).toBe(200); expect(read.headers.get('cache-control')).toBe('no-store')
     const body = await read.json(), task = body.rows?.[0] ?? body
-    expect(task).toMatchObject({ id, progress: { total: null }, capabilities: { cancel: false, retry: false } })
+    expect(task).toMatchObject({ id, progress: { total: null }, capabilities: { cancel: true, retry: false } })
     expect(JSON.stringify(body)).not.toMatch(/stored-secret|body-must-stay-out|privateToken/)
-    const authorized = await (await fetch(base + path, { headers })).json()
-    expect((authorized.rows?.[0] ?? authorized).capabilities.cancel).toBe(true)
   }
   expect((await fetch(base + '/api/task-center/' + id + '/cancel?view=summary', { method: 'POST' })).status).toBe(401)
   const accepted = await fetch(base + '/api/task-center/' + id + '/cancel?view=summary', { method: 'POST', headers })

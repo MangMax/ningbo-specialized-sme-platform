@@ -1,3 +1,4 @@
+import { setHeader } from 'h3'
 import { postgresJobReadProjector } from '../../utils/job-read-postgres'
 import { useJobsDb } from '../../utils/postgres-jobs'
 import { getJobDetail, getJobSummary } from '../../utils/job-store-postgres'
@@ -6,9 +7,6 @@ import { registerJobSpecs } from '../../../../../server/utils/job-specs'
 
 /**
  * 查一个任务。`GET /api/jobs/:id`
- *
- * 轮询用。只读,**不鉴权** —— 但 id 是 26 位 ULID(不是自增整数),
- * 所以「猜别人的任务 id」不是一条实际可走的路(见 `lib/job.ts` 的 `newJobId`)。
  *
  * 返回的 `progress` 是 `{done,total}` 加派生的 `percent`。full 保留完整结果，
  * 包括运行中检查点和失败/取消的部分结果；没有结果或错误时字段为 null。
@@ -19,8 +17,7 @@ defineRouteMeta({
   openAPI: {
     tags: ['任务'],
     summary: '查一个任务(轮询)',
-    description: '默认 full 返回完整参数、结果与错误（凭据与宿主路径脱敏）。view=summary 用于轻量轮询，不读取正文；' +
-      '按 detailUrl 无 view 获取完整结果。不需要 token；首次读取仍承担原有 runner 重启对账职责。',
+    description: '默认 full 返回完整参数、结果与错误（凭据与宿主路径脱敏）。view=summary 用于轻量轮询，不读取正文；按 detailUrl 无 view 获取完整结果。需要管理员会话或带 `jobs:read` 权限的 REST API 密钥；首次读取仍承担原有 runner 重启对账职责。',
     parameters: [{
       name: 'view', in: 'query', required: false,
       schema: { type: 'string', enum: ['full', 'summary'], default: 'full' },
@@ -74,6 +71,7 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'no-store')
   registerJobSpecs()
   const id = getRouterParam(event, 'id')
   // 形状先判:把「id 写错了」(400)与「查无此任务」(404)分开,

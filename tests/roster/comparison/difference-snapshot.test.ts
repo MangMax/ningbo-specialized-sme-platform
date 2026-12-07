@@ -1,3 +1,6 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
+import restAuth from '../../../layers/core/server/middleware/00-rest-auth'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -55,13 +58,14 @@ describe('PostgreSQL snapshot public handlers', () => {
     vi.stubGlobal('getRouterParam', getRouterParam)
     const post = (await import('../../../layers/sme-roster/server/api/roster/difference-snapshots/index.post')).default
     const get = (await import('../../../layers/sme-roster/server/api/roster/difference-snapshots/[id].get')).default
-    const router = createRouter().post('/snapshot', post).get('/snapshot/:id', get)
-    server = createServer(toNodeListener(createApp().use(router)))
+    const path = '/api/roster/difference-snapshots'
+    const router = createRouter().post(path, post).get(path + '/:id', get)
+    server = createServer(toNodeListener(createApp().use(restAuth).use(router)))
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    snapshotUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/snapshot'
+    snapshotUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port + path
   }, 30_000)
 
-  beforeEach(() => {
+  beforeEach(async () => {
     registerJob(differenceSnapshotSpec)
     // Clone the native template so each scenario owns its tasks and history.
     const database = 'snapshot_case_' + ++scenario
@@ -71,11 +75,13 @@ describe('PostgreSQL snapshot public handlers', () => {
     vi.stubEnv('NUXT_DB_READONLY', '0')
     vi.stubEnv('MIIT_COOKIE', 'fixture-cookie')
     db = usePostgresDirectoryDb()
+    await fixtureRestAuth('fixture-token')
   })
 
   afterEach(async () => {
     try { await stopJobs() }
     finally {
+      await closePostgresAuthDb()
       await closePostgresDirectoryDb()
       vi.unstubAllEnvs()
     }

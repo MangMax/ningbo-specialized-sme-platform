@@ -1,5 +1,5 @@
 import { fileListQuery } from '#core/server/utils/file-list-query'
-import { listPostgresFiles, usePostgresFileDb } from '#core/server/utils/file-store-postgres'
+import { listPostgresFiles, postgresFileWriteEnabled, usePostgresFileDb } from '#core/server/utils/file-store-postgres'
 import { rosterFileServerCategory } from '../../modules/sme-roster/files'
 import { rosterFileMembership } from '../../utils/roster-file-postgres'
 
@@ -16,13 +16,15 @@ defineRouteMeta({
       { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
       { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, default: 50, maximum: 200 } },
     ],
-    responses: { 200: { description: '已纳入名录模块且未移出的文件，含名单分类、内容分段及业务引用。' } },
+    responses: { 200: { description: '已纳入名录模块且未移出的文件，含名单分类、内容分段、业务引用与 writeEnabled。' } },
   },
 })
 
-export default defineEventHandler(event => {
+export default defineEventHandler(async event => {
+  setHeader(event, 'cache-control', 'private, no-store')
   const query = getQuery(event)
   const filter = { ...query, includeRemoved: false, ...fileListQuery(query) }
   const postgres = usePostgresFileDb()
-  return listPostgresFiles(postgres, filter, { categories: [rosterFileServerCategory], membership: rosterFileMembership })
+  const result = await listPostgresFiles(postgres, filter, { categories: [rosterFileServerCategory], membership: rosterFileMembership })
+  return { ...result, writeEnabled: postgresFileWriteEnabled() }
 })

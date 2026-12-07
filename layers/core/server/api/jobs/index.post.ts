@@ -1,8 +1,9 @@
+import { getEventAuthPrincipal } from '../../utils/auth-principal'
+import { jobInitiatorFromAdmin } from '../../utils/job-contract'
 import { postgresJobHandler } from '../../utils/job-runner-postgres'
 import { requireJobsWritable, submitWritableJob } from '../../utils/postgres-jobs'
 import { requestLogContext } from '../../../lib/logging'
 import { normalizeJobParams } from '#core/lib/job'
-import { requireApiToken } from '../../utils/api-guard'
 import { getJobSpec, jobSpecs } from '../../utils/job-spec-registry'
 import { registerJobSpecs } from '../../../../../server/utils/job-specs'
 
@@ -11,8 +12,7 @@ defineRouteMeta({
     tags: ['任务'],
     summary: '提交异步任务',
     description:
-      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果；使用 PostgreSQL 任务库的客户端还可订阅 `GET /api/task-center/events` 的变更通知。' +
-      '需要 token:`Authorization: Bearer <NUXT_API_TOKEN>`(或 `X-API-Token`);未配 token 时本接口整体关闭。',
+      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果；使用 PostgreSQL 任务库的客户端还可订阅 `GET /api/task-center/events` 的变更通知。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
     // 引用下面 `$global` 里声明的安全方案 —— 不写这一行,`components.securitySchemes`
     // 就是个没人引用的摆设(spec 里声明了却谁也没用)。
     security: [{ bearerAuth: [] }],
@@ -53,7 +53,7 @@ defineRouteMeta({
         },
       },
       400: { description: '请求体不是对象 / 缺 kind / 未知 kind / params 不合法。' },
-      401: { description: '未带 token 或 token 不匹配。' },
+      401: { description: '管理员身份缺失或无效。' },
       501: { description: 'kind 已登记但尚未接入(消息里写明接在哪张票上)。' },
     },
     // `$global` 是 Nitro 的全局段(见 nitro 的 openapi 路由):在这里声明一次安全方案,
@@ -64,8 +64,11 @@ defineRouteMeta({
           bearerAuth: {
             type: 'http',
             scheme: 'bearer',
-            description: '`NUXT_API_TOKEN` 的值。写/任务类接口需要。',
+            description: '以 Authorization: Bearer 发送管理员签发的 REST API 密钥。可执行的操作取决于密钥权限。',
           },
+          apiKeyHeader: { type: 'apiKey', in: 'header', name: 'X-API-Key', description: '以请求头发送 REST API 密钥。' },
+          adminSession: { type: 'apiKey', in: 'cookie', name: '__Secure-better-auth.session_token', description: '生产或 HTTPS 环境的管理员会话 Cookie。' },
+          localAdminSession: { type: 'apiKey', in: 'cookie', name: 'better-auth.session_token', description: '本地 HTTP 开发环境的管理员会话 Cookie。' },
         },
       },
     },
@@ -73,7 +76,9 @@ defineRouteMeta({
 })
 
 export default defineEventHandler(async (event) => {
-  requireApiToken(event)
+  setHeader(event, 'cache-control', 'no-store')
+  const principal = getEventAuthPrincipal(event)
+  if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
   registerJobSpecs()
 
   const body = await readBody(event).catch(() => null)
@@ -109,11 +114,19 @@ export default defineEventHandler(async (event) => {
   const params = normalizeJobParams(raw.params)
   if (!params.ok) throw createError({ statusCode: 400, message: params.message })
 
+  if (
+    (typeof raw.clientRequestId === 'string' && raw.clientRequestId.trim().startsWith('schedule:'))
+    || (typeof params.params.clientRequestId === 'string' && params.params.clientRequestId.trim().startsWith('schedule:'))
+  ) {
+    throw createError({ statusCode: 400, message: 'clientRequestId 不能以 schedule: 开头' })
+  }
+
   const parsed = (handler.parse ?? spec.parse)(params.params)
   if (!parsed.ok) throw createError({ statusCode: 400, message: parsed.message })
 
   const input = {
     kind,
+    initiator: jobInitiatorFromAdmin(principal),
     logContext: requestLogContext(event),
     params: parsed.params,
   }

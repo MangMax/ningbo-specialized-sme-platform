@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closeApplicationLogging } from '../../../layers/core/lib/logging'
 import { execFileSync } from 'node:child_process'
 import { beforeAll, it, expect, vi } from 'vitest'
@@ -57,7 +59,7 @@ it('structured readback and reference reuse preserve all three sources across re
     router.get(`/api/platform/${source}`, list)
     router.get(`/api/platform/${source}/:recordId`, detail)
   }
-  const server = createServer(toNodeListener(createApp().use(router)))
+  const server = createServer(toNodeListener(createApp().use(await fixtureRestAuth('598-isolated-token')).use(router)))
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`
   const receipts: unknown[] = []
@@ -78,13 +80,13 @@ it('structured readback and reference reuse preserve all three sources across re
       ['business-processes', { businessYear: 2024, status: '待审核', declareKind: 'review', titleRaw: '2' }],
       ['recognized-directory', { titleRaw: '2', validityDateRaw: '原值日期', maintenanceBatch: '2024-2', maintenanceYear: null, district: null, awardNote: null }],
     ] as const) {
-      const response = await fetch(`${base}/api/platform/${source}`)
+      const response = await fetch(`${base}/api/platform/${source}`, { headers: { authorization: 'Bearer 598-isolated-token' } })
       expect(response.status).toBe(200)
       const list = await response.json()
       expect(list.total).toBe(1)
       expect(list.rows[0].matchedVersion).toMatchObject(expected)
       expect(list.rows[0].matchedVersion.ruleVersion).toBeTruthy()
-      const detail = await (await fetch(`${base}/api/platform/${source}/${list.rows[0].record.id}`)).json()
+      const detail = await (await fetch(`${base}/api/platform/${source}/${list.rows[0].record.id}`, { headers: { authorization: 'Bearer 598-isolated-token' } })).json()
       expect(detail.versions).toHaveLength(1)
       expect(detail.versions[0]).toMatchObject(expected)
     }
@@ -159,7 +161,7 @@ it('structured readback and reference reuse preserve all three sources across re
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()))
     await closeApplicationLogging()
-    await closePostgresDirectoryDb()
+    await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
     postgres.close()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()

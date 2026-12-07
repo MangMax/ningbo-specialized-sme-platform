@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { job } from '../../../db/postgresql/job-tables'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { newJobId } from '../../../layers/core/lib/job'
+import { scheduledJobInitiator } from '../../../layers/core/server/utils/job-contract'
 import { createPostgresJobRunner } from '../../../layers/core/server/utils/job-runner-postgres'
 import { getJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
@@ -56,7 +57,11 @@ async function seedExport({
 async function sweep(clientRequestId: string) {
   const runner = createPostgresJobRunner(db, dir)
   try {
-    const queued = await runner.submit({ kind: 'roster_export_cleanup', params: { clientRequestId } })
+    const queued = await runner.submit({
+      kind: 'roster_export_cleanup',
+      params: { clientRequestId },
+      initiator: scheduledJobInitiator('roster_export_cleanup'),
+    })
     await runner.wake()
     return (await getJob(db, queued.id))?.row
   } finally {

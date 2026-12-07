@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { inject, onMounted, onBeforeUnmount, shallowRef, useTemplateRef } from 'vue'
+import { computed, inject, onMounted, onBeforeUnmount, shallowRef, useTemplateRef } from 'vue'
 import { describeLoadError } from '#core/lib/preview'
+import { fetchPreviewSource } from './fetch-preview-source'
 import { createEmbedPdfLogger } from '#core/lib/client-logging/embedpdf'
 import { clientLibraryReporterKey, ignoreClientLibrarySignal, safeLibraryReporter } from '#core/lib/client-logging/library-reporter'
 import { EmbedPDF } from '@embedpdf/core/vue'
@@ -26,8 +27,11 @@ const reportLibrary = safeLibraryReporter(inject(clientLibraryReporterKey, ignor
 const logger = createEmbedPdfLogger(signal => { if (alive) reportLibrary(signal) })
 const registryConfig = { logger }
 const startup = new AbortController()
-const plugins = [
-  createPluginRegistration(DocumentManagerPluginPackage, { initialDocuments: [{ url: props.src, documentId: 'reader' }] }),
+const documentBuffer = shallowRef<ArrayBuffer>()
+const plugins = computed(() => [
+  createPluginRegistration(DocumentManagerPluginPackage, { initialDocuments: documentBuffer.value ? [
+    { buffer: documentBuffer.value, name: props.src.split('/').pop() || 'document.pdf', documentId: 'reader' },
+  ] : [] }),
   createPluginRegistration(ViewportPluginPackage),
   createPluginRegistration(ScrollPluginPackage, { defaultBufferSize: 2 }),
   createPluginRegistration(RenderPluginPackage),
@@ -36,18 +40,26 @@ const plugins = [
   createPluginRegistration(SelectionPluginPackage),
   createPluginRegistration(SearchPluginPackage),
   createPluginRegistration(ThumbnailPluginPackage, { width: 150, gap: 12, buffer: 3, labelHeight: 30, imagePadding: 2, paddingY: 12, scrollBehavior: 'instant' }),
-]
+])
 onMounted(async () => {
   try {
-    if (new URL(props.src, window.location.origin).origin === window.location.origin) {
-      const source = await fetch(props.src, { headers: { Range: 'bytes=0-0' }, signal: startup.signal, cache: 'no-store' })
-      if (!source.ok) {
-        const body = await source.json().catch(() => null)
-        if (alive) emit('error', describeLoadError(new Error(body?.data?.code ?? body?.message ?? String(source.status))))
-        return
-      }
+    const sameOrigin = new URL(props.src, window.location.origin).origin === window.location.origin
+    let source = await fetchPreviewSource(props.src, {
+      signal: startup.signal,
+      ...(sameOrigin && { headers: { Range: 'bytes=0-0' }, cache: 'no-store' }),
+    })
+    if (source.status === 206) {
       await source.body?.cancel()
+      if (!alive) return
+      source = await fetchPreviewSource(props.src, { signal: startup.signal })
     }
+    documentBuffer.value = await source.arrayBuffer()
+  } catch (error) {
+    if (alive) emit('error', describeLoadError(error))
+    return
+  }
+  if (!alive) return
+  try {
     const wasmUrl = new URL('/pdfium.wasm', window.location.origin).href
     // In 2.15.1 a rejected worker WASM initialization can leave document tasks pending.
     // Validate the same-origin asset before creating the worker. Its subsequent fetch

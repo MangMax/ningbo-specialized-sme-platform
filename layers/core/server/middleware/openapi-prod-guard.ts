@@ -27,6 +27,7 @@ import { shouldHideOpenApiPath } from '../utils/openapi-guard'
  *   (见 `.env.example` 里那条警告。)
  */
 export default defineEventHandler((event) => {
-  if (!shouldHideOpenApiPath(getRequestURL(event).pathname, { dev: import.meta.dev })) return
+  const pathname = getRequestURL(event).pathname
+  if (!shouldHideOpenApiPath(pathname, { dev: import.meta.dev }) && (import.meta.dev || pathname !== '/__better-auth-devtools')) return
   throw createError({ statusCode: 404, message: 'Not Found' })
 })

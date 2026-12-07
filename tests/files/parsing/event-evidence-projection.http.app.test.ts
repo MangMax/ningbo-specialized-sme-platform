@@ -1,3 +1,4 @@
+import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { createHash } from 'node:crypto'
@@ -26,12 +27,12 @@ let db: NodePgDatabase
 const bytes = minimalPdf({ pages: 3 })
 const sha256 = createHash('sha256').update(bytes).digest('hex')
 let service: { baseUrl: string; stop: () => Promise<void> }
-const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-api-token' }
-const read = async (path: string) => { const response = await fetch(service.baseUrl + path, { headers }); expect(response.status).toBe(200); return response.json() as Promise<any> }
-const post = (path: string, body: unknown) => fetch(service.baseUrl + path, { method: 'POST', headers, body: JSON.stringify(body) })
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+const read = async (path: string) => { const response = await fetch(service.baseUrl + path, { headers: session.headers }); expect(response.status).toBe(200); return response.json() as Promise<any> }
+const post = (path: string, body: unknown) => fetch(service.baseUrl + path, { method: 'POST', headers: session.headers, body: JSON.stringify(body) })
 async function successfulPost(path: string, body: unknown) { const response = await post(path, body); const result = await response.json(); expect({ status: response.status, body: result }).toMatchObject({ status: 200 }); return result as any }
 async function rpc(name: string, args: unknown) {
-  const response = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { ...headers, accept: 'application/json, text/event-stream', authorization: 'Bearer synthetic-mcp-token' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const response = await fetch(service.baseUrl + '/mcp', { method: 'POST', headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
   const raw = await response.text()
   const result = JSON.parse(raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw)
   expect(response.status).toBe(200)
@@ -87,12 +88,16 @@ async function evidenceRequest(key: string, evidenceId: number, coordinate: Reco
 beforeAll(async () => {
   runtime = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: runtime.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle<Record<string, never>>({ client: pool })
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   const child = spawnCompiledApp(port, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NUXT_BUILD_DIR: join(dir, 'build'), ...runtime.env, NUXT_DB_READONLY: '0', NUXT_API_TOKEN: 'synthetic-api-token', NUXT_MCP_TOKEN: 'synthetic-mcp-token', NUXT_FILES_DIR: filesDir, NUXT_INCOMING_DIR: join(dir, 'incoming') } })
   let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { output = (output + data).slice(-8000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(service.baseUrl + '/api/health', { timeoutMs: 60000, child }) } catch (error) { await service.stop(); throw new Error(String(error) + output) }
+  try {
+    await waitForHttp(service.baseUrl + '/api/health', { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+  } catch (error) { await service.stop(); throw new Error(String(error) + output) }
 }, 90000)
 afterAll(async () => {
   try {
@@ -228,7 +233,7 @@ describe('cross-ticket event evidence and parse derived projections', () => {
     if (destination) expect(await read(parsePath(destination.file.id))).toEqual(destinationParts)
     expect((await read(evidencePath(f.evidence.id) + '/audit')).total).toBe(0)
     expect((await read(eventPath(f.event.id) + '/audit')).total).toBe(0)
-    if (entry === 'evidence') expect((await fetch(service.baseUrl + corrections + 'batches/' + key, { headers })).status).toBe(404)
+    if (entry === 'evidence') expect((await fetch(service.baseUrl + corrections + 'batches/' + key, { headers: session.headers })).status).toBe(404)
     if (entry === 'event') expect((await successfulPost(prefix + 'preflight', request)).batchStatus).toBe('preflight')
     if (entry !== 'legacy') await successfulPost(prefix + 'commit', { request, planHash: plan.planHash })
     else {

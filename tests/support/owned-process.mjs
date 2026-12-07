@@ -1,8 +1,13 @@
 import { execFileSync, spawn, fork } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const CHILD_EXIT_GRACE_MS = 3_000
+const AUTH_SECRET_ENV_KEYS = ['NUXT_BETTER_AUTH_SECRET', 'BETTER_AUTH_SECRET', 'BETTER_AUTH_SECRETS', 'NUXT_APP_SECRET']
+// Process-scoped synthetic signing secret for production-build test harnesses
+// when neither the test nor its environment supplies an explicit secret.
+const SYNTHETIC_TEST_AUTH_SECRET = `test-only-${randomBytes(24).toString('hex')}`
 
 function childIsRunning(child) {
   return child && child.exitCode === null && child.signalCode === null
@@ -62,9 +67,9 @@ export async function reserveLoopbackPort(requestedPort = 0) {
 
 /**
  * @param {string} url
- * @param {{ timeoutMs?: number, child?: import('node:child_process').ChildProcess }} [options]
+ * @param {{ timeoutMs?: number, child?: import('node:child_process').ChildProcess, headers?: HeadersInit }} [options]
  */
-export async function waitForHttp(url, { timeoutMs = 60_000, child } = {}) {
+export async function waitForHttp(url, { timeoutMs = 60_000, child, headers } = {}) {
   const deadline = Date.now() + timeoutMs
   let lastError
   while (Date.now() < deadline) {
@@ -72,7 +77,7 @@ export async function waitForHttp(url, { timeoutMs = 60_000, child } = {}) {
       throw new Error(`Service child exited before ${url} became ready (exit=${child.exitCode}, signal=${child.signalCode})`)
     }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) })
+      const response = await fetch(url, { headers, signal: AbortSignal.timeout(2_000) })
       if (response.ok) {
         if (child && !childIsRunning(child)) {
           throw new Error(`Service child exited while confirming ${url}`)
@@ -122,10 +127,42 @@ export async function stopOwnedChild(child, graceMs = CHILD_EXIT_GRACE_MS) {
   ownedGroups.delete(child)
 }
 
+/**
+ * Provide a test-only synthetic Better Auth signing secret at the test process
+ * boundary when neither the caller nor baseEnv explicitly configures one.
+ * Explicit caller configuration (including `undefined` or `''` for negative
+ * startup tests) is always respected.
+ *
+ * @param {NodeJS.ProcessEnv} [baseEnv]
+ * @param {NodeJS.ProcessEnv} [explicitEnv]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function withTestAuthSecret(baseEnv = process.env, explicitEnv = {}) {
+  const hasExplicit = AUTH_SECRET_ENV_KEYS.some(key => Object.hasOwn(explicitEnv, key))
+  const hasBase = AUTH_SECRET_ENV_KEYS.some(key => Boolean(baseEnv[key]))
+  const merged = { ...baseEnv, ...explicitEnv }
+  if (!hasExplicit && !hasBase) {
+    merged.NUXT_BETTER_AUTH_SECRET = SYNTHETIC_TEST_AUTH_SECRET
+  }
+  for (const key of AUTH_SECRET_ENV_KEYS) {
+    if (merged[key] === undefined) delete merged[key]
+  }
+  return merged
+}
+
 /** Start the build produced once by CI or `pnpm build`. */
 export function spawnCompiledApp(port, options = {}) {
+  const env = withTestAuthSecret(process.env, options.env)
   return spawnOwnedChild(process.execPath, ['.output/server/index.mjs'], {
     ...options,
-    env: { ...process.env, ...options.env, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), NITRO_HOST: '127.0.0.1', NITRO_PORT: String(port) },
+    env: {
+      NUXT_PUBLIC_SITE_URL: `http://127.0.0.1:${port}`,
+      ...env,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      NITRO_HOST: '127.0.0.1',
+      NITRO_PORT: String(port),
+    },
   })
 }

@@ -1,3 +1,4 @@
+import { fixtureKeyActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
@@ -44,20 +45,32 @@ async function seedEvidence(listNo: number) {
   }).returning()
   return row!
 }
+const readHeaders = { authorization: 'Bearer synthetic-api-token' }
 let service: { baseUrl: string; stop: () => Promise<void> }
 const api = (path: string) => `${service.baseUrl}/api/roster/${path}`
 const post = (path: string, body: unknown, authorized = true) => fetch(api(path), { method: 'POST', headers: { 'content-type': 'application/json', ...(authorized ? { authorization: 'Bearer synthetic-api-token' } : {}) }, body: JSON.stringify(body) })
 const json = (r: Response): Promise<any> => r.json()
-const read = (id: number) => fetch(api(`evidence/${id}`)).then(json)
+const read = (id: number) => fetch(api(`evidence/${id}`), { headers: readHeaders }).then(json)
 function request(key: string, row: any, page = 3) { return { idempotencyKey: key, actor: { type: 'agent', id: 'synthetic-reviewer' }, basis: '逐页核对原始公布附件及名单行', operations: [{ evidenceId: row.evidenceId, eventId: row.eventId, recordId: row.recordId, enterpriseId: row.enterpriseId, expectedVersion: row.version, coordinate: { sourceFile: 'notice.pdf', attachment: '附件1', listNo: row.coordinate.listNo, page } }] } }
-async function rpc(method: string, params?: Record<string, unknown>, authorized = true) {
-  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(authorized ? { authorization: 'Bearer synthetic-mcp-token' } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpKey: { id: string; key: string }
+let mcpReadonlyKey: { id: string; key: string }
+async function rpc(method: string, params?: Record<string, unknown>, auth: 'ingestion' | 'readonly' | 'session' | 'none' = 'ingestion') {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': '2025-06-18',
+    ...(auth === 'ingestion' ? { authorization: `Bearer ${mcpKey.key}` } : {}),
+    ...(auth === 'readonly' ? { authorization: `Bearer ${mcpReadonlyKey.key}` } : {}),
+    ...(auth === 'session' ? session.headers : {}),
+  }
+  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
   const raw = await response.text()
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))?.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload!) }
 }
-function listTools(authorized = true) {
-  return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
+function listTools(auth: 'ingestion' | 'readonly' | 'session' = 'ingestion') {
+  return listAllMcpTools(async params => (await rpc('tools/list', params, auth)).body.result)
 }
 
 const mcpValue = (r: any) => JSON.parse(r.body.result.content[0].text)
@@ -66,6 +79,7 @@ beforeAll(async () => {
   discovery = await readDevelopmentDiscovery()
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, 'synthetic-api-token')
   db = drizzle({ client: pool })
   file = await classifyPdf('notice.pdf', bytes, sha256)
   enterprise = (await db.insert(enterpriseTable).values({ name: '合成出处核对企业', nameNorm: '合成出处核对企业' }).returning())[0]!
@@ -78,7 +92,12 @@ beforeAll(async () => {
   let startupOutput = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { startupOutput = (startupOutput + data).slice(-8000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${startupOutput}`) }
+  try {
+    await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    mcpKey = await issueFixtureApiKey(service.baseUrl, 'mcp_ingestion', 'evidence-corr-mcp', session)
+    mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'evidence-corr-mcp-ro', session)
+  } catch (error) { await service.stop(); throw new Error(`${String(error)}\n${startupOutput}`) }
 }, 90000)
 afterAll(async () => {
   try { if (service) await service.stop() }
@@ -90,7 +109,7 @@ afterAll(async () => {
 
 describe("ticket exact evidence correction through HTTP and MCP", () => {
   it('preflights the exact evidence and event with old and new coordinates and file identity', async () => {
-    const response = await fetch(api(`evidence/${evidence.id}`))
+    const response = await fetch(api(`evidence/${evidence.id}`), { headers: readHeaders })
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toContain('application/json')
     const row = await json(response)
@@ -116,8 +135,8 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     expect(after).toMatchObject({ evidenceId: target.id, eventId: event.id, recordId: record.id, enterpriseId: enterprise.id, coordinate: { page: 3 } })
     expect(after.version).not.toBe(row.version)
     expect(after.sourceHref).toContain('page=3')
-    const audit = await json(await fetch(api('evidence/' + target.id + '/audit')))
-    expect(audit).toMatchObject({ total: 1, rows: [{ evidenceId: target.id, eventId: event.id, actor: req.actor, basis: req.basis, before: { coordinate: { page: 1 } }, after: { coordinate: { page: 3 } }, entryPoint: 'correction' }] })
+    const audit = await json(await fetch(api('evidence/' + target.id + '/audit'), { headers: readHeaders }))
+    expect(audit).toMatchObject({ total: 1, rows: [{ evidenceId: target.id, eventId: event.id, actor: fixtureKeyActor, basis: req.basis, before: { coordinate: { page: 1 } }, after: { coordinate: { page: 3 } }, entryPoint: 'correction' }] })
     expect(audit.rows[0].createdAt).toMatch(/^20/)
     expect(createHash('sha256').update(readFileSync(join(filesDir, 'notice.pdf'))).digest('hex')).toBe(sha256)
     const recovered = await fetch(api('evidence/corrections/batches/commit-audit'), { headers: { authorization: 'Bearer synthetic-api-token' } })
@@ -130,23 +149,32 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
 
   it('exposes equivalent authenticated correction tools and bounded audit over real MCP', async () => {
     const target = await seedEvidence(8)
-    const listed = await listTools(false)
+    expect((await rpc('tools/list', {}, 'none')).status).toBe(401)
+    const listed = await listTools('readonly')
     expect(listed.tools.map((t: any) => t.name)).toContain('get_roster_evidence')
     expect(listed.tools.map((t: any) => t.name)).not.toContain('commit_roster_evidence_corrections')
-    const row = mcpValue(await rpc('tools/call', { name: 'get_roster_evidence', arguments: { id: target.id } }, false))
+    const row = mcpValue(await rpc('tools/call', { name: 'get_roster_evidence', arguments: { id: target.id } }, 'readonly'))
     expect(row).toEqual(await read(target.id))
     const req = request('mcp-commit', row, 2)
-    expect((await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }, false)).status).toBe(401)
+    expect((await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }, 'none')).status).toBe(401)
+    expect((await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: req }, 'readonly')).status).toBe(403)
     const nestedExtra = { ...req, actor: { ...req.actor, unusedField: true } }
     const invalid = await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: nestedExtra })
     expect(invalid.body.error?.code).toBe(-32602)
-    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: { ...req, unusedField: true } }))
-    expect(plan).toEqual(await json(await post('evidence/corrections/preflight', req)))
-    const receipt = mcpValue(await rpc('tools/call', { name: 'commit_roster_evidence_corrections', arguments: { request: req, planHash: plan.planHash } }))
+    // Same principal (admin session) across MCP and REST produces identical preflight/planHash and replay; different principal conflicts (409).
+    const plan = mcpValue(await rpc('tools/call', { name: 'preflight_roster_evidence_corrections', arguments: { ...req, unusedField: true } }, 'session'))
+    const restSessionPreflight = await fetch(api('evidence/corrections/preflight'), { method: 'POST', headers: session.headers, body: JSON.stringify(req) })
+    expect(restSessionPreflight.status).toBe(200)
+    expect(plan).toEqual(await json(restSessionPreflight))
+    const receipt = mcpValue(await rpc('tools/call', { name: 'commit_roster_evidence_corrections', arguments: { request: req, planHash: plan.planHash } }, 'session'))
+    const restSessionReplay = await fetch(api('evidence/corrections/commit'), { method: 'POST', headers: session.headers, body: JSON.stringify({ request: req, planHash: plan.planHash }) })
+    expect(restSessionReplay.status).toBe(200)
+    expect(await json(restSessionReplay)).toEqual(receipt)
+    expect((await post('evidence/corrections/commit', { request: req, planHash: plan.planHash })).status).toBe(409)
     expect(mcpValue(await rpc('tools/call', { name: 'get_roster_evidence_correction_batch', arguments: { idempotencyKey: req.idempotencyKey } }))).toEqual(receipt)
-    const audit = mcpValue(await rpc('tools/call', { name: 'get_roster_evidence_audit', arguments: { id: target.id, pageSize: 1 } }, false))
+    const audit = mcpValue(await rpc('tools/call', { name: 'get_roster_evidence_audit', arguments: { id: target.id, pageSize: 1 } }, 'readonly'))
     expect(audit).toMatchObject({ total: 1, pageSize: 1, rows: [{ before: { coordinate: { page: 1 } }, after: { coordinate: { page: 2 } } }] })
-    expect(audit).toEqual(await json(await fetch(api('evidence/' + target.id + '/audit?pageSize=1'))))
+    expect(audit).toEqual(await json(await fetch(api('evidence/' + target.id + '/audit?pageSize=1'), { headers: readHeaders })))
   })
 
   it('keeps legacy partial application and records the same coordinate audit', async () => {
@@ -158,11 +186,11 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     expect(result.status).toBe(200)
     expect(await json(result)).toMatchObject({ status: 'applied', summary: { requested: 2, assigned: 1, written: 1, pending: 1 }, pending: [{ reason: 'entry_incomplete' }] })
     expect((await read(target.id)).coordinate.page).toBe(2)
-    const audit = await json(await fetch(api('evidence/' + target.id + '/audit')))
+    const audit = await json(await fetch(api('evidence/' + target.id + '/audit'), { headers: readHeaders }))
     expect(audit).toMatchObject({ total: 1, rows: [{ entryPoint: 'legacy_pages', basis: '旧入口已核对页图', before: { coordinate: { page: 1 } }, after: { coordinate: { page: 2 } } }] })
     const again = await post('evidence/pages', { entries: [{ sourceFile: 'notice.pdf', listNo: 9, page: 2, enterpriseId: enterprise.id }] })
     expect(await json(again)).toMatchObject({ summary: { written: 0, unchanged: 1 } })
-    expect((await json(await fetch(api('evidence/' + target.id + '/audit')))).total).toBe(1)
+    expect((await json(await fetch(api('evidence/' + target.id + '/audit'), { headers: readHeaders }))).total).toBe(1)
   })
 
   it('rejects bare locators mismatched owners and missing basis without changing evidence', async () => {
@@ -176,7 +204,7 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
       expect(await json(await post('evidence/corrections/preflight', bad))).toMatchObject({ error: { code: 'target_mismatch' } })
     }
     expect(await read(target.id)).toEqual(row)
-    expect((await fetch(api('evidence/999999'))).status).toBe(404)
+    expect((await fetch(api('evidence/999999'), { headers: readHeaders })).status).toBe(404)
   })
   it('validates PDF limits file identity and declared attachments and changes all coordinate fields', async () => {
     const target = await seedEvidence(11), row = await read(target.id)
@@ -201,7 +229,7 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     const href = new URL(after.sourceHref, service.baseUrl)
     expect(href.searchParams.get('file')).toBe('corrected.pdf')
     expect(href.searchParams.get('page')).toBe('2')
-    const source = await fetch(service.baseUrl + '/api/files/corrected.pdf')
+    const source = await fetch(service.baseUrl + '/api/files/corrected.pdf', { headers: readHeaders })
     expect(source.status).toBe(200)
     expect(createHash('sha256').update(Buffer.from(await source.arrayBuffer())).digest('hex')).toBe(nextHash)
     req.operations[0] = { ...req.operations[0]!, expectedVersion: after.version }
@@ -230,7 +258,7 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     const ap = await json(await post('evidence/corrections/preflight', a)), bp = await json(await post('evidence/corrections/preflight', b))
     const responses = await Promise.all([post('evidence/corrections/commit', { request: a, planHash: ap.planHash }), post('evidence/corrections/commit', { request: b, planHash: bp.planHash })])
     expect(responses.map(r => r.status).sort()).toEqual([200, 409])
-    expect((await json(await fetch(api('evidence/' + target.id + '/audit')))).total).toBe(1)
+    expect((await json(await fetch(api('evidence/' + target.id + '/audit'), { headers: readHeaders }))).total).toBe(1)
     const current = await read(target.id), req = request('external-stale', current, 1)
     const plan = await json(await post('evidence/corrections/preflight', req))
     await pool.query('UPDATE record_event SET decided_year = 2023 WHERE id = $1', [event.id])
@@ -257,7 +285,7 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     }
     expect(await read(a.id)).toEqual(ar)
     expect(await read(b.id)).toEqual(br)
-    for (const id of [a.id, b.id]) expect((await json(await fetch(api('evidence/' + id + '/audit')))).total).toBe(0)
+    for (const id of [a.id, b.id]) expect((await json(await fetch(api('evidence/' + id + '/audit'), { headers: readHeaders }))).total).toBe(0)
     expect((await fetch(api('evidence/corrections/batches/rollback-batch'), { headers: { authorization: 'Bearer synthetic-api-token' } })).status).toBe(404)
     expect((await post('evidence/corrections/commit', { request: req, planHash: plan.planHash })).status).toBe(200)
   })
@@ -275,7 +303,7 @@ describe("ticket exact evidence correction through HTTP and MCP", () => {
     expect(malformed.status).toBe(400)
     expect(malformed.headers.get('cache-control')).toBe('no-store')
     expect(await json(malformed)).toMatchObject({ error: { code: 'invalid_request' } })
-    expect((await fetch(api('evidence/' + evidence.id + '/audit?pageSize=201'))).status).toBe(400)
+    expect((await fetch(api('evidence/' + evidence.id + '/audit?pageSize=201'), { headers: readHeaders })).status).toBe(400)
     expect((await post('evidence/corrections/preflight', { ...request('over-limit', row), operations: Array.from({ length: 101 }, () => request('x', row).operations[0]) })).status).toBe(400)
   })
 

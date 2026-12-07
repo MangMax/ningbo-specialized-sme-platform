@@ -5,15 +5,18 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { storedFile, ocrResult } from '../../../db/postgresql/file-tables'
-import { fileDeclaration669, rosterFileClassification, storedFilePart } from '../../../db/postgresql/roster-file-tables'
+import { fileDeclaration669, fileParseAudit105, rosterFileClassification, storedFilePart } from '../../../db/postgresql/roster-file-tables'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
+import { fixtureSessionActor } from '../../support/admin-auth'
+import { fixtureRestSession } from '../../support/fixture-rest-auth'
 const root = mkdtempSync('/tmp/segments-668-')
 let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let db: ReturnType<typeof usePostgresDirectoryDb>
-let server: Server, base: string
+let server: Server, base: string, sessionCookie: string
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', defineEventHandler)
   vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-server-only', filesDir: root }))
@@ -21,14 +24,16 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', runtime.url)
   vi.stubEnv('NUXT_DB_READONLY', '0')
   db = usePostgresDirectoryDb()
+  const { middleware, cookie } = await fixtureRestSession('synthetic-segments-token')
+  sessionCookie = cookie
   const { browserFileSegmentsRoute } = await import('../../../layers/sme-roster/server/utils/browser-file-segments')
   const router = createRouter()
   for (const action of ['read', 'preflight', 'commit'] as const) {
-    const path = '/:id' + (action === 'read' ? '' : '/' + action)
+    const path = '/api/files/:id/segments' + (action === 'read' ? '' : '/' + action)
     if (action === 'read') router.get(path, browserFileSegmentsRoute(action))
     else router.post(path, browserFileSegmentsRoute(action))
   }
-  server = createServer(toNodeListener(createApp().use(router)))
+  server = createServer(toNodeListener(createApp().use(middleware).use(router)))
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const address = server.address()
   if (!address || typeof address === 'string') throw Error('No port')
@@ -36,12 +41,16 @@ beforeAll(async () => {
 })
 afterAll(async () => {
   if (server) await new Promise<void>(r => server.close(() => r()))
-  try { await closePostgresDirectoryDb(); runtime?.close() }
+  try { await closePostgresAuthDb(); await closePostgresDirectoryDb(); runtime?.close() }
   finally { rmSync(root, { recursive: true, force: true }) }
   vi.unstubAllGlobals(); vi.unstubAllEnvs()
 })
-async function http(id: number, action = '', body?: unknown, origin?: string) {
-  const r = await fetch(`${base}/${id}${action}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', origin: origin ?? base }, ...(body ? { body: JSON.stringify(body) } : {}) })
+async function http(id: number, action = '', body?: unknown, origin?: string, auth = true) {
+  const r = await fetch(`${base}/api/files/${id}/segments${action}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'content-type': 'application/json', ...(auth ? { cookie: sessionCookie } : {}), ...(body ? { origin: origin ?? base } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
   return { status: r.status, body: await r.json() }
 }
 async function fixture() {
@@ -74,6 +83,8 @@ it('saves explicit combinations through real HTTP, preserves parse state and rep
 it('rejects cross-origin, forged actors, stale versions, duplicates, illegal values and oversized collections atomically', async () => {
   const f = await fixture(), initial = (await http(f.id)).body
   const request = { expectedVersion: initial.state.version }
+  expect((await http(f.id, '', undefined, undefined, false)).status).toBe(401)
+  expect((await http(f.id, '/preflight', request, base, false)).status).toBe(401)
   expect((await http(f.id, '/preflight', request, 'https://other.example')).status).toBe(403)
   const plan = (await http(f.id, '/preflight', request)).body
   const part = { titleCode: 'specialized_sme', eventKind: 'award', year: 2022, batch: 1, rowCount: 1 }
@@ -83,6 +94,10 @@ it('rejects cross-origin, forged actors, stale versions, duplicates, illegal val
     expect((await http(f.id)).body.state).toEqual(initial.state)
   }
   expect((await http(f.id, '/commit', body)).status).toBe(200)
+  const { eq } = await import('drizzle-orm')
+  const audits = await db.select().from(fileParseAudit105).where(eq(fileParseAudit105.fileId, f.id))
+  expect(audits).toHaveLength(1)
+  expect(JSON.parse(audits[0]!.actor)).toEqual(fixtureSessionActor)
   expect((await http(f.id, '/preflight', request)).status).toBe(409)
   expect((await http(f.id, '/commit', { ...body, idempotencyKey: 'stale', parts: [] })).status).toBe(409)
   expect((await http(f.id, '/commit', { ...body, parts: [] })).status).toBe(409)

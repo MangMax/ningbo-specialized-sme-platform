@@ -3,7 +3,6 @@ import { record, recordEvent } from '../../../../db/postgresql/ledger-tables'
 import { evidenceCorrectionAudit, evidenceCorrectionBatch, eventCorrectionAudit } from '../../../../db/postgresql/official-evidence-tables'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { z } from 'zod'
-import { readApiToken, resolveApiAuth } from '../../../core/server/utils/api-auth'
 import { importPostgresReceiptRedactor } from './import-receipt-redaction'
 import { sanitizeEvidence } from './evidence-redaction'
 import { readPostgresExactEvidence, readPostgresOfficialEvent, readPostgresPublicOfficialEvidence } from './official-evidence-postgres'
@@ -21,18 +20,16 @@ type Input = {
   query?: Record<string, unknown>
   id?: unknown
   key?: unknown
-  headers?: Record<string, string | undefined>
 }
-type Context = { db: NodePgDatabase; apiToken?: string | null }
+type Context = { db: NodePgDatabase; authorized?: boolean }
 
 export async function handlePostgresOfficialEvidenceRead(input: Input, context: Context) {
   const event = input.kind === 'event'
   const query = input.query ?? {}
   const official = 'official' in query
   if (input.method !== 'GET') return failure(405, 'method_not_allowed', 'Method not allowed')
-  const authorized = resolveApiAuth({ given: readApiToken(input.headers), configured: context.apiToken }).writeAuthorized
-  if ((input.action === 'batch' || input.action === 'get' && official) && !authorized) {
-    return failure(401, 'unauthorized', event ? 'Configured API token required' : 'Configured token required')
+  if ((input.action === 'batch' || input.action === 'get' && official) && !context.authorized) {
+    return failure(401, 'unauthorized', 'Administrator authorization required')
   }
   try {
     if (input.action === 'batch') {
@@ -78,13 +75,13 @@ export async function handlePostgresOfficialEvidenceRead(input: Input, context: 
         const result = { rows: rows.map(row => ({
           ...row, evidence: JSON.parse(row.evidence), before: JSON.parse(row.before), after: JSON.parse(row.after),
         })), total, page, pageSize }
-        const redact = await importPostgresReceiptRedactor(tx, { additionalSecrets: [context.apiToken] })
+        const redact = await importPostgresReceiptRedactor(tx)
         return ok(sanitizeEvidence(result, redact.knownRedactors) as typeof result)
       }
       if (event) {
         const parsed = eventReadSchema.safeParse(officialReadQuery({ ...query, eventId: value }))
         if (Object.keys(query).length && (!parsed.success || !parsed.data.official)) return failure(400, 'invalid_request', 'Invalid bounded official event query')
-        const redact = await importPostgresReceiptRedactor(tx, { additionalSecrets: [context.apiToken] })
+        const redact = await importPostgresReceiptRedactor(tx)
         const result = sanitizeEvidence(await readPostgresOfficialEvent(tx, value), redact.knownRedactors) as object
         return ok(parsed.success && parsed.data.official
           ? { ...result, official: await readPostgresPublicOfficialEvidence(tx, input.kind, parsed.data) }
@@ -113,8 +110,7 @@ export async function dispatchPostgresOfficialEvidenceMcp(
     value !== undefined && key !== idKey && (action === 'get' || action === 'audit' && ['page', 'pageSize'].includes(key))))
   const output = await handlePostgresOfficialEvidenceRead({
     kind, action, method: 'GET', query, id: args[idKey], key: args.idempotencyKey,
-    headers: authorized ? { authorization: 'Bearer mcp-official-read' } : undefined,
-  }, { db, apiToken: 'mcp-official-read' })
+  }, { db, authorized })
   if (output.status !== 200) {
     const { error } = output.body as { error: { code: string; message: string } }
     throw Object.assign(new Error(args.official !== undefined ? JSON.stringify(output.body) : error.message),

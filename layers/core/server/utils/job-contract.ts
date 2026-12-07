@@ -2,12 +2,88 @@ import { sql, type SQL } from 'drizzle-orm'
 import { getTaskKind } from '../../lib/task-catalog'
 import { getAppModules } from '../../../../lib/app-modules'
 import { isTerminalJobState, progressPercent, type JobProgress, type JobState, type JobSummaryDto } from '../../lib/job'
+import type { AdminPrincipal } from './auth-contract'
 import type { job } from '../../../../db/postgresql/job-tables'
 import type { PostgresJobSpec } from './job-runner-postgres'
 
+export type JobInitiatedByType = 'admin' | 'service'
+export type JobAdminVia = 'session' | 'api_key'
+export type JobInitiatedVia = JobAdminVia | 'nitro_schedule'
+
+export type JobInitiator =
+  | { type: 'admin'; id: string; via: JobAdminVia }
+  | { type: 'service'; id: string; via: 'nitro_schedule' }
+
+export interface JobReopener {
+  id: string
+  via: JobAdminVia
+}
+
+export type JobExecutionPrincipal =
+  | {
+      type: 'job_worker'
+      id: string
+      via: 'job_runner'
+      initiatedBy: { type: 'admin'; id: string; via: JobAdminVia } | { type: 'unknown' }
+      reopenedBy?: { type: 'admin'; id: string; via: JobAdminVia }
+    }
+  | {
+      type: 'service'
+      id: string
+      via: 'nitro_schedule'
+    }
+
+export function jobInitiatorFromAdmin(principal: Pick<AdminPrincipal, 'id' | 'via'>): JobInitiator {
+  return { type: 'admin', id: principal.id, via: principal.via }
+}
+
+export function jobReopenerFromAdmin(principal: Pick<AdminPrincipal, 'id' | 'via'>): JobReopener {
+  return { id: principal.id, via: principal.via }
+}
+
+export function scheduledJobInitiator(kind: string): JobInitiator {
+  return { type: 'service', id: `scheduler:${kind}`, via: 'nitro_schedule' }
+}
+
+export function validateJobInitiator(kind: string, initiator: JobInitiator | undefined): JobInitiator {
+  if (!initiator || typeof initiator !== 'object') {
+    throw Object.assign(new Error('创建任务需要显式发起主体'), { statusCode: 401 })
+  }
+  if (initiator.type === 'admin') {
+    if (typeof initiator.id !== 'string' || !initiator.id.trim()) {
+      throw Object.assign(new Error('任务发起管理员标识无效'), { statusCode: 400 })
+    }
+    if (initiator.via !== 'session' && initiator.via !== 'api_key') {
+      throw Object.assign(new Error('任务发起渠道无效'), { statusCode: 400 })
+    }
+    return { type: 'admin', id: initiator.id.trim(), via: initiator.via }
+  }
+  if (initiator.type === 'service') {
+    if (initiator.via !== 'nitro_schedule' || initiator.id !== `scheduler:${kind}` || !kind.trim()) {
+      throw Object.assign(new Error('定时服务任务发起主体无效'), { statusCode: 400 })
+    }
+    return { type: 'service', id: initiator.id, via: 'nitro_schedule' }
+  }
+  throw Object.assign(new Error('未知的任务发起主体类型'), { statusCode: 400 })
+}
+
+export function validateJobReopener(reopenedBy: JobReopener | undefined): JobReopener {
+  if (!reopenedBy || typeof reopenedBy !== 'object') {
+    throw Object.assign(new Error('重开任务需要显式管理员主体'), { statusCode: 401 })
+  }
+  if (typeof reopenedBy.id !== 'string' || !reopenedBy.id.trim()) {
+    throw Object.assign(new Error('任务重试授权管理员标识无效'), { statusCode: 400 })
+  }
+  if (reopenedBy.via !== 'session' && reopenedBy.via !== 'api_key') {
+    throw Object.assign(new Error('任务重试授权渠道无效'), { statusCode: 400 })
+  }
+  return { id: reopenedBy.id.trim(), via: reopenedBy.via }
+}
+
 /** 任务行，解码持久化的 JSON 字段并排除执行器内部字段。 */
 export type JobRow = Pick<typeof job.$inferSelect,
-  'id' | 'kind' | 'state' | 'error' | 'createdAt' | 'startedAt' | 'finishedAt'
+  | 'id' | 'kind' | 'state' | 'error' | 'createdAt' | 'startedAt' | 'finishedAt'
+  | 'initiatedByType' | 'initiatedById' | 'initiatedVia' | 'lastReopenedById' | 'lastReopenedVia'
 > & {
   params: Record<string, unknown>
   progress: JobProgress
@@ -98,6 +174,11 @@ export interface JobDto {
   createdAt: string
   startedAt: string | null
   finishedAt: string | null
+  initiatedByType: string | null
+  initiatedById: string | null
+  initiatedVia: string | null
+  lastReopenedById: string | null
+  lastReopenedVia: string | null
 }
 
 function jobPercent(row: { state: JobState; progress: JobProgress }, phaseAvailable: number | boolean | null): number | null {
@@ -128,6 +209,11 @@ export function toJobDto(row: JobRow): JobDto {
     createdAt: row.createdAt,
     startedAt: row.startedAt ?? null,
     finishedAt: row.finishedAt ?? null,
+    initiatedByType: row.initiatedByType ?? null,
+    initiatedById: row.initiatedById ?? null,
+    initiatedVia: row.initiatedVia ?? null,
+    lastReopenedById: row.lastReopenedById ?? null,
+    lastReopenedVia: row.lastReopenedVia ?? null,
   }
 }
 

@@ -4,13 +4,8 @@ defineRouteMeta({
   openAPI: {
     tags: ['名录'],
     summary: '名录导入预检（只读，不写业务数据）',
-    description:
-      'pending_review（待审核）须显式提交 confirmed_reason + confirmed + follow_review；保留正式历史并跟进审核，区别于 needs_review。' +
-      '算「这次提交会发生什么」并落一条 `status=preflight` 的批次，**不改任何业务数据**。' +
-      '幂等键是 body 的 `idempotencyKey`：同键重复调用返回/刷新同一批次。' +
-      '需要 token：`Authorization: Bearer <NUXT_API_TOKEN>`（或 `X-API-Token`）；未配 token 时本接口整体关闭。' +
-      '载荷见 `lib/roster-import-client.ts`（含 §8.4 的 `merges` 归并项）。',
-    security: [{ bearerAuth: [] }],
+    description: '使用同源管理员会话或具备 business:write 权限的 REST API 密钥。pending_review（待审核）须显式提交 confirmed_reason + confirmed + follow_review；保留正式历史并跟进审核，区别于 needs_review。算「这次提交会发生什么」并落一条 `status=preflight` 的批次，**不改任何业务数据**。幂等键是 body 的 `idempotencyKey`：同键重复调用返回/刷新同一批次。载荷见 `lib/roster-import-client.ts`（含 §8.4 的 `merges` 归并项）。',
+    security: [{ adminSession: [] }, { localAdminSession: [] }, { bearerAuth: [] }, { apiKeyHeader: [] }],
     responses: {
       200: {
         description: '预检结果。',
@@ -46,7 +41,7 @@ defineRouteMeta({
         },
       },
       400: { description: '请求体不合法（缺幂等键 / 来源身份 / payload）。' },
-      401: { description: '未带 token、token 不匹配，或服务端未配置 `NUXT_API_TOKEN`。' },
+      401: { description: '会话或密钥缺失、过期或已撤销' }, 403: { description: '写权限不足或会话未通过同源校验' },
       409: { description: '幂等键属于其他请求或来源；历史投影预检后不能更换命令。' },
     },
   },

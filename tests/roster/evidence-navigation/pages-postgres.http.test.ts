@@ -7,6 +7,8 @@ import pg from 'pg'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { minimalPdf } from '../../support/minimal-pdf'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
@@ -47,17 +49,18 @@ beforeAll(async () => {
 
   vi.stubEnv('NUXT_POSTGRES_DIRECTORY_URL', url)
   vi.stubEnv('NUXT_DB_READONLY', '0')
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: token, filesDir: folder }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: folder }))
   const pages = (await import('../../../layers/sme-roster/server/api/roster/evidence/pages.post')).default
   const evidence = (await import('../../../layers/sme-roster/server/api/roster/evidence/[id].get')).default
   const audit = (await import('../../../layers/sme-roster/server/api/roster/evidence/[id]/audit.get')).default
-  request = toWebHandler(createApp().use(createRouter()
+  request = toWebHandler(createApp().use(await fixtureRestAuth(token)).use(createRouter()
     .post('/api/roster/evidence/pages', pages)
     .get('/api/roster/evidence/:id', evidence)
     .get('/api/roster/evidence/:id/audit', audit)))
 }, 60_000)
 
 afterAll(async () => {
+  await closePostgresAuthDb()
   await closePostgresDirectoryDb()
   postgres?.close()
   if (folder) rmSync(folder, { recursive: true, force: true })
@@ -66,7 +69,7 @@ afterAll(async () => {
 })
 
 async function get(path: string) {
-  const result = await request(new Request('http://localhost/api/roster/evidence/' + path))
+  const result = await request(new Request('http://localhost/api/roster/evidence/' + path, { headers: { authorization: 'Bearer ' + token } }))
   expect(result.status).toBe(200)
   return result.json()
 }

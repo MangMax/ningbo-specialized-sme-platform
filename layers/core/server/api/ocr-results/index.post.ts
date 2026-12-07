@@ -32,11 +32,6 @@ import { saveOcrImport } from '../../utils/ocr-page-lifecycle'
  * markdown 那两条没有原始响应,不传 —— `writeOcrResult` 在「本次没给」时保留上一次的值,
  * 所以通路 a(在线 API 花过钱的那份)的 `raw` 不会被一次重传抹掉。
  *
- * ── 为什么这一条是**写口却没有 token** ──────────────────────────────────
- * 与 `PATCH /api/files/:id`(分类回写)**同一档**:它们是**页面背后**的文件域写口
- * (票 10/12 的页面按钮就是调它们),不是给代理的接口。代理的写口在 MCP 那一侧
- * (`save_ocr_result`,票 18 已带鉴权)。三档分法(页面直调 / 代理走 MCP / 代理走
- * 任务面)在 `server/utils/api-auth.ts` 顶部写清了 —— 这里落在第一档。
  */
 defineRouteMeta({
   openAPI: {
@@ -45,7 +40,7 @@ defineRouteMeta({
     description:
       '把已在别处跑好的识别结果按页入库。页标记见 `lib/ocr-markdown.ts`' +
       '(`<!-- page: N -->` 规范形式,也接受 `## 第 N 页`)。`jsonl` 是 PaddleOCR 结果文件的' +
-      '全文,页号按**行序**对齐并与源 PDF 页数核对。同内容重传幂等。**不需要外网与凭证。**',
+      '全文,页号按**行序**对齐并与源 PDF 页数核对。同内容重传幂等。需要 files:write 权限，可离线导入。',
     requestBody: {
       required: true,
       content: {

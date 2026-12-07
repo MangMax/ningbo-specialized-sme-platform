@@ -1,3 +1,4 @@
+import { fixtureKeyActor, registerFixtureAdmin } from '../../support/admin-auth'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,6 +22,7 @@ async function seedEnterprise(name: string, usccNorm?: string) {
 const contextPath = '/api/roster/browser-context'
 const externalPath = '/api/roster/decision-lifecycle/commands'
 const apiToken = 'synthetic-browser-108-api'
+const headers = { 'content-type': 'application/json', authorization: `Bearer ${apiToken}` }
 let enabled: Server
 let children: ChildProcess[] = []
 
@@ -65,6 +67,7 @@ async function start(env: Record<string, string>): Promise<Server> {
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
   pool = new pg.Pool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  await registerFixtureAdmin(pool, apiToken)
   db = drizzle({ client: pool })
   enabled = await start({ NUXT_API_TOKEN: apiToken, })
 }, 120000)
@@ -80,7 +83,7 @@ afterAll(async () => {
 
 describe('decision access', () => {
   it('reports only the boolean capability with no store and no secret', async () => {
-    const response = await fetch(enabled.baseUrl + contextPath)
+    const response = await fetch(enabled.baseUrl + contextPath, { headers })
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
     const text = await response.text()
@@ -89,19 +92,20 @@ describe('decision access', () => {
     expect(text).not.toContain('actor')
   })
 
-  it('keeps the external HTTP/MCP identity contract unchanged', async () => {
+  it('records the authenticated REST operator and replays the same command without a client-supplied actor', async () => {
     const enterprise = await seedEnterprise('外部契约主体', 'BROWSER-108-F')
     const input = { ...replace(enterprise.id, 'external-identity-1', null), actor: { type: 'agent', id: 'synthetic-agent' }, ruleVersion: 'manual-rule-1' }
-    const external = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiToken}` }, body: JSON.stringify(input) })
+    const external = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers, body: JSON.stringify(input) })
     expect(external.status).toBe(200)
     const versionId = (await json(external)).versionId
-    expect(await json(await fetch(enabled.baseUrl + '/api/roster/decision-lifecycle/' + versionId))).toMatchObject({ actor: { type: 'agent', id: 'synthetic-agent' }, ruleVersion: 'manual-rule-1' })
+    expect(await json(await fetch(enabled.baseUrl + '/api/roster/decision-lifecycle/' + versionId, { headers }))).toMatchObject({ actor: fixtureKeyActor, ruleVersion: 'manual-rule-1' })
 
     const { actor: _actor, ...missingActor } = input
-    const noActor = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiToken}` }, body: JSON.stringify(missingActor) })
-    expect(noActor.status).toBe(400)
+    const noActor = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers, body: JSON.stringify(missingActor) })
+    expect(noActor.status).toBe(200)
+    expect((await json(noActor)).versionId).toBe(versionId)
     const { ruleVersion: _rule, ...missingRule } = input
-    const noRule = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${apiToken}` }, body: JSON.stringify(missingRule) })
+    const noRule = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers, body: JSON.stringify(missingRule) })
     expect(noRule.status).toBe(400)
     const mcpToken = await fetch(enabled.baseUrl + externalPath, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-browser-108-mcp' }, body: JSON.stringify({ ...input, idempotencyKey: 'external-mcp-token-108' }) })
     expect(mcpToken.status).toBe(401)
@@ -112,7 +116,7 @@ describe('decision access', () => {
   it('reports browser write capability without an API token and rejects unauthenticated decision commands', async () => {
     const server = await start({ NUXT_API_TOKEN: '' })
     try {
-      expect(await json(await fetch(server.baseUrl + contextPath))).toEqual({ writeEnabled: true })
+      expect(await json(await fetch(server.baseUrl + contextPath, { headers }))).toEqual({ writeEnabled: true })
       expect((await fetch(server.baseUrl + externalPath, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(401)
     } finally { await server.stop() }
   }, 120000)

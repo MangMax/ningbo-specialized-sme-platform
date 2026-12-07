@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 
 type TaskSignal = 'ready' | 'changed' | 'error'
 const subscribers = new Set<(event: TaskSignal) => void>()
@@ -42,7 +42,8 @@ export function useTaskSnapshot<T>(
   const data = shallowRef<T | null>(null)
   const sourceKey = ref('')
   const loading = ref(false)
-  const failed = ref(false)
+  const error = shallowRef<unknown>(null)
+  const failed = computed(() => error.value !== null)
   const retryIn = ref(0)
   let timer: ReturnType<typeof setTimeout> | undefined
   let controller: AbortController | undefined
@@ -104,13 +105,13 @@ export function useTaskSnapshot<T>(
       if (current !== generation) return
       data.value = { ...result }
       sourceKey.value = requested
-      failed.value = false
+      error.value = null
       failures = 0
       const deadline = nextExpiry?.(result) ?? Infinity
       if (deadline > started) expiry = deadline
-    } catch {
+    } catch (cause) {
       if (current !== generation) return
-      failed.value = true
+      error.value = cause
       failures++
     } finally {
       if (current === generation) {
@@ -124,8 +125,8 @@ export function useTaskSnapshot<T>(
 
   function hide() { active = false; void refresh() }
   function show() { active = true; void refresh() }
-  watch(key, () => { failures = 0; failed.value = false; void refresh() })
+  watch(key, () => { failures = 0; error.value = null; void refresh() })
   onMounted(() => { window.addEventListener('pagehide', hide); window.addEventListener('pageshow', show); show() })
   onBeforeUnmount(() => { hide(); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show) })
-  return { data, sourceKey, loading, failed, retryIn, refresh }
+  return { data, sourceKey, loading, failed, error, retryIn, refresh }
 }

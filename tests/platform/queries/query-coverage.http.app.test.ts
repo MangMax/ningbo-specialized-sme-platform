@@ -1,5 +1,3 @@
-import pg from 'pg'
-import { drizzle } from 'drizzle-orm/node-postgres'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { record } from '../../../db/postgresql/ledger-tables'
 import { differenceReason } from '../../../db/postgresql/roster-selection-tables'
@@ -14,41 +12,35 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
 const dir = mkdtempSync(join(tmpdir(), 'coverage109-'))
-const token = 'synthetic-http109'
-const app = nativeAppAdapter({ dir, token })
-let pool: pg.Pool | undefined
-let db: ReturnType<typeof drizzle<Record<string, never>>>
-let base: string
+const app = nativeAppAdapter({ dir, token: 'synthetic-http109' })
+let session: Awaited<ReturnType<typeof app.signInAdmin>>
 let sequence = 0
 type Company = Pick<typeof enterprise.$inferSelect, 'id' | 'name' | 'nameNorm' | 'usccNorm'>
 
 async function company(): Promise<Company> {
   const n = ++sequence
   const name = '合成覆盖' + n
-  const [e] = await db.insert(enterprise).values({ name, nameNorm: name, usccNorm: '913300000000' + String(n).padStart(6, '0') }).returning()
-  await db.insert(record).values({ enterpriseId: e!.id, source: 'jxj', titleCode: 'specialized_sme' })
+  const [e] = await app.db.insert(enterprise).values({ name, nameNorm: name, usccNorm: '913300000000' + String(n).padStart(6, '0') }).returning()
+  await app.db.insert(record).values({ enterpriseId: e!.id, source: 'jxj', titleCode: 'specialized_sme' })
   return e!
 }
 
 type Difference = Omit<typeof differenceReason.$inferInsert, 'createdAt'>
 async function retainedDifference(values: Difference) {
-  const [row] = await db.insert(differenceReason).values({ ...values, createdAt: values.recordedAt }).returning()
+  const [row] = await app.db.insert(differenceReason).values({ ...values, createdAt: values.recordedAt }).returning()
   return row!
 }
 
 beforeAll(async () => {
   await app.start()
-  base = app.url('')
-  pool = new pg.Pool({ connectionString: app.postgresUrl!, options: '-c search_path=business,public' })
-  db = drizzle(pool)
+  session = await app.signInAdmin()
 }, 90_000)
 afterAll(async () => {
-  await pool?.end()
   await app.close()
   rmSync(dir, { recursive: true, force: true })
 })
 it('returns a JSON 404 for retired historical original downloads', async () => {
-  const response = await fetch(base + '/api/platform/queries/1/evidence?field=rawResponse', {
+  const response = await fetch(app.url('/api/platform/queries/1/evidence?field=rawResponse'), {
     headers: { accept: 'application/json' },
   })
   expect(response.status).toBe(404)
@@ -57,12 +49,16 @@ it('returns a JSON 404 for retired historical original downloads', async () => {
 })
 
 async function get(url: string) {
-  const response = await fetch(base + url)
+  const response = await app.request(url)
   expect(response.status).toBe(200)
   return response.json()
 }
 async function mcp(name: string, args: Record<string, unknown>) {
-  const response = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+  const response = await app.request('/mcp', {
+    method: 'POST',
+    headers: { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  })
   expect(response.status).toBe(200)
   expect(response.headers.get('cache-control')).toContain('no-store')
   const raw = await response.text()
@@ -93,7 +89,7 @@ async function query(e: Company, changes: Partial<RosterImportPlatformQuery> = {
     if (input.collectionEvidence.source === 'queryBusList') delete input.collectionEvidence.dataRows
   }
   // Preserve retained query states that the current public import rejects.
-  const seeded = await seedPostgresPlatformQuery(db, input)
+  const seeded = await seedPostgresPlatformQuery(app.db, input)
   return { id: seeded.queryId, relationIds: seeded.relationIds }
 }
 it('complete exact-title coverage reports queried unjudged while preserving the legacy not queried field', async () => {
@@ -109,7 +105,7 @@ it('old missing-code explanation becomes premise invalid without changing its ID
   const e = await company()
   const reason = await retainedDifference({ ...scope(e), direction: 'missing_in_miit', status: 'not_queried', reasonNote: '缺代码无法查询', recordedAt: '2026-10-18T00:00:00Z' })
   const q = await query(e, { status: 'partial' }, { status: 'partial', completeness: 'partial', pages: [], unfinished: [{ source: 'businessList', rdjb: '2', page: 1 }] })
-  const response = await fetch(`${base}/api/roster/differences?q=${encodeURIComponent(e.name)}`)
+  const response = await app.request(`/api/roster/differences?q=${encodeURIComponent(e.name)}`)
   expect(response.headers.get('cache-control')).toContain('no-store')
   const result = await response.json()
   const row = result.rows[0]
@@ -156,7 +152,7 @@ it('coarse legacy success has unknown completeness but contradicts an old unquer
 
 async function command(e: Company, action: 'replace' | 'withdraw', expectedCurrentId: number | null, extra: Record<string, unknown> = {}, expectedStatus = 200) {
   const request = { ...scope(e), action, expectedCurrentId, idempotencyKey: `synthetic109-${++sequence}`, actor: { type: 'user', id: 'fixture109' }, basis: 'Synthetic public acceptance', ruleVersion: 'synthetic109-v1', effectiveAt: '2026-10-19T00:00:00Z', ...(action === 'replace' ? { decision: { status: 'confirmed_no_diff', measureCode: 'none', verificationStatus: 'confirmed' } } : {}), ...extra }
-  const response = await fetch(`${base}/api/roster/decision-lifecycle/commands`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-http109' }, body: JSON.stringify(request) })
+  const response = await app.request('/api/roster/decision-lifecycle/commands', { method: 'POST', body: JSON.stringify(request) })
   expect(response.status).toBe(expectedStatus)
   return { body: await response.json(), request }
 }
@@ -180,10 +176,10 @@ it('withdrawal retains the lifecycle version without reviving its old decision o
   const detail = await get(`/api/roster/enterprises/${e.id}`)
   expect(assessment(detail)).toMatchObject({ assessment: 'withdrawn', currentDecision: { versionId: withdrawn.body.versionId, current: null }, queryCoverage: { status: 'complete' }, explanationValidity: { status: 'not_applicable', explanationId: null } })
   expect(detail.differences[0]).toMatchObject({ status: 'not_queried', explanationId: withdrawn.body.versionId })
-  const replay = await fetch(`${base}/api/roster/decision-lifecycle/commands`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-http109' }, body: JSON.stringify(withdrawn.request) })
+  const replay = await app.request('/api/roster/decision-lifecycle/commands', { method: 'POST', body: JSON.stringify(withdrawn.request) })
   expect(replay.status).toBe(200); expect(await replay.json()).toEqual(withdrawn.body)
   expect(assessment(await mcp('get_enterprise_detail', { enterpriseId: e.id })).currentDecision).toEqual(assessment(detail).currentDecision)
-  const denied = await fetch(`${base}/api/roster/decision-lifecycle/commands`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(withdrawn.request) })
+  const denied = await fetch(app.url('/api/roster/decision-lifecycle/commands'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(withdrawn.request) })
   expect(denied.status).toBe(401)
 })
 it('latest retry updates both transports and repeated evidence leaves the original explanation untouched', async () => {

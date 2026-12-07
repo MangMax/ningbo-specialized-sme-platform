@@ -109,8 +109,8 @@ const industry = computed(() => industries.value?.find(item => item.code === dis
             :disabled="!details || !regions || !industries" @click="editDetails"
           >编辑资料</Button>
         </div>
-        <TableFailureState v-if="detailsError" class="mb-3" title="企业资料暂时无法加载" compact :pending="detailsLoading" @retry="retryDetails()" />
-        <TableFailureState v-if="industriesError" class="mb-3" title="行业字典暂时无法加载" compact @retry="retryIndustries()" />
+        <TableFailureState v-if="detailsError" class="mb-3" title="企业资料暂时无法加载" :error="detailsError" compact :pending="detailsLoading" @retry="retryDetails()" />
+        <TableFailureState v-if="industriesError" class="mb-3" title="行业字典暂时无法加载" :error="industriesError" compact @retry="retryIndustries()" />
 
         <dl class="border-border bg-card divide-border-secondary divide-y overflow-hidden rounded-lg border text-sm">
           <!-- 核心标识：统一社会信用代码置于独立浅底抬头，一眼可读 -->
@@ -178,7 +178,7 @@ const industry = computed(() => industries.value?.find(item => item.code === dis
             {{ totalSourceCount }}
           </span>
         </div>
-        <TableFailureState v-if="error" class="mt-3" title="来源暂时无法加载" :compact="Boolean(sources)" :pending="isLoading" @retry="refetch()" />
+        <TableFailureState v-if="error" class="mt-3" title="来源暂时无法加载" :error="error" :compact="Boolean(sources)" :pending="isLoading" @retry="refetch()" />
         <p v-if="isLoading && !sources" class="text-muted-foreground mt-3 text-sm" role="status">正在加载来源…</p>
         <p v-else-if="!error && sources?.length === 0" class="text-muted-foreground mt-3 text-sm">暂无来源记录</p>
         <div v-if="sourceGroups.length" class="space-y-4">

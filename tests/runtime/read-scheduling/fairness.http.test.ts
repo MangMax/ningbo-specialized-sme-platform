@@ -1,5 +1,7 @@
 import * as h3 from 'h3'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -10,6 +12,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { capturedTool } from '../../support/mcp-definition'
 vi.mock('../../../layers/core/server/utils/define-application-mcp-tool', () => import('../../support/mcp-definition'))
 const dir = mkdtempSync(join(tmpdir(), 'read-fairness-'))
+const token = 'synthetic-fairness'
+const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
 let pg: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined, server: Server | undefined, base: string
 beforeAll(async () => {
   pg = await postgresRuntimeFixture({ dir })
@@ -20,7 +24,7 @@ beforeAll(async () => {
   vi.stubGlobal('setHeader', setHeader)
   vi.stubGlobal('createError', createError)
   vi.stubGlobal('readBody', readBody)
-  vi.stubGlobal('useRuntimeConfig', () => ({ apiToken: 'synthetic-fairness', filesDir: dir }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir: dir }))
   const handler = (await import('../../../layers/sme-roster/server/api/roster/differences.get')).default
   const recognitions = (await import('../../../layers/sme-roster/server/api/roster/recognitions.get')).default
   const usccGet = (await import('../../../layers/sme-roster/server/api/roster/uscc-research.get')).default
@@ -28,7 +32,7 @@ beforeAll(async () => {
   const commit = (await import('../../../layers/sme-roster/server/api/roster/import/commit.post')).default
   const supplement = (await import('../../../layers/sme-roster/server/api/roster/import/intake/[id]/supplement.post')).default
   const imports = h3.createRouter().post('/api/roster/import/commit', commit).post('/api/roster/import/intake/:id/supplement', supplement)
-  const app = createApp().use('/api/roster/differences', handler)
+  const app = createApp().use(await fixtureRestAuth(token)).use('/api/roster/differences', handler)
     .use('/api/roster/recognitions', recognitions)
     .use('/api/roster/uscc-research', defineEventHandler(event => event.method === 'POST' ? usccPost(event) : usccGet(event))).use(imports)
   server = createServer(toNodeListener(app))
@@ -37,17 +41,17 @@ beforeAll(async () => {
 }, 30_000)
 afterAll(async () => {
   if (server) await new Promise<void>(r => server!.close(() => r()))
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   pg?.close()
   rmSync(dir, { recursive: true, force: true })
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
 it('retains literal public differences and sees an API commit on every read after its acknowledgement', async () => {
-  const read = async () => { const res = await fetch(base + '/api/roster/differences?pageSize=20'); expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toBe('no-store'); return res.json() }
+  const read = async () => { const res = await fetch(base + '/api/roster/differences?pageSize=20', { headers }); expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toBe('no-store'); return res.json() }
   expect(await read()).toMatchObject({ rows: [], total: 0 })
   const post = async (path: string, body: object) => {
-    const response = await fetch(base + path, { method: 'POST', headers: { authorization: 'Bearer synthetic-fairness', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const response = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) })
     const result = await response.json()
     expect(response.ok, JSON.stringify(result)).toBe(true)
     return result
@@ -65,14 +69,14 @@ it('retains literal public differences and sees an API commit on every read afte
   }
 })
 it('keeps original invalid-query status and message before scheduling', async () => {
-  const res = await fetch(base + '/api/roster/differences?title=invalid')
+  const res = await fetch(base + '/api/roster/differences?title=invalid', { headers })
   expect(res.status).toBe(400)
   expect(await res.json()).toMatchObject({ statusText: 'Unknown title; expected little_giant, specialized_sme, innovative_sme' })
 })
 
 it('keeps literal nonempty results and separate universes during mixed public reads', async () => {
   const read = async (path: string, body?: object) => {
-    const response = await fetch(base + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
+    const response = await fetch(base + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers })
     expect(response.status).toBe(200)
     return response.json()
   }
@@ -88,8 +92,6 @@ it('keeps literal nonempty results and separate universes during mixed public re
   expect(get).toMatchObject({ checklist: { counts: { total: 2 } }, plan: { counts: { targets: 2, filled: 0 }, ready: [] } })
   expect(post).toEqual(get)
   expect(mcp).toEqual({ rows: [], counts: {} })
-  // Raw verdict-file bodies take the unchanged inline path; no original object
-  // enters the FIFO. Their additive response and no-write semantics remain.
   const verdict = await read('/api/roster/uscc-research', { pageSize: 20, verdictFiles: [{ file: 'synthetic.json', value: { generatedAt: '2026-10-20T00:00:00Z', items: [] } }] })
   expect(verdict.checklist).toEqual(get.checklist)
   expect(verdict.verdicts).toMatchObject({ accepted: 0, foundClaims: 0, untouched: [], problems: [] })
@@ -98,11 +100,11 @@ it('keeps literal nonempty results and separate universes during mixed public re
 
 it('preserves each scheduled route validation and the import authentication boundary', async () => {
   for (const path of ['/api/roster/recognitions?title=invalid', '/api/roster/uscc-research?title=invalid']) {
-    const response = await fetch(base + path)
+    const response = await fetch(base + path, { headers })
     expect(response.status).toBe(400)
     expect((await response.json()).statusText).toBeTruthy()
   }
-  const response = await fetch(base + '/api/roster/uscc-research', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"claims":1}' })
+  const response = await fetch(base + '/api/roster/uscc-research', { method: 'POST', headers, body: '{"claims":1}' })
   expect(response.status).toBe(400)
   expect(await response.json()).toMatchObject({ message: 'claims 必须是数组' })
   const denied = await fetch(base + '/api/roster/import/commit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })

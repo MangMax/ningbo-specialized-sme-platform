@@ -7,7 +7,6 @@ import { handlePostgresPlatformSnapshotRequest } from '../../utils/platform-snap
  * 边界:这里读的是**采集时点现状**(`platform_export_batch`),与经信局公布的称号历史
  * (`record*`)**分开存储、分开查询** —— 平台快照永不改写公布历史(契约 §0)。
  *
- * 读接口**不鉴权**(与既有分法一致:读不鉴权,写/任务鉴权)。
  * 逻辑在 `layers/sme-roster/server/utils/platform-snapshots-http.ts`(不 import h3,可被真实 HTTP 回放测试驱动)。
  */
 defineRouteMeta({

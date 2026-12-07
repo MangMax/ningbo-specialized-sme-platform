@@ -31,7 +31,7 @@ export default defineApplicationMcpTool({
     '`q` 同时搜现名、已确认曾用名和统一社会信用代码（未确认的别名不参与）；`rosterState` 为 `current`（存在公布历史或缺少迁出正证据）',
     '或 `removed_platform_only`（仅由平台引入且已从最新快照消失，企业行与公布历史保留）。',
     '`firstYear` / `firstStatus` 按同一企业×称号筛首次认定；`firstYear` 与事件年份不同。',
-    '只读 tool，不需要 token。',
+    '需要 MCP business:read 权限。',
   ].join('\n'),
   inputSchema: z.object({
     q: z.string().optional().describe('名称 / 曾用名关键词'),

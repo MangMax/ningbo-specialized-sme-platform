@@ -1,5 +1,4 @@
 import { addEnterprise } from '../../../utils/enterprise-directory-postgres-write'
-import { requireApiToken } from '../../../utils/api-guard'
 import { enterpriseFieldsSchema } from '../../../utils/enterprise-contract'
 import { directoryInput, directoryResult, usePostgresDirectoryWriteDb } from '../../../utils/enterprise-directory-route'
 
@@ -14,7 +13,6 @@ defineRouteMeta({ openAPI: {
   responses: { 200: { description: '已登记的企业' }, 409: { description: '主体或字典校验失败' } },
 } })
 export default defineEventHandler(async event => {
-  requireApiToken(event)
   const fields = directoryInput(enterpriseFieldsSchema.required({ name: true }), await readBody(event))
   return directoryResult(() => {
     const db = usePostgresDirectoryWriteDb()

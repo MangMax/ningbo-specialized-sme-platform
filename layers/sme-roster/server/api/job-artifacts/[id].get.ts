@@ -1,10 +1,10 @@
 import { Readable } from 'node:stream'
 import { isJobId } from '../../../../core/lib/job'
-import { requireTaskCenterAccess } from '../../../../core/server/utils/task-center-access'
+import { getEventAuthPrincipal } from '../../../../core/server/utils/auth-principal'
 import { getJob, useJobsDb } from '../../../../core/server/public'
 import { artifactStream, currentArtifact, EXPORT_MIME, postgresExportDirectory } from '../../utils/current-export-artifact'
 import { appLog, requestLogContext } from '../../../../core/lib/logging'
-defineRouteMeta({openAPI:{tags:['当前名录导出'],summary:'下载后台导出产物',security:[{bearerAuth:[]}],description:'与提交同一API token边界。只接受受控产物ULID；不接受文件路径。保留7天，过期410，缺失404，任务历史保留。同源页面请求通过浏览器标记、Fetch Metadata 及 Origin/Referer 校验后可直接操作，POST 还需 JSON；其他请求仍需 API token。此检查不识别用户。',parameters:[{in:'path',name:'id',required:true,schema:{type:'string'}}],responses:{200:{description:'Excel字节',content:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':{schema:{type:'string',format:'binary'}}}},401:{description:'需要token'},404:{description:'无可用产物'},410:{description:'已过期，请重新导出'}}}})
+defineRouteMeta({openAPI:{tags:['当前名录导出'],summary:'下载后台导出产物',security:[{bearerAuth:[]}],description:'需要管理员会话或带 `jobs:read` 权限的 REST API 密钥。只接受受控产物ULID；不接受文件路径。保留7天，过期410，缺失404，任务历史保留。',parameters:[{in:'path',name:'id',required:true,schema:{type:'string'}}],responses:{200:{description:'Excel字节',content:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':{schema:{type:'string',format:'binary'}}}},401:{description:'需要管理员登录或有效 API 密钥'},404:{description:'无可用产物'},410:{description:'已过期，请重新导出'}}}})
 export default defineEventHandler(async event => {
   const logContext = requestLogContext(event)
   let taskId: string | undefined, completed = false
@@ -14,7 +14,7 @@ export default defineEventHandler(async event => {
     appLog({ module: 'sme-roster', source: 'export', operation: 'export.artifact.download', outcome, statusCode, level: outcome === 'failure' ? 'error' : outcome === 'success' ? 'info' : 'warn', errorCode, ...(taskId ? { taskId, resourceType: 'export_artifact', resourceId: taskId } : {}) }, logContext)
   }
   try {
-  requireTaskCenterAccess(event)
+  if (!getEventAuthPrincipal(event)) throw createError({statusCode:401,message:'需要管理员登录或有效 API 密钥'})
   const id = getRouterParam(event,'id')
   if (!isJobId(id)) throw createError({statusCode:400,message:'产物ID非法'})
   const postgres = useJobsDb()

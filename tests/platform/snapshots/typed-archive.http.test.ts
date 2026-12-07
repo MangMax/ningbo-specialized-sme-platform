@@ -1,3 +1,5 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { extendRosterImportOpenApi, type RosterImportOpenApiDocument } from '../../../layers/sme-roster/server/modules/sme-roster/roster-import-openapi'
 import { createServer } from 'node:http'
 
@@ -7,8 +9,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createApp, createRouter, toNodeListener, defineEventHandler, readBody, setHeader, setResponseStatus, getQuery, getHeader, getRouterParam, createError } from 'h3'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import type { McpTool } from '@nuxtjs/mcp-toolkit/server'
-import { fixtureMcpEndpoint } from '../../support/mcp-endpoint'
+import { createMcpHandler, type McpTool } from '@nuxtjs/mcp-toolkit/server'
+import { createRosterMcpHttpHandler } from '../../../server/mcp-http-handler'
+import { registerFixtureApiKey } from '../../support/admin-auth'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { eq, sql } from 'drizzle-orm'
@@ -25,6 +28,8 @@ import { recognizedResultToImport, platformResultToImport } from '../../../layer
 const dir = mkdtempSync(join(tmpdir(), 'issue327-typed-archive-'))
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 const nativeFetch = globalThis.fetch
+const mcpToken = 'synthetic-archive-ingestion'
+const readonlyToken = 'synthetic-archive-readonly'
 const token = 'synthetic-raw-archive-token'
 const batchInput = { source: 'queryBusList', name: '合成', rdjb: ['2'], pageSize: 1 }
 const input = { ...batchInput, rawDataVersion: 1 }
@@ -45,8 +50,8 @@ extendRosterImportOpenApi(importDiscovery)
 async function post(path: string, body: unknown) {
   return nativeFetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
 }
-async function call(name: string, args: Record<string, unknown>) {
-  const result = await client.callTool({ name, arguments: args })
+async function call(name: string, args: Record<string, unknown>, caller = client) {
+  const result = await caller.callTool({ name, arguments: args })
   expect(result.isError).not.toBe(true)
   if (result.structuredContent) expect(result.content).toContainEqual({ type: 'text', text: JSON.stringify(result.structuredContent) })
   return result.structuredContent ?? JSON.parse((result.content as any)[0].text)
@@ -69,8 +74,11 @@ beforeAll(async () => {
   }
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
   router.post('/api/platform/batches', createPlatformBatchRoute('submit'))
-  router.all('/mcp', fixtureMcpEndpoint(tools, token))
-  server = createServer(toNodeListener(createApp().use(router)))
+  router.all('/mcp', createRosterMcpHttpHandler({ server: createMcpHandler({ tools }) }))
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(token)).use(router)))
+  for (const [preset, key] of [['mcp_ingestion', mcpToken], ['mcp_readonly', readonlyToken]] as const) {
+    await registerFixtureApiKey(usePostgresDirectoryDb().$client, { id: preset, name: preset, token: key, preset })
+  }
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   vi.stubGlobal('fetch', async (url: any, init: any) => {
@@ -78,12 +86,12 @@ beforeAll(async () => {
     return nativeFetch(url, init)
   })
   client = new Client({ name: 'issue298-wire-client', version: '1' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${mcpToken}` } } }))
 }, 60_000)
 afterAll(async () => {
   await stopJobs(); await client?.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.restoreAllMocks()
   vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true })
@@ -295,14 +303,22 @@ it('public REST metadata and MCP discovery describe typed selection while preser
   }
   const anonymous = new Client({ name: 'issue327-anonymous', version: '1' })
   try {
-    await anonymous.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)))
-    const names = (await anonymous.listTools()).tools.map(t => t.name)
-    expect(names).toContain('preflight_roster_batch'); expect(names).not.toContain('save_roster_batch')
-    const plan = await anonymous.callTool({ name: 'preflight_roster_batch', arguments: body })
-    expect(plan.isError).not.toBe(true)
-    const value = plan.structuredContent ?? JSON.parse((plan.content as { text: string }[])[0]!.text)
-    expect(value).toMatchObject({ preflight: { conflicts: [] } })
+    await expect(anonymous.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)))).rejects.toMatchObject({ code: 401 })
   } finally { await anonymous.close() }
+  const reader = new Client({ name: 'archive-reader', version: '1' })
+  try {
+    await reader.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${readonlyToken}` } },
+    }))
+    const names = (await reader.listTools()).tools.map(tool => tool.name)
+    expect(names).toContain('list_platform_queries')
+    expect(names).not.toContain('preflight_roster_batch')
+    expect(names).not.toContain('save_roster_batch')
+    const history = await call('list_platform_queries', { pageSize: 1 }, reader)
+    expect(history.rows).toEqual(expect.any(Array))
+    await expect(reader.callTool({ name: 'save_roster_batch', arguments: body })).rejects.toMatchObject({ code: 403 })
+  } finally { await reader.close() }
+  expect(await call('preflight_roster_batch', body)).toMatchObject({ preflight: { conflicts: [] } })
   expect(await businessState()).toEqual(before)
 })
 
@@ -313,7 +329,7 @@ it('typed apply_list archive feeds the declaration projection without rewriting 
   expect(saved.status).toBe('committed')
   const stored = await readSaved(saved)
   expect(stored.row.relations[0]).toMatchObject({ relationKey: typedRow.id, nameRaw: typedRow.qymc, sourcePage: 1 })
-  const response = await nativeFetch(`${base}/api/platform/declarations?platformKey=SQ-DECL-TYPED`)
+  const response = await nativeFetch(`${base}/api/platform/declarations?platformKey=SQ-DECL-TYPED`, { headers: { authorization: `Bearer ${token}` } })
   const listed: any = await response.json()
   expect(response.status, JSON.stringify(listed)).toBe(200)
   expect(listed.rows).toHaveLength(1)

@@ -1,8 +1,11 @@
+import { fixtureRestAuth } from '../../support/fixture-rest-auth'
+import { signInFixtureAdmin } from '../../support/admin-auth'
+import { reserveLoopbackPort } from '../../support/owned-process.mjs'
+import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { execFileSync } from 'node:child_process'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -32,9 +35,10 @@ let raw: string
 let pageBodies: Map<number, string> | undefined
 function source(row: unknown, page = 1, total = 1) { return ` \n${JSON.stringify({ zrarData: { grid: { businessGrid: { pageSet: [row], page, pageSize: 1, maxCount: total, maxPage: total } } } })}\n` }
 let server: ReturnType<typeof createServer>, base: string, client: Client
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
 const tools: McpTool[] = []
 async function post(path: string, body: unknown) {
-  return nativeFetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
+  return nativeFetch(`${base}${path}`, { method: 'POST', headers: session.headers, body: JSON.stringify(body) })
 }
 async function call(name: string, args: Record<string, unknown>) {
   const result = await client.callTool({ name, arguments: args })
@@ -68,10 +72,14 @@ beforeAll(async () => {
   for (const action of ['preflight', 'commit'] as const) router.post(`/api/roster/import/${action}`, createRosterImportHandler(action))
   const { createPlatformBatchRoute } = await import('../../../layers/sme-roster/server/utils/platform-batch-route')
   router.post('/api/platform/batches', createPlatformBatchRoute('submit'))
+  router.post('/api/auth/sign-in/email', (await import('../../../server/auth-http')).default)
   router.all('/mcp', fixtureMcpEndpoint(tools, token))
-  server = createServer(toNodeListener(createApp().use(router)))
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const port = await reserveLoopbackPort()
+  base = `http://127.0.0.1:${port}`
+  vi.stubEnv('NUXT_PUBLIC_SITE_URL', base)
+  server = createServer(toNodeListener(createApp().use(await fixtureRestAuth(token)).use(router)))
+  await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve))
+  session = await signInFixtureAdmin(base)
   vi.stubGlobal('fetch', async (url: any, init: any) => {
     if (String(url).startsWith('https://zjtx.miit.gov.cn/')) return { ok: true, status: 200, text: async () => pageBodies?.get(Number(new URLSearchParams(init.body).get('pageNum'))) ?? raw }
     return nativeFetch(url, init)
@@ -82,7 +90,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await stopJobs(); await client?.close()
   if (server) await new Promise<void>(resolve => server.close(() => resolve()))
-  await closePostgresDirectoryDb()
+  await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
   postgres?.close()
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true })
 })
@@ -111,7 +119,7 @@ it.each([0, 1, 2])('real HTTP or MCP exposes raw envelope case %i live and reads
   expect(replay).toEqual(saved)
   expect(snapshotBusinessData().equals(beforeReplay), 'durable business data remains unchanged').toBe(true)
   const queryId = Number(saved.items.find((item: any) => item.kind === 'platform_query').ref.replace('query:', ''))
-  const history: any = index === 0 ? await (await nativeFetch(`${base}/api/platform/queries?queryId=${queryId}`)).json() : await call('list_platform_queries', { queryId })
+  const history: any = index === 0 ? await (await nativeFetch(`${base}/api/platform/queries?queryId=${queryId}`, { headers: { authorization: `Bearer ${token}` } })).json() : await call('list_platform_queries', { queryId })
   expect(history.rows).toHaveLength(1)
   const archived = history.rows[0]
   expect(archived.query).toMatchObject({ id: queryId, relationCount: 1 })
@@ -213,7 +221,7 @@ it('returns extracted history for a live result with a large original page', asy
   const saved: any = await (await post('/api/roster/import/commit', { idempotencyKey: 'large-read-envelope', sourceKind: 'alias_evidence', sourceIdentity: 'issue298-synthetic', payload: { platformQueries: [recognizedResultToImport(result)] } })).json()
   expect(saved.status).toBe('committed')
   const queryId = Number(saved.items.find((item: any) => item.kind === 'platform_query').ref.replace('query:', ''))
-  const response = await nativeFetch(`${base}/api/platform/queries?queryId=${queryId}`)
+  const response = await nativeFetch(`${base}/api/platform/queries?queryId=${queryId}`, { headers: { authorization: `Bearer ${token}` } })
   expect(response.status).toBe(200)
   const stored = await response.json()
   expect(stored).toMatchObject({ total: 1, rows: [{ query: { id: queryId }, relations: [{ relationKey: 'large-read', sourcePage: 1 }] }] })

@@ -25,6 +25,7 @@ SET LOCAL search_path TO business, public;
 \ir platform-batch-segments.sql
 \ir file-and-lead-list-schema.sql
 \ir file-audit-triggers.sql
+\ir auth-schema.sql
 
 SET LOCAL search_path TO business, pg_catalog;
 \ir roster-schema.sql

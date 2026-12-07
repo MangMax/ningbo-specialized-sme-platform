@@ -1,10 +1,10 @@
 # 无需读取平台凭据的操作示例
 
-`platform-scenarios.json` 提供单条查询、混合来源批量、会话过期、第二页失败、同代码多关系的合成输入。`investigate-platform.mjs` 只通过应用执行。批量提交/重试需要应用 API 任务令牌，与平台凭据无关。
+`platform-scenarios.json` 提供单条查询、混合来源批量、会话过期、第二页失败、同代码多关系的合成输入。`investigate-platform.mjs` 只通过应用执行。单查、批量提交与重试都要传入应用签发的 REST API 密钥。单查需要 `business:write` 权限。
 
 ```js
 import { querySingle, investigatePlatform, retryUnfinishedBatch } from './investigate-platform.mjs'
-const single = await querySingle({ baseUrl, query: scenarios.single })
+const single = await querySingle({ baseUrl, apiToken, query: scenarios.single })
 const batch = await investigatePlatform({ baseUrl, apiToken, queries: scenarios.batch })
 // 先检查每项的状态、分段、分页范围和未完成位置。
 // 服务端会话维护完成或临时故障恢复后：

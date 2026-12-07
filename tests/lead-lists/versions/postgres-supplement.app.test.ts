@@ -87,7 +87,7 @@ describe('PostgreSQL lead versions', () => {
     const sources = await (await app.request(`/api/core/enterprises/${id}/sources`)).json()
     expect(sources).toMatchObject([{ id: 71, fileId: 91, sha256: sourceSha, versionKey: '21' }])
     expect((await db.query('SELECT review_actor,review_basis FROM lead_list_row WHERE id=101')).rows).toEqual([
-      { review_actor: JSON.stringify(agent.actor), review_basis: agent.basis },
+      { review_actor: JSON.stringify({ type: 'agent', id: 'admin:fixture-admin-u1:key:fixture-admin-k1' }), review_basis: agent.basis },
     ])
     expect((await (await app.request('/api/roster/enterprises')).json()).rows).toEqual([])
   })
@@ -104,12 +104,10 @@ describe('PostgreSQL lead versions', () => {
       action: 'attach', rowId: 201, enterpriseId: target.id, expectedRevision: 1,
       fields: { name: '核对后现名', uscc },
     }
-    const browserHeaders = {
-      'content-type': 'application/json', 'sec-fetch-site': 'same-origin',
-      'x-lead-list-browser': '1', origin: new URL(app.url('/')).origin,
-    }
+    const session = await app.signInAdmin()
+    const browserHeaders = session.headers
     const body = { decisions: [decision] }
-    expect((await submit(12, body, { ...browserHeaders, 'sec-fetch-site': 'cross-site' })).status).toBe(401)
+    expect((await submit(12, body, { ...browserHeaders, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
     const stale = await submit(12, { decisions: [{ ...decision, expectedRevision: 2 }] }, browserHeaders)
     expect(stale.status).toBe(409)
     expect(await stale.json()).toMatchObject({ data: { code: 'enterprise_changed' } })
@@ -138,7 +136,7 @@ describe('PostgreSQL lead versions', () => {
     `, [target.id])).rows
     expect(audit).toEqual([expect.objectContaining({
       idempotency_key: 'lead-lists:201', name: '原资料现名', verification_status: 'confirmed', uscc,
-      actor: '{"type":"user","id":"lead-lists-page"}', basis: '线索名单页面补充',
+      actor: '{"type":"user","id":"admin:fixture-admin-u1"}', basis: '线索名单页面补充',
       before: JSON.stringify({ enterpriseId: target.id, name: '原资料现名', city: null, district: null, uscc: null }),
       after: JSON.stringify({ enterpriseId: target.id, name: '核对后现名', city: null, district: null, uscc }),
     })])
@@ -329,10 +327,8 @@ describe('PostgreSQL lead versions', () => {
 
   it('serializes concurrent edits to a PostgreSQL source dictionary', async () => {
     const path = '/api/core/dictionaries/list-sources'
-    const headers = {
-      'content-type': 'application/json', origin: app.url(''), 'sec-fetch-site': 'same-origin', 'x-dictionary-browser': '1',
-    }
-    const save = (body: object) => app.request(path, { method: 'POST', headers, body: JSON.stringify(body) })
+    const session = await app.signInAdmin()
+    const save = (body: object) => app.request(path, { method: 'POST', headers: session.headers, body: JSON.stringify(body) })
     const responses = await Promise.all([save({ name: '验收新渠道' }), save({ name: '验收新渠道' })])
     expect(responses.map(response => response.status).sort()).toEqual([200, 409])
     const created = await responses.find(response => response.ok)!.json()

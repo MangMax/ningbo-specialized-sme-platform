@@ -71,7 +71,7 @@ it('requires evidence before merging same-name subjects and preserves both annou
   const client = createRosterImportClient({ baseUrl: server!.baseUrl, token })
   const report = async (): Promise<DuplicateMergeReport> => {
     const query = new URLSearchParams({ batchKey: request.idempotencyKey })
-    const response = await fetch(server!.baseUrl + '/api/roster/import/duplicate-candidates?' + query)
+    const response = await server!.request('/api/roster/import/duplicate-candidates?' + query)
     expect(response.status, await response.clone().text()).toBe(200)
     return response.json()
   }

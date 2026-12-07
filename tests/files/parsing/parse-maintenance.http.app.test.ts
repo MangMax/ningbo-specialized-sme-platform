@@ -1,3 +1,4 @@
+import { fixtureSessionActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { assertEnterpriseDetailSnapshotEqual } from '../../roster/assertions/enterprise-detail-snapshot'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
@@ -22,6 +23,7 @@ let runtime: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let database: ReturnType<typeof postgresFixturePool> | undefined
 let db: ReturnType<typeof drizzle>
 const token = 'synthetic-105-token'
+const readHeaders = { authorization: 'Bearer ' + token }
 let service: { baseUrl: string; stop: () => Promise<void> }
 let serial = 0
 async function seedFile(relPath: string, ext: string, bytes: number, sha256: string) {
@@ -61,8 +63,10 @@ async function allowParseAudit() {
 const part = { titleCode: 'specialized_sme', eventKind: 'award', year: 2024, batch: 2, attachment: '附 件 1', rowCount: 3 }
 const actor = { type: 'agent', id: 'test-105' }
 const write = (version: string, key: string, fields: object) => ({ expectedVersion: version, idempotencyKey: key, actor, reason: '纠正解析声明', ...fields })
+let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
+let mcpReadonlyKey: { id: string; key: string }
 async function http(id: number | string, method = 'GET', body?: unknown, suffix = '', authorized = true) {
-  return fetch(`${service.baseUrl}/api/files/${id}/parse-result${suffix}`, { method, headers: { 'content-type': 'application/json', ...(authorized ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  return fetch(`${service.baseUrl}/api/files/${id}/parse-result${suffix}`, { method, headers: authorized ? session.headers : { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 }
 async function state(id: number) {
   const response = await http(id)
@@ -70,13 +74,18 @@ async function state(id: number) {
   expect(response.headers.get('cache-control')).toContain('no-store')
   return response.json()
 }
-async function rpc(method: string, params: unknown, authorized = true) {
-  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(authorized ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 105, method, params }) })
+async function rpc(method: string, params: unknown, authorized: boolean | 'readonly' = true) {
+  const headers: Record<string, string> = authorized === true
+    ? { ...session.headers, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }
+    : authorized === 'readonly'
+      ? { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', authorization: `Bearer ${mcpReadonlyKey.key}` }
+      : { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }
+  const response = await fetch(`${service.baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 105, method, params }) })
   const raw = await response.text()
   const payload = raw.startsWith('event:') ? raw.split('\n').find(line => line.startsWith('data: '))!.slice(6) : raw
   return { status: response.status, body: JSON.parse(payload) }
 }
-function listTools(authorized = true) {
+function listTools(authorized: boolean | 'readonly' = true) {
   return listAllMcpTools(async params => (await rpc('tools/list', params, authorized)).body.result)
 }
 
@@ -96,13 +105,17 @@ async function startService() {
   let output = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output = (output + chunk).slice(-8000) })
   service = { baseUrl: `http://127.0.0.1:${port}`, stop: () => stopOwnedChild(child) }
-  try { await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child }) }
-  catch (error) { await service.stop(); throw new Error(`${error}\n${output}`) }
+  try {
+    await waitForHttp(`${service.baseUrl}/api/health`, { timeoutMs: 60000, child })
+    session = await signInFixtureAdmin(service.baseUrl)
+    if (!mcpReadonlyKey) mcpReadonlyKey = await issueFixtureApiKey(service.baseUrl, 'mcp_readonly', 'parse-maint-mcp-ro', session)
+  } catch (error) { await service.stop(); throw new Error(`${error}\n${output}`) }
 }
 beforeAll(async () => {
   await readDevelopmentDiscovery()
   runtime = await postgresRuntimeFixture({ dir })
   database = postgresFixturePool({ connectionString: runtime.url })
+  await registerFixtureAdmin(database.pool, token)
   db = drizzle({ client: database.pool })
   await startService()
 }, 90000)
@@ -144,7 +157,7 @@ it('state-only PATCH preserves segments while empty replacement restores derived
   const fileBefore = await call('get_file', { fileId: f.id })
   const ocrBefore = await call('get_ocr_result', { fileId: f.id })
   const detailUrl = `${service.baseUrl}/api/roster/enterprises/${owner.id}`
-  const enterpriseBeforeResponse = await fetch(detailUrl)
+  const enterpriseBeforeResponse = await fetch(detailUrl, { headers: readHeaders })
   expect(enterpriseBeforeResponse.status).toBe(200)
   const enterpriseBefore = await enterpriseBeforeResponse.json()
   const before = await state(f.id)
@@ -172,7 +185,7 @@ it('state-only PATCH preserves segments while empty replacement restores derived
   expect(await call('get_ocr_result', { fileId: f.id })).toEqual(ocrBefore)
   // Qualification scope carries a per-read execution asOf and its digest; the
   // stored facts around it must be unchanged.
-  assertEnterpriseDetailSnapshotEqual(await (await fetch(detailUrl)).json(), enterpriseBefore)
+  assertEnterpriseDetailSnapshotEqual(await (await fetch(detailUrl, { headers: readHeaders })).json(), enterpriseBefore)
   const reverted = await call('save_parse_result', { fileId: f.id, ...write(cleared.state.version, 'unparsed-again', { parseState: 'unparsed' }) })
   expect(reverted.state.parts).toEqual(cleared.state.parts)
   expect(reverted.state.parseState).toBe('unparsed')
@@ -192,7 +205,7 @@ it('rejects duplicate normalized coordinates and illegal batches atomically thro
     { parts: [part, { ...part, rowCount: -1 }] },
     { parts: [part, { ...part, origin: 'derived' }] },
     { parts: null }, { parts: {} }, { parseState: null }, { parseState: 'verified' }, {},
-    { parts: [part], actor: { ...actor, extra: true } },
+    { parts: [part], unsupportedField: true },
     { parts: [part], expectedVersion: undefined },
     { parts: [part], idempotencyKey: '' },
   ]
@@ -298,7 +311,7 @@ it('pages audit summaries without snapshots and point-reads immutable receipts w
   const exactResponse = await http(f.id, 'GET', undefined, `/history?receiptId=${receipts[0]}`)
   expect(exactResponse.status).toBe(200)
   const exact = await exactResponse.json()
-  expect(exact).toMatchObject({ id: receipts[0], fileId: f.id, operation: 'replace', actor, reason: '纠正解析声明', before: snapshots[0], after: { parseState: 'parsed', parts: [{ rowCount: 0 }] } })
+  expect(exact).toMatchObject({ id: receipts[0], fileId: f.id, operation: 'replace', actor: fixtureSessionActor, reason: '纠正解析声明', before: snapshots[0], after: { parseState: 'parsed', parts: [{ rowCount: 0 }] } })
   expect(exact.after).toEqual(snapshots[1])
   expect(await call('get_file_parse_history', { fileId: f.id, receiptId: receipts[0] })).toEqual(exact)
   const other = await file()
@@ -317,7 +330,7 @@ it('enforces authentication stable IDs and removed-file writes while exposing di
   for (const id of ['1x', '0', '-1', '1e2']) expect((await http(id)).status).toBe(400)
   expect((await http(999999999)).status).toBe(404)
   expect((await http(999999999, 'PUT', write(before.version, 'missing-file', { parts: [] }))).status).toBe(404)
-  const removedResponse = await fetch(`${service.baseUrl}/api/files/${f.id}`, { method: 'DELETE' })
+  const removedResponse = await fetch(`${service.baseUrl}/api/files/${f.id}`, { method: 'DELETE', headers: readHeaders })
   expect(removedResponse.status).toBe(200)
   const removed = await state(f.id)
   expect(removed.removedAt).toBeTruthy()
@@ -329,7 +342,8 @@ it('enforces authentication stable IDs and removed-file writes while exposing di
   for (const name of ['get_file_parse_result', 'get_file_parse_history']) expect(tools.find((t: any) => t.name === name)).toMatchObject({ annotations: { readOnlyHint: true } })
   const saveTool = tools.find((t: any) => t.name === 'save_parse_result')
   for (const field of ['expectedVersion','idempotencyKey','actor','reason']) expect(saveTool.inputSchema.properties).toHaveProperty(field)
-  const anonymous = (await listTools(false)).tools
+  expect((await rpc('tools/list', {}, false)).status).toBe(401)
+  const anonymous = (await listTools('readonly')).tools
   expect(anonymous.some((t: any) => t.name === 'save_parse_result')).toBe(false)
   const specResponse = await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))
   expect(specResponse.status).toBe(200)
@@ -494,7 +508,7 @@ it('accepts exact baseline MCP payloads and returns the exact legacy envelope fo
   const history = await call('get_file_parse_history', { fileId: f.id })
   expect(history.rows).toHaveLength(4)
   for (const row of history.rows) {
-    expect(row.actor).toEqual({ type: 'agent', id: 'legacy-adapter:save_parse_result' })
+    expect(row.actor).toEqual(fixtureSessionActor)
     expect(row.reason).toBe('兼容旧 save_parse_result 盲写；客户端未提供版本、幂等键、操作者或确认依据')
     expect(row.idempotencyKey).toMatch(/^legacy-save-parse:/)
   }
@@ -666,7 +680,8 @@ it('exposes frozen contracts and cannot downgrade missing input while retaining 
   const commit = tools.find((t: any) => t.name === 'commit_file_parse_result')
   expect(commit.inputSchema.required).toEqual(expect.arrayContaining(['fileId','inputRef','parts','expectedVersion','idempotencyKey','actor','reason']))
   expect(tools.find((t: any) => t.name === 'preflight_file_parse_result').annotations.readOnlyHint).toBe(true)
-  const anonymous = (await listTools(false)).tools
+  expect((await rpc('tools/list', {}, false)).status).toBe(401)
+  const anonymous = (await listTools('readonly')).tools
   expect(anonymous.some((t: any) => ['preflight_file_parse_result','commit_file_parse_result'].includes(t.name))).toBe(false)
   const spec = await (await Promise.resolve(new Response(JSON.stringify(await readDevelopmentDiscovery())))).json()
   expect(spec.paths['/api/files/{id}/parse-result/commit'].post.requestBody.content['application/json'].schema.required).toContain('inputRef')

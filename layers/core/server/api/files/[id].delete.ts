@@ -2,8 +2,9 @@ import { usePostgresFileDb } from '../../utils/file-store-postgres'
 import { maintainPostgresFile } from '../../utils/file-maintenance-postgres'
 import { quarantinePostgresFile } from '../../utils/file-physical-postgres'
 import { appLog, requestLogContext } from '../../../lib/logging'
-import { requireApiToken } from '../../utils/api-guard'
-import { hasFileMaintenanceControls, splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
+import { formatTextAuditActor } from '../../utils/auth-contract'
+import { getEventAuthPrincipal, injectTextActor } from '../../utils/auth-principal'
+import { splitFileMaintenanceBody } from '../../utils/file-maintenance-shared'
 
 /**
  * 把一个文件移出库与索引。`DELETE /api/files/:id`
@@ -16,7 +17,7 @@ defineRouteMeta({
     tags: ['文件库'],
     summary: '把一个文件移出库',
     description:
-      '默认**软删除**(只打 `removed_at` 标,磁盘文件保留)。`deleteDisk=1` 将原字节移入可恢复隔离区；正式出处引用数大于0时拒绝。旧载荷保留原本地入口与 blind-write 语义。版本化软移出必须同时给 expectedRevision/idempotencyKey/actor/basis 并使用 API token；显式磁盘删除需要完整维护封套和 API token，返回 intent 和持久完成回执；diskDeleted=false，diskQuarantined=true。不永久擦除字节。',
+      '默认**软删除**(只打 `removed_at` 标,磁盘文件保留)。`deleteDisk=1` 将原字节移入可恢复隔离区；正式出处引用数大于0时拒绝。版本化移出需提供 expectedRevision、idempotencyKey 和 basis，操作人取自管理员主体；显式磁盘隔离需要完整维护封套，返回 intent 和持久完成回执；diskDeleted=false，diskQuarantined=true。不永久擦除字节。',
     parameters: [
       {
         name: 'deleteDisk',
@@ -38,16 +39,17 @@ defineRouteMeta({
       200: { description: '软移出返回 `{ removed, diskDeleted, referenceCount }`；显式隔离另带 diskQuarantined 与 intent，diskDeleted 始终 false。' },
       400: { description: 'id 非法 / 路径越界。' },
       404: { description: '文件不存在。' },
-      401: { description: '版本化写入需要 API token。' },
+      401: { description: '需要管理员认证。' },
       409: { description: '修订或幂等冲突；磁盘删除仍被正式出处引用。' },
     },
   },
 })
 
 export default defineEventHandler(async (event) => {
-  const body = (await readBody(event)) ?? {}
+  const rawBody = (await readBody(event)) ?? {}
   setHeader(event, 'cache-control', 'no-store')
-  if (hasFileMaintenanceControls(body)) requireApiToken(event)
+  const principal = getEventAuthPrincipal(event)
+  const auditActor = principal ? formatTextAuditActor(principal) : undefined
   const id = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(id) || id <= 0) {
     throw createError({ statusCode: 400, statusMessage: '文件 id 非法' })
@@ -61,15 +63,14 @@ export default defineEventHandler(async (event) => {
     const pg = usePostgresFileDb()
     const root = useRuntimeConfig().filesDir
     if (deleteDisk) {
-      const { options } = splitFileMaintenanceBody(body, 'remove')
-      requireApiToken(event)
+      const { options } = splitFileMaintenanceBody(injectTextActor(rawBody, principal), 'remove')
       const receipt = await quarantinePostgresFile(pg, root, id, options)
       appLog({ module: 'core', source: 'file', operation: 'file.disk.remove', outcome: 'success', fileId: id }, requestLogContext(event))
       return receipt
     }
     else {
-      const { options } = splitFileMaintenanceBody(body, 'remove')
-      const row = await maintainPostgresFile(pg, root, id, 'remove', {}, options)
+      const { options } = splitFileMaintenanceBody(rawBody, 'remove', auditActor)
+      const row = await maintainPostgresFile(pg, root, id, 'remove', {}, options, requestLogContext(event), { auditActor })
       result = { row, diskDeleted: false, referenceCount: row.referenceCount }
     }
   } catch (error) {

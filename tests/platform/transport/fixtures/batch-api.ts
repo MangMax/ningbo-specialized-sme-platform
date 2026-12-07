@@ -1,31 +1,28 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { handlePlatformBatchRequest } from '../../../../layers/sme-roster/server/utils/platform-batch-http'
-import { runPlatformLiveQuery } from '../../../../layers/sme-roster/server/utils/platform-live-query'
-import { platformQueryCapabilities } from '../../../../layers/sme-roster/lib/platform/live-query'
-/** Public HTTP fixture forwards the same core as Nitro. Unknown paths (including
- * credential endpoints) fail closed and are audited by workflow acceptance. */
-export async function startPlatformBatchApi(ctx: { apiToken: string; filesDir: string }) {
+import * as h3 from 'h3'
+import { vi } from 'vitest'
+import { fixtureRestAuth } from '../../../support/fixture-rest-auth'
+
+export async function startPlatformBatchApi(filesDir: string, token: string) {
+  for (const key of ['defineEventHandler', 'getRouterParam', 'getHeader', 'setHeader', 'readBody', 'setResponseStatus'] as const) {
+    vi.stubGlobal(key, h3[key])
+  }
+  vi.stubGlobal('useRuntimeConfig', () => ({ filesDir }))
+  const router = h3.createRouter()
+  const root = '/api/platform'
+  router.get(root + '/capabilities', (await import('../../../../layers/sme-roster/server/api/platform/capabilities.get')).default)
+  router.post(root + '/query', (await import('../../../../layers/sme-roster/server/api/platform/query.post')).default)
+  router.post(root + '/batches', (await import('../../../../layers/sme-roster/server/api/platform/batches/index.post')).default)
+  router.get(root + '/batches/:batchId', (await import('../../../../layers/sme-roster/server/api/platform/batches/[batchId].get')).default)
+  router.get(root + '/batches/:batchId/items/:itemId', (await import('../../../../layers/sme-roster/server/api/platform/batches/[batchId]/items/[itemId].get')).default)
+  router.post(root + '/batches/:batchId/retry', (await import('../../../../layers/sme-roster/server/api/platform/batches/[batchId]/retry.post')).default)
   const paths: string[] = []
-  const server = createServer(async (req, res) => {
-    const path = new URL(req.url!, 'http://localhost').pathname
-    paths.push(path)
-    try {
-      const chunks = []; for await (const chunk of req) chunks.push(chunk)
-      const raw = Buffer.concat(chunks).toString('utf8')
-      const body = raw ? JSON.parse(raw) : undefined
-      let out: { status: number; headers: Record<string, string>; body: unknown }
-      if (path === '/api/platform/capabilities') out = { status: 200, headers: { 'cache-control': 'no-store' }, body: platformQueryCapabilities }
-      else if (path === '/api/platform/query') out = { status: 200, headers: { 'cache-control': 'no-store' }, body: await runPlatformLiveQuery(body) }
-      else {
-        const match = path.match(/^\/api\/platform\/batches(?:\/([^/]+))?(?:\/(retry|items)(?:\/([^/]+))?)?$/)
-        if (!match) { res.writeHead(404); res.end(); return }
-        const action = !match[1] ? 'submit' : match[2] === 'retry' ? 'retry' : match[2] === 'items' ? 'item' : 'status'
-        out = await handlePlatformBatchRequest(action, { body, batchId: match[1], itemId: match[3], headers: { authorization: req.headers.authorization } }, ctx)
-      }
-      res.writeHead(out.status, { 'content-type': 'application/json', ...out.headers }); res.end(JSON.stringify(out.body))
-    } catch { res.writeHead(500); res.end('{}') }
+  const handler = h3.toNodeListener(h3.createApp().use(await fixtureRestAuth(token)).use(router))
+  const server = createServer((req, res) => {
+    paths.push(new URL(req.url!, 'http://localhost').pathname)
+    return handler(req, res)
   })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, paths, close: () => new Promise<void>(r => server.close(() => r())) }
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, paths, close: () => new Promise<void>(resolve => server.close(() => resolve())) }
 }

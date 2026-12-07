@@ -40,13 +40,33 @@ it('persists safe events and projects bounded summaries without raw error conten
 it('denies every log action without explicit capability and rejects unbounded clearing', async () => {
   const { dispatchLogAction } = await import('../../../layers/core/lib/logging/application')
   const { service } = fixture()
+  const adminSession = { type: 'admin', id: 'admin-u1', via: 'session' } as const
+  const logsReadKey = { type: 'admin', id: 'admin-u1', via: 'api_key', permissions: { surface: ['rest', 'mcp'], logs: ['read'] } } as const
+  const businessOnlyKey = { type: 'admin', id: 'admin-u1', via: 'api_key', permissions: { surface: ['rest'], business: ['read', 'write'] } } as const
   for (const action of ['list','detail','policy','setPolicy','clear'] as const) {
-    const denied = await dispatchLogAction(service, action, {}, false)
+    const denied = await dispatchLogAction(service, action, {}, { type: 'anonymous' }, { surface: 'rest' })
     expect(denied.status).toBe(401)
     expect(denied.body).toEqual({ error: { code: 'log_access_denied' } })
+    const forbiddenBusiness = await dispatchLogAction(service, action, {}, businessOnlyKey, { surface: 'rest' })
+    expect(forbiddenBusiness.status).toBe(403)
+    expect(forbiddenBusiness.body).toEqual({ error: { code: 'forbidden' } })
   }
-  expect((await dispatchLogAction(service, 'clear', { confirm: true }, true)).status).toBe(400)
-  expect((await dispatchLogAction(service, 'list', { limit: 101 }, true)).status).toBe(400)
+  expect((await dispatchLogAction(service, 'list', {}, logsReadKey, { surface: 'rest' })).status).toBe(200)
+  expect((await dispatchLogAction(service, 'list', {}, logsReadKey, { surface: 'mcp' })).status).toBe(200)
+  expect((await dispatchLogAction(service, 'clear', { from: '2000-01-01', to: '2100-01-01', confirm: true }, logsReadKey, { surface: 'rest' })).status).toBe(403)
+  expect((await dispatchLogAction(service, 'setPolicy', { retentionDays: 7, maxBytes: 1048576 }, logsReadKey, { surface: 'mcp' })).status).toBe(403)
+  expect((await dispatchLogAction(service, 'clear', { confirm: true }, adminSession, { surface: 'rest' })).status).toBe(400)
+  expect((await dispatchLogAction(service, 'list', { limit: 101 }, adminSession, { surface: 'rest' })).status).toBe(400)
+  expect((await dispatchLogAction(service, 'setPolicy', { retentionDays: 5, maxBytes: 1048576 }, adminSession, { surface: 'rest', requestId: 'req-log-policy-1' })).status).toBe(200)
+  await service.flush()
+  const policyAudit = (await service.list({ source: 'log', operation: 'logging.policy' })).rows[0]
+  expect(policyAudit).toMatchObject({
+    source: 'log',
+    operation: 'logging.policy',
+    outcome: 'success',
+    requestId: 'req-log-policy-1',
+    actor: { type: 'admin', id: 'admin-u1', via: 'session' },
+  })
 })
 
 it('keeps stable disjoint cursors across concurrent appends and survives close and restart', async () => {
@@ -92,6 +112,18 @@ it('persists policy changes and confirms only an explicit filtered clear range',
   expect((await next.list({ operation: 'clear.keep' })).rows).toHaveLength(1)
   expect((await next.list({ operation: 'logging.clear' })).rows[0]).toMatchObject({ outcome: 'success' })
   expect((await next.list({ operation: 'clear.target' })).rows).toHaveLength(0)
+})
+
+it('rolls back management changes when the bounded audit cannot be stored', async () => {
+  const { service, runtime } = fixture()
+  const id = service.emit({ source: 'worker', operation: 'keep.event', outcome: 'success' })!
+  await service.flush()
+  const tiny = open(runtime.url, { maxEventBytes: 20 })
+  const before = await service.policy()
+  await expect(tiny.setPolicy({ retentionDays: 2, maxBytes: 1048576 })).rejects.toThrow()
+  expect(await service.policy()).toMatchObject({ revision: before.revision, retentionDays: before.retentionDays })
+  await expect(tiny.clear({ from: '2000-01-01', to: '2100-01-01', operation: 'keep.event', confirm: true })).rejects.toThrow()
+  expect(await service.detail(id)).toMatchObject({ operation: 'keep.event' })
 })
 
 it('honors a policy changed by another process owner without reviving startup defaults', async () => {

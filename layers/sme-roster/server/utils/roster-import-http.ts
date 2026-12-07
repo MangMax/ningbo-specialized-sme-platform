@@ -1,62 +1,24 @@
-/** HTTP submission validates methods, authorization and the shared import envelope. */
-import { readApiToken, resolveApiAuth, unauthorizedApiMessage } from '../../../core/server/utils/api-auth'
+import type { CoreRequest, CoreResponse } from '../../../core/server/utils/core-route'
+import type { AdminPrincipal } from '../../../core/server/utils/auth-contract'
+import { injectRosterImportPayloadActors } from './roster-import-actor'
 import { hasOfficialFactInput, validateNativeImportRequest } from './roster-import-model'
 import { runPostgresMixedImport } from './roster-mixed-import-postgres'
 import { ImportReceiptError } from './import-receipt-model'
 import { appLog, type LogContext } from '../../../core/lib/logging'
 import { logImportFailure } from './roster-import-logging'
 
-export interface RosterHttpRequest {
-  /** 大写 HTTP 方法；仅 POST 被接受。 */
-  method: string
-  headers: Record<string, string | undefined>
-  /** 已解析的请求体（JSON）；解析失败给 `null`。 */
-  body: unknown
-}
-
-export interface RosterHttpResponse {
-  status: number
-  headers: Record<string, string>
-  body: unknown
-}
-
 export type RosterImportAction = 'preflight' | 'commit' | 'replay'
 
-/** 从请求头折出鉴权状态（判据与 `api-guard.ts` 同源）。 */
-export function authorizeRosterWrite(
-  request: Pick<RosterHttpRequest, 'headers'>,
-  apiToken: string | null | undefined,
-): { ok: true } | { ok: false; status: number; headers: Record<string, string>; body: unknown } {
-  const state = resolveApiAuth({
-    given: readApiToken({
-      authorization: request.headers.authorization,
-      'x-api-token': request.headers['x-api-token'],
-    }),
-    configured: apiToken,
-  })
-  if (state.writeAuthorized) return { ok: true }
-  return {
-    ok: false,
-    status: 401,
-    headers: {
-      'www-authenticate': 'Bearer realm="agent-api"',
-      'content-type': 'application/json; charset=utf-8',
-    },
-    body: { message: unauthorizedApiMessage(state.reason), reason: state.reason },
-  }
-}
+type ImportContext = { authorized: boolean; principal?: AdminPrincipal; filesDir?: string; logContext?: LogContext }
 
-export type ImportContext = { apiToken: string | null | undefined; filesDir?: string; logContext?: LogContext }
-
-export async function handlePostgresRosterImportRequest(action: RosterImportAction, request: RosterHttpRequest, deps: ImportContext): Promise<RosterHttpResponse> {
+export async function handlePostgresRosterImportRequest(action: RosterImportAction, request: CoreRequest, deps: ImportContext): Promise<CoreResponse> {
   if (request.method !== 'POST') {
     return json(405, { message: `本端点是 POST：/api/roster/import/${action}` })
   }
 
-  const auth = authorizeRosterWrite(request, deps.apiToken)
-  if (!auth.ok) {
+  if (!deps.authorized) {
     appLog({ module: 'sme-roster', source: 'import', operation: `import.submission.${action}`, outcome: 'denied', errorCode: 'unauthorized' }, deps.logContext)
-    return { status: auth.status, headers: auth.headers, body: auth.body }
+    return json(401, { error: { code: 'unauthorized', message: '需管理员授权。' } })
   }
 
   const validated = validateNativeImportRequest(request.body)
@@ -64,10 +26,13 @@ export async function handlePostgresRosterImportRequest(action: RosterImportActi
     appLog({ module: 'sme-roster', source: 'import', operation: `import.submission.${action}`, outcome: 'denied', errorCode: 'invalid_import_request' }, deps.logContext)
     return json(validated.status, { message: validated.message })
   }
-  if (action === 'replay' && hasOfficialFactInput(validated.value)) return json(400, { message: 'Replay cannot capture, append or correct official facts' })
+  const authorizedRequest = deps.principal
+    ? { ...validated.value, payload: injectRosterImportPayloadActors(validated.value.payload, deps.principal) }
+    : validated.value
+  if (action === 'replay' && hasOfficialFactInput(authorizedRequest)) return json(400, { message: 'Replay cannot capture, append or correct official facts' })
 
   try {
-    return json(200, await runPostgresMixedImport(action, validated.value, deps.filesDir, deps.logContext))
+    return json(200, await runPostgresMixedImport(action, authorizedRequest, deps.filesDir, deps.logContext))
   } catch (error) {
     logImportFailure(`import.submission.${action}`, error, deps.logContext)
     if (!(error instanceof ImportReceiptError)) throw error
@@ -75,6 +40,6 @@ export async function handlePostgresRosterImportRequest(action: RosterImportActi
   }
 }
 
-function json(status: number, body: unknown): RosterHttpResponse {
+function json(status: number, body: unknown): CoreResponse {
   return { status, headers: { 'content-type': 'application/json; charset=utf-8' }, body }
 }

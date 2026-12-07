@@ -8,6 +8,7 @@ import * as schema from '../fixtures/postgres-tables'
 
 // One owned Nuxt process and real read/export workers for the whole transport check.
 const f = qualificationExportFixture()
+let session: Awaited<ReturnType<typeof f.signInAdmin>>
 const today = new Date(Date.now() + 8*3600000).toISOString().slice(0,10)
 const year = Number(today.slice(0,4))
 const samples = [
@@ -33,12 +34,13 @@ beforeAll(async () => {
     await f.db.update(schema.recordEvent).set({ formalValidity: JSON.stringify(fact) }).where(eq(schema.recordEvent.id, event.id))
   }
   await f.start()
+  session = await f.signInAdmin()
 }, 120000)
 afterAll(() => f.close())
 it('real current-qualified HTTP, MCP and export artifacts agree for interval and both continuation scopes', async () => {
   const before = await f.runtimeBusinessRows(businessTables)
   for (const sample of samples) {
-    const response = await fetch(f.url(`/api/roster/current-enterprises?titleCode=${sample.title}&q=${sample.name}`))
+    const response = await f.request(`/api/roster/current-enterprises?titleCode=${sample.title}&q=${sample.name}`)
     expect(response.status).toBe(200)
     const result = await response.json()
     expect(result.total).toBe(1)
@@ -46,7 +48,7 @@ it('real current-qualified HTTP, MCP and export artifacts agree for interval and
   }
   const mcp = new Client({ name: 'formal-validity-runtime', version: '1' })
   try {
-    await mcp.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp'))))
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(f.url('/mcp')), { requestInit: { headers: session.headers } }))
     const result = await mcp.callTool({
       name: 'list_current_qualified_enterprises', arguments: { titleCode: 'innovative_sme' },
     })
@@ -66,7 +68,7 @@ it('real current-qualified HTTP, MCP and export artifacts agree for interval and
     const expected = title === 'innovative-sme'
       ? ['owned_lanfan', 'owned_yayan', 'owned_yongchuang']
       : ['owned_yayan', 'owned_yongchuang']
-    const listed = await fetch(f.url('/api/roster/current-enterprises?titleCode=' + title.replaceAll('-', '_')))
+    const listed = await f.request('/api/roster/current-enterprises?titleCode=' + title.replaceAll('-', '_'))
     expect(listed.status).toBe(200)
     const current = await listed.json()
     expect(current.total).toBe(expected.length)
@@ -132,7 +134,7 @@ it('annual expiry and title inheritance preserve literal HTTP and downloaded ide
     ['specialized_sme', [['annual_inherited_giant', retainedGiant], ['annual_inherited_period', annualUpper], ['annual_own_period', annualUpper]]],
     ['innovative_sme', [['annual_inherited_giant', retainedGiant], ['annual_inherited_period', annualUpper], ['annual_own_period', annualReview], ['annual_valid_review', annualReview]]],
   ] as const) {
-    const response = await fetch(f.url(`/api/roster/current-enterprises?titleCode=${title}`))
+    const response = await f.request(`/api/roster/current-enterprises?titleCode=${title}`)
     expect(response.status).toBe(200)
     const body = await response.json()
     const identities = expected.map(([name]) => [name, 'SYNTHETIC-118-' + name])
@@ -165,7 +167,7 @@ it('annual expiry and title inheritance preserve literal HTTP and downloaded ide
   // Negative identities are absent from BOTH real public surfaces above.
   // Detail retains the original review year separately from its conclusion year.
   for (const [candidate, decidedYear] of [[expiredReview, year-3], [missing, null], [valid, year-2]] as const) {
-    const response = await fetch(f.url(`/api/roster/enterprises/${candidate.enterprise.id}`))
+    const response = await f.request(`/api/roster/enterprises/${candidate.enterprise.id}`)
     expect(response.status).toBe(200)
     const detail = await response.json()
     const assessment = detail.qualificationAssessment.titles.find((t: any) => t.titleCode === 'innovative_sme')
