@@ -9,6 +9,8 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { MCP_PROTOCOL_VERSIONS } from '../../../layers/core/lib/logging/contract'
 import { MCP_REGISTERED_TOOLS } from '../../../server/mcp-access-policy'
+import { issueFixtureApiKey } from '../../support/admin-auth'
+import type { AuthApiKeyPreset } from '../../../layers/core/server/utils/auth-contract'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { nativeAppAdapter } from '../../support/native-app'
@@ -83,11 +85,12 @@ function runAdminCli(args: string[], password?: string): Promise<{ status: numbe
   })
 }
 
-async function issuePresetKey(name: string, preset: string): Promise<IssuedKey> {
-  const res = await runAdminCli(['create-api-key', '--email', 'mcp-admin@local.test', '--name', name, '--preset', preset])
-  expect(res.status, res.stderr || res.stdout).toBe(0)
-  const parsed = JSON.parse(res.stdout)
-  return { id: parsed.id, key: parsed.key }
+function issuePresetKey(name: string, preset: AuthApiKeyPreset): Promise<IssuedKey> {
+  const origin = app.url('')
+  return issueFixtureApiKey(origin, preset, name, {
+    cookie: sessionCookie,
+    headers: { cookie: sessionCookie, origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+  })
 }
 
 beforeAll(async () => {
@@ -98,12 +101,6 @@ beforeAll(async () => {
   adminId = bootJson.userId ?? bootJson.id
   expect(adminId).toBeTruthy()
 
-  mcpReadonlyKey = await issuePresetKey('ro-key', 'mcp_readonly')
-  mcpIngestionKey1 = await issuePresetKey('ing-key-1', 'mcp_ingestion')
-  mcpIngestionKey2 = await issuePresetKey('ing-key-2', 'mcp_ingestion')
-  restReadonlyKey = await issuePresetKey('rest-ro-key', 'rest_readonly')
-  opsLogsReadKey = await issuePresetKey('logs-ro-key', 'ops_logs_read')
-
   const signIn = await fetch(app.url('/api/auth/sign-in/email'), {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: app.url('') },
@@ -113,6 +110,12 @@ beforeAll(async () => {
   const setCookies = signIn.headers.getSetCookie?.() ?? []
   sessionCookie = setCookies.map(c => c.split(';', 1)[0]!).join('; ')
   expect(sessionCookie).toContain('better-auth.session_token=')
+
+  mcpReadonlyKey = await issuePresetKey('ro-key', 'mcp_readonly')
+  mcpIngestionKey1 = await issuePresetKey('ing-key-1', 'mcp_ingestion')
+  mcpIngestionKey2 = await issuePresetKey('ing-key-2', 'mcp_ingestion')
+  restReadonlyKey = await issuePresetKey('rest-ro-key', 'rest_readonly')
+  opsLogsReadKey = await issuePresetKey('logs-ro-key', 'ops_logs_read')
 }, 60_000)
 
 afterAll(async () => {
