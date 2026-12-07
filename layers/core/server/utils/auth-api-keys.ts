@@ -1,3 +1,4 @@
+import type { CreatedApiKeyResponse, PublicApiKeySummary } from '../../lib/admin-api-key-contract'
 import { and, desc, eq } from 'drizzle-orm'
 import { usePostgresAuthDb } from '../../../../db/postgresql/auth-client'
 import { authApiKey } from '../../../../db/postgresql/auth-tables'
@@ -10,23 +11,6 @@ import {
   type AuthApiKeyPreset,
   type AuthPermissionMap,
 } from './auth-contract'
-
-export interface PublicApiKeySummary {
-  id: string
-  name: string | null
-  start: string | null
-  prefix: string | null
-  preset: AuthApiKeyPreset | null
-  permissions: AuthPermissionMap
-  expiresAt: string | null
-  lastRequest: string | null
-  enabled: boolean
-  createdAt: string
-}
-
-export interface CreatedApiKeyResponse extends PublicApiKeySummary {
-  key: string
-}
 
 export interface ApiKeyCreatorAuthLike {
   api: {
