@@ -40,3 +40,24 @@ it('hides same-resource download on 403, restores content on retry 200, and keep
   expect(wrapper.text()).toContain('下载原文')
   wrapper.unmount()
 })
+
+it('defaults to soft wrap for plain text on narrow viewports only, keeping code unwrapped', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('max-width: 639.98px'),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response('1. 宁波海曙合成精密制造有限公司（91330203MA00000101）'))
+    .mockResolvedValueOnce(new Response('{"code":"91330203MA00000101"}')))
+
+  const wrapper = mount(FilePreview, { props: { src: '/api/files/notice.txt', name: 'notice.txt' } })
+  await flushPromises()
+  expect(wrapper.find('.code-preview.wrap-code').exists()).toBe(true)
+
+  await wrapper.setProps({ src: '/api/files/data.json', name: 'data.json' })
+  await flushPromises()
+  expect(wrapper.find('.code-preview.wrap-code').exists()).toBe(false)
+  wrapper.unmount()
+})

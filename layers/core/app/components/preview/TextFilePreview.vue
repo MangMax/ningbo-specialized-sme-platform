@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { Button } from '#core/app/components/ui/button'
 import ContentPreview from './ContentPreview.vue'
 import PreviewStates from './PreviewStates.vue'
@@ -18,8 +19,13 @@ const status = ref<'loading' | 'ready' | 'error'>('loading')
 const error = ref('')
 const downloadSrc = ref('')
 const responseStatus = ref<number | null>(null)
+const isNarrow = useMediaQuery('(max-width: 639.98px)')
+const userWrapOverride = ref<boolean | null>(null)
+const effectiveWrap = computed(() =>
+  userWrapOverride.value ?? (isNarrow.value && loadedFormat.value === 'text' && (!loadedLanguage.value || loadedLanguage.value === 'text')),
+)
 onMounted(() => { mounted.value = true })
-watch(() => props.src, () => { attempt.value = 0 })
+watch(() => props.src, () => { attempt.value = 0; userWrapOverride.value = null })
 watch(() => [props.src, attempt.value, mounted.value] as const, async ([src, retry, active], _, onCleanup) => {
   if (!active) return
   const controller = new AbortController()
@@ -84,6 +90,6 @@ watch(() => [props.src, attempt.value, mounted.value] as const, async ([src, ret
       <Button v-if="status === 'error' && downloadSrc && responseStatus !== 403 && responseStatus !== 401" as-child variant="ghost" size="sm" class="mx-auto mb-4"><a :href="downloadSrc" :download="name || true">下载原文</a></Button>
     </div>
     <p v-if="loadedSrc && status !== 'ready'" class="border-b px-4 py-2 text-xs text-muted-foreground">仍显示上次读取的 {{ loadedName }}；目标文件：{{ name || src }}。</p>
-    <ContentPreview v-if="loadedSrc" class="min-h-0 flex-1 border-0" :source="source" :name="loadedName" :hide-name="hideName" :format="loadedFormat" :language="loadedLanguage" @error="emit('error', $event)" />
+    <ContentPreview v-if="loadedSrc" class="min-h-0 flex-1 border-0" :source="source" :name="loadedName" :hide-name="hideName" :format="loadedFormat" :language="loadedLanguage" :wrap="effectiveWrap" @update:wrap="userWrapOverride = $event" @error="emit('error', $event)" />
   </div>
 </template>
