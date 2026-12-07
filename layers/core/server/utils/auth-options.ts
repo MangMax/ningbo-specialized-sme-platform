@@ -113,6 +113,7 @@ export function createBetterAuthOptions(options: {
         enableSessionForAPIKeys: false,
         enableMetadata: false,
         disableKeyHashing: false,
+        maximumNameLength: 100,
         rateLimit: {
           enabled: true,
           timeWindow: API_KEY_RATE_LIMIT_WINDOW_MS,

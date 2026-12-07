@@ -10,7 +10,7 @@ useHead({ title: '密钥配置 · 专精特新企业称号台账' })
 </script>
 
 <template>
-  <WorkspacePage title="密钥配置">
+  <WorkspacePage title="密钥配置" description="管理本人的平台 API 密钥与平台调用外部服务所需的凭据。">
     <div class="workspace-list-body overflow-y-auto overscroll-contain" role="region" aria-label="密钥配置" tabindex="0">
       <Tabs default-value="api-keys" class="gap-4">
         <TabsList aria-label="密钥类型" class="self-start">

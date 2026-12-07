@@ -11,7 +11,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '#core/app/comp
 import { FULL_ADMIN_SESSION_PERMISSIONS, type PublicApiKeySummary } from '#core/lib/admin-api-key-contract'
 import { extractFetchErrorStatus } from '#core/lib/auth-redirect'
 import IssueAdminApiKeyDialog from './IssueAdminApiKeyDialog.vue'
-import { apiKeyPresetLabels, formatAdminActions, formatApiKeyChannels, formatApiKeyExpiry } from './admin-api-key-presentation'
+import { formatAdminActions, formatApiKeyChannelPreset, formatApiKeyExpiry } from './admin-api-key-presentation'
 
 const props = defineProps<{ name: string; email: string }>()
 const owner = computed(() => props.name === props.email ? props.email : `${props.name}（${props.email}）`)
@@ -140,12 +140,12 @@ async function revoke() {
       <ul v-if="items?.length" aria-label="本人密钥列表" role="list" class="divide-y">
         <li v-for="item in items" :key="item.id" class="grid gap-2 px-4 py-3 text-table sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-start sm:gap-4">
           <div class="min-w-0">
-            <p class="font-medium wrap-anywhere">{{ item.name || '未命名密钥' }}</p>
+            <p class="font-medium wrap-anywhere" :class="!item.enabled && 'text-muted-foreground'">{{ item.name || '未命名密钥' }}</p>
             <p v-if="item.start || item.prefix" class="text-muted-foreground font-mono wrap-anywhere">{{ item.start || item.prefix }}…</p>
-            <Badge :variant="keyStatus(item) === '有效' ? 'secondary' : 'outline'" class="mt-1">{{ keyStatus(item) }}</Badge>
+            <Badge :variant="keyStatus(item) === '有效' ? 'success' : 'quiet'" class="mt-1">{{ keyStatus(item) }}</Badge>
           </div>
           <dl class="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 wrap-anywhere">
-            <dt class="text-muted-foreground">通道</dt><dd>{{ formatApiKeyChannels(item.permissions) }}<template v-if="item.preset"> · {{ apiKeyPresetLabels[item.preset] }}</template></dd>
+            <dt class="text-muted-foreground">通道</dt><dd>{{ formatApiKeyChannelPreset(item.permissions, item.preset) }}</dd>
             <dt class="text-muted-foreground">动作</dt><dd>{{ formatAdminActions(item.permissions) }}</dd>
             <dt class="text-muted-foreground">有效期</dt><dd>{{ formatApiKeyExpiry(item.expiresAt) }}</dd>
           </dl>
@@ -173,7 +173,19 @@ async function revoke() {
       @update:open="revokeTarget = undefined"
       @close-auto-focus="restoreFocus"
     >
-      <p v-if="revokeFailed" role="alert" class="text-destructive text-sm">撤销失败，请重试。</p>
+      <div class="space-y-3">
+        <dl v-if="revokeTarget" class="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm wrap-anywhere">
+          <template v-if="revokeTarget.start || revokeTarget.prefix">
+            <dt class="text-muted-foreground">前缀</dt>
+            <dd class="font-mono">{{ revokeTarget.start || revokeTarget.prefix }}…</dd>
+          </template>
+          <dt class="text-muted-foreground">通道</dt>
+          <dd>{{ formatApiKeyChannelPreset(revokeTarget.permissions, revokeTarget.preset) }}</dd>
+          <dt class="text-muted-foreground">有效期</dt>
+          <dd>{{ formatApiKeyExpiry(revokeTarget.expiresAt) }}</dd>
+        </dl>
+        <p v-if="revokeFailed" role="alert" class="text-destructive text-sm">撤销失败，请重试。</p>
+      </div>
       <template #footer>
         <Button type="button" variant="outline" :disabled="revoking" @click="revokeTarget = undefined">取消</Button>
         <Button type="button" variant="destructive" :disabled="revoking" @click="revoke">{{ revoking ? '撤销中…' : revokeFailed ? '重试撤销' : '确认撤销' }}</Button>

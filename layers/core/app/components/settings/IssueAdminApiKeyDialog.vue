@@ -11,6 +11,7 @@ import {
   type CreatedApiKeyResponse,
   type PublicApiKeySummary,
 } from '#core/lib/admin-api-key-contract'
+import { extractFetchErrorStatus } from '#core/lib/auth-redirect'
 import { apiKeyPresetLabels, formatAdminActions, formatApiKeyChannels, formatApiKeyExpiry } from './admin-api-key-presentation'
 
 defineProps<{ owner: string }>()
@@ -27,12 +28,21 @@ const permissions = computed(() => AUTH_API_KEY_PRESETS[preset.value].permission
 const name = shallowRef('')
 const expiry = shallowRef<string | number>('30')
 const issuing = shallowRef(false)
-const failed = shallowRef(false)
+const failed = shallowRef<'validation' | 'ambiguous' | false>(false)
 const issued = shallowRef<PublicApiKeySummary>()
 const secret = shallowRef('')
-const copyStatus = shallowRef('')
+const copyStatus = shallowRef<{ text: string; ok: boolean } | null>(null)
 let request: AbortController | undefined
+const nameInputId = `${id}-name`
 const copyButtonId = `${id}-copy-key`
+
+function focusNameInput(event: Event) {
+  event.preventDefault()
+  void nextTick(() => {
+    const target = issued.value ? copyButtonId : nameInputId
+    document.getElementById(target)?.focus()
+  })
+}
 
 function clearSecret() {
   request?.abort()
@@ -49,6 +59,10 @@ onBeforeUnmount(() => {
 function selectChannel(value: (typeof channels)[number]) {
   channel.value = value
   selectedPreset.value = undefined
+}
+
+function clearValidationError() {
+  if (failed.value === 'validation') failed.value = false
 }
 
 async function issue() {
@@ -71,8 +85,10 @@ async function issue() {
     emit('issued', summary)
     await nextTick()
     if (!controller.signal.aborted) document.getElementById(copyButtonId)?.focus()
-  } catch {
-    if (!controller.signal.aborted) failed.value = true
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      failed.value = extractFetchErrorStatus(error) === 400 ? 'validation' : 'ambiguous'
+    }
   } finally {
     issuing.value = false
   }
@@ -81,9 +97,9 @@ async function issue() {
 async function copyKey() {
   try {
     await navigator.clipboard.writeText(secret.value)
-    copyStatus.value = '已复制密钥'
+    copyStatus.value = { text: '已复制密钥', ok: true }
   } catch {
-    copyStatus.value = '复制失败，请选中密钥手动复制。'
+    copyStatus.value = { text: '复制失败，请选中密钥手动复制。', ok: false }
   }
 }
 </script>
@@ -96,6 +112,7 @@ async function copyKey() {
     :prevent-close="issuing"
     size="sm"
     @update:open="emit('close')"
+    @open-auto-focus="focusNameInput"
   >
     <div v-if="issued" class="space-y-3">
       <dl class="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm wrap-anywhere">
@@ -106,13 +123,13 @@ async function copyKey() {
         <dt class="text-muted-foreground">有效期</dt><dd>{{ formatApiKeyExpiry(issued.expiresAt) }}</dd>
       </dl>
       <code v-if="secret" data-testid="issued-api-key" class="block rounded-md border bg-muted p-3 font-mono text-sm wrap-anywhere select-all">{{ secret }}</code>
-      <p role="status" class="text-muted-foreground text-sm">{{ copyStatus }}</p>
+      <p role="status" class="text-sm" :class="copyStatus ? (copyStatus.ok ? 'text-success' : 'text-destructive') : 'text-muted-foreground'">{{ copyStatus?.text ?? '' }}</p>
     </div>
     <form v-else :id="`${id}-issue`" @submit.prevent="issue">
       <FieldGroup class="gap-4">
         <Field>
-          <FieldLabel :for="`${id}-name`">密钥名称</FieldLabel>
-          <Input :id="`${id}-name`" v-model="name" required maxlength="100" :disabled="issuing" />
+          <FieldLabel :for="nameInputId">密钥名称</FieldLabel>
+          <Input :id="nameInputId" v-model="name" required maxlength="100" :disabled="issuing" @update:model-value="clearValidationError" />
         </Field>
         <Field>
           <FieldLabel :for="`${id}-channel`">通道</FieldLabel>
@@ -135,10 +152,11 @@ async function copyKey() {
         </Field>
         <Field>
           <FieldLabel :for="`${id}-expiry`">有效期（天）</FieldLabel>
-          <Input :id="`${id}-expiry`" v-model="expiry" type="number" min="1" max="3650" step="1" :aria-describedby="`${id}-expiry-help`" :disabled="issuing" />
+          <Input :id="`${id}-expiry`" v-model="expiry" type="number" min="1" max="3650" step="1" :aria-describedby="`${id}-expiry-help`" :disabled="issuing" @update:model-value="clearValidationError" />
           <FieldDescription :id="`${id}-expiry-help`">输入 1 至 3650 天，留空为长期有效。</FieldDescription>
         </Field>
-        <FieldError v-if="failed">未能取得签发结果。请关闭弹窗刷新列表，确认密钥状态后再试。</FieldError>
+        <FieldError v-if="failed === 'validation'">参数无效，请检查密钥名称或有效期后重试。</FieldError>
+        <FieldError v-else-if="failed === 'ambiguous'">未能取得签发结果。请关闭弹窗刷新列表，确认密钥状态后再试。</FieldError>
       </FieldGroup>
     </form>
     <template #footer>
@@ -148,7 +166,7 @@ async function copyKey() {
       </template>
       <template v-else>
         <Button type="button" variant="outline" :disabled="issuing" @click="emit('close')">取消</Button>
-        <Button type="submit" :form="`${id}-issue`" :disabled="issuing || !name.trim() || failed">{{ issuing ? '签发中…' : '签发' }}</Button>
+        <Button type="submit" :form="`${id}-issue`" :disabled="issuing || !name.trim() || failed === 'ambiguous'">{{ issuing ? '签发中…' : '签发' }}</Button>
       </template>
     </template>
   </ModalDialog>

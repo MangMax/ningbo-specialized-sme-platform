@@ -20,6 +20,13 @@ export function formatApiKeyChannels(permissions: AuthPermissionMap) {
   return permissions.surface?.map(surface => surface.toUpperCase()).join(' + ') || '无'
 }
 
+export function formatApiKeyChannelPreset(permissions: AuthPermissionMap, preset: AuthApiKeyPreset | null) {
+  const channel = formatApiKeyChannels(permissions)
+  if (!preset) return channel
+  const label = apiKeyPresetLabels[preset]
+  return label.startsWith(channel) ? label : `${channel} · ${label}`
+}
+
 export function formatAdminActions(permissions: AuthPermissionMap) {
   return Object.entries(permissions)
     .filter(([resource, actions]) => resource !== 'surface' && actions.length)
