@@ -9,7 +9,7 @@ import { describeTableSort, encodeTableSort, readTableSort, primaryAriaSort, tog
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { computed, ref, watch, type Component } from 'vue'
 import { useMediaQuery, watchDebounced } from '@vueuse/core'
-import { ChevronRight, Eye, FolderOpen, FolderUp, MoreHorizontal, Pencil, Search, Trash2 } from '@lucide/vue'
+import { ChevronRight, Eye, FolderOpen, FolderUp, Lock, MoreHorizontal, Pencil, Search, Trash2 } from '@lucide/vue'
 import { formatBytes } from '#core/lib/core/file-size'
 import { describeFetchError } from '#core/lib/file-content-status'
 import type { FileCategoryUi } from '#core/lib/core/file-category-ui'
@@ -435,12 +435,36 @@ watch([selections, q, page, pageSize], async (values, previous) => {
           </template>
           <template #actions>
             <slot name="toolbar-actions" />
-            <Button v-if="allowRemoval" variant="ghost" size="sm" :disabled="!canWrite" @click="openRecovery">恢复隔离文件</Button>
-            <Button size="sm" :disabled="!canWrite" @click="openUpload"><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
+            <Button
+              v-if="allowRemoval"
+              variant="ghost"
+              size="sm"
+              :disabled="!canWrite"
+              :title="isReadOnly ? readOnlyReason : undefined"
+              :aria-describedby="isReadOnly ? 'file-library-readonly-notice' : undefined"
+              @click="openRecovery"
+            >恢复隔离文件</Button>
+            <Button
+              size="sm"
+              :disabled="!canWrite"
+              :title="isReadOnly ? readOnlyReason : undefined"
+              :aria-describedby="isReadOnly ? 'file-library-readonly-notice' : undefined"
+              @click="openUpload"
+            ><FolderUp aria-hidden="true" />{{ uploadLabel }}</Button>
           </template>
         </TableToolbar>
 
-        <p v-if="isReadOnly" role="status" data-testid="file-library-readonly-notice" class="text-muted-foreground text-xs">{{ readOnlyReason }}</p>
+        <div
+          v-if="isReadOnly"
+          id="file-library-readonly-notice"
+          role="status"
+          aria-live="polite"
+          data-testid="file-library-readonly-notice"
+          class="border-info-border bg-info-bg text-info flex items-start gap-2 rounded-md border px-3 py-2 text-xs leading-5"
+        >
+          <Lock class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>{{ readOnlyReason }}</span>
+        </div>
         <TableActiveSorts :model-value="sorts" :labels="sortLabels" @update:model-value="setSorts" />
         <ActiveFilterBar
           :items="activeFilters.map(({ key, label }) => ({ key, label }))"
@@ -551,7 +575,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                           <Eye class="size-3.5" aria-hidden="true" />
                           预览
                         </DropdownMenuItem>
-                        <DropdownMenuItem :disabled="!canWrite" @select="openEdit(row)">
+                        <DropdownMenuItem :disabled="!canWrite" :title="isReadOnly ? readOnlyReason : undefined" @select="openEdit(row)">
                           <Pencil class="size-3.5" aria-hidden="true" />
                           {{ detailsLabel }}
                         </DropdownMenuItem>
@@ -559,6 +583,7 @@ watch([selections, q, page, pageSize], async (values, previous) => {
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             :disabled="!canWrite"
+                            :title="isReadOnly ? readOnlyReason : undefined"
                             class="text-destructive focus:text-destructive"
                             @select="openDelete(row)"
                           >

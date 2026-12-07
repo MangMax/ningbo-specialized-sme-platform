@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CircleAlert, RefreshCw } from '@lucide/vue'
+import { CircleAlert, RefreshCw, ShieldAlert } from '@lucide/vue'
 import { Button } from '#core/app/components/ui/button'
 import { isAuthStatusError } from '#core/lib/auth-redirect'
 import { extractForbiddenServerMessage } from '#core/lib/file-content-status'
@@ -45,20 +45,36 @@ const effectiveDescription = computed(() => {
     :aria-busy="pending"
     :data-compact="compact"
     :data-forbidden="isForbidden || undefined"
-    :class="[compact ? 'border-b bg-muted/20' : '', summary ? 'px-3 py-2' : compact ? 'px-4 py-3' : 'px-4 py-6 sm:px-6 sm:py-8']"
+    :class="[
+      compact
+        ? (isForbidden ? 'border-b border-warning-border bg-warning-bg/70' : 'border-b bg-muted/20')
+        : (isForbidden ? 'bg-warning-bg/40' : ''),
+      summary ? 'px-3 py-2' : compact ? 'px-4 py-3' : 'px-4 py-6 sm:px-6 sm:py-8',
+    ]"
   >
-    <!-- 失败目标、原因和重试在同一组靠左阅读，不再把重试推到整行最右端。 -->
+    <!-- 失败目标、原因和重试在同一组靠左阅读；窄屏图标与标题同行，避免图标独自占行。 -->
     <div class="flex min-w-0" :class="summary ? 'items-start gap-2' : 'flex-col gap-3 sm:flex-row sm:items-start'">
-      <CircleAlert v-if="!summary" class="text-muted-foreground mt-0.5 size-5 shrink-0" aria-hidden="true" />
-      <div class="min-w-0 flex-1">
-        <p class="text-foreground text-sm leading-5 font-medium" data-testid="table-failure-title">{{ effectiveTitle }}</p>
-        <details v-if="summary" class="text-muted-foreground text-xs leading-5">
-          <summary class="cursor-pointer">{{ summary }}</summary>
-          <p class="max-h-24 overflow-auto [overflow-wrap:anywhere]">{{ effectiveDescription }}</p>
-        </details>
-        <p v-else class="text-muted-foreground mt-1 text-table leading-5">
-          {{ effectiveDescription }}
-        </p>
+      <div class="flex min-w-0 flex-1 items-start" :class="summary ? 'gap-2' : 'gap-2.5'">
+        <ShieldAlert
+          v-if="!summary && isForbidden"
+          class="text-warning mt-0.5 size-5 shrink-0"
+          aria-hidden="true"
+        />
+        <CircleAlert
+          v-else-if="!summary"
+          class="text-muted-foreground mt-0.5 size-5 shrink-0"
+          aria-hidden="true"
+        />
+        <div class="min-w-0 flex-1">
+          <p class="text-foreground text-sm leading-5 font-medium" data-testid="table-failure-title">{{ effectiveTitle }}</p>
+          <details v-if="summary" class="text-muted-foreground text-xs leading-5">
+            <summary class="cursor-pointer">{{ summary }}</summary>
+            <p class="max-h-24 overflow-auto [overflow-wrap:anywhere]">{{ effectiveDescription }}</p>
+          </details>
+          <p v-else class="text-muted-foreground mt-1 text-table leading-5">
+            {{ effectiveDescription }}
+          </p>
+        </div>
       </div>
       <Button
         type="button"

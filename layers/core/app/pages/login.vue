@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, shallowRef } from 'vue'
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2 } from '@lucide/vue'
 import ThemeToggle from '#core/app/components/ThemeToggle.vue'
 import { Alert, AlertDescription } from '#core/app/components/ui/alert'
@@ -34,6 +34,26 @@ const loginError = shallowRef('')
 
 const noticeReason = computed(() => parseLoginNoticeReason(route.query.reason))
 const redirectTarget = computed(() => sanitizeLocalRedirect(route.query.redirect))
+const expiredNoticeText = computed(() =>
+  redirectTarget.value !== '/'
+    ? '当前会话已失效，请重新登录。登录后将返回原页面。'
+    : '当前会话已失效，请重新登录。',
+)
+
+function focusField(id: 'login-email' | 'login-password', select = false) {
+  if (typeof document === 'undefined') return
+  const el = document.getElementById(id) as HTMLInputElement | null
+  if (!el || el.disabled) return
+  el.focus()
+  if (select) el.select()
+}
+
+onMounted(() => {
+  if (typeof document === 'undefined') return
+  if (!email.value && (!document.activeElement || document.activeElement === document.body)) {
+    focusField('login-email')
+  }
+})
 
 function onEmailInput(value: string | number) {
   email.value = String(value)
@@ -68,13 +88,18 @@ function validate(): boolean {
 async function handleSubmit() {
   if (submitting.value) return
   loginError.value = ''
-  if (!validate()) return
+  if (!validate()) {
+    await nextTick()
+    focusField(emailError.value ? 'login-email' : 'login-password')
+    return
+  }
   if (!authClient) {
     loginError.value = '认证客户端尚未就绪，请刷新页面后重试。'
     return
   }
 
   submitting.value = true
+  let shouldFocusPassword = false
   try {
     const result = await authClient.signIn.email({
       email: email.value.trim(),
@@ -82,6 +107,7 @@ async function handleSubmit() {
     })
     if (result?.error) {
       loginError.value = mapLoginErrorMessage(result.error)
+      shouldFocusPassword = true
       return
     }
 
@@ -94,8 +120,13 @@ async function handleSubmit() {
     await navigateTo(redirectTarget.value, { replace: true })
   } catch (error) {
     loginError.value = mapLoginErrorMessage(error)
+    shouldFocusPassword = true
   } finally {
     submitting.value = false
+    if (shouldFocusPassword) {
+      await nextTick()
+      focusField('login-password', true)
+    }
   }
 }
 </script>
@@ -107,8 +138,8 @@ async function handleSubmit() {
     </header>
 
     <main class="flex flex-1 items-center justify-center px-4 pb-12">
-      <Card class="w-full max-w-sm">
-        <CardHeader class="gap-2">
+      <Card class="w-full max-w-sm gap-5">
+        <CardHeader class="border-border-secondary gap-1.5 border-b pb-4">
           <div class="flex items-center gap-2.5">
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -136,18 +167,20 @@ async function handleSubmit() {
           <Alert
             v-if="noticeReason === 'expired' && !loginError"
             role="status"
+            aria-live="polite"
             data-testid="login-session-expired"
             class="border-warning-border bg-warning-bg text-warning"
           >
             <AlertCircle class="size-4" aria-hidden="true" />
             <AlertDescription class="text-warning">
-              当前会话已失效，请重新登录。
+              {{ expiredNoticeText }}
             </AlertDescription>
           </Alert>
 
           <Alert
             v-else-if="noticeReason === 'signed_out' && !loginError"
             role="status"
+            aria-live="polite"
             data-testid="login-signed-out"
             class="border-info-border bg-info-bg text-info"
           >
@@ -161,6 +194,7 @@ async function handleSubmit() {
             v-if="loginError"
             variant="destructive"
             role="alert"
+            aria-live="assertive"
             data-testid="login-error"
             class="border-destructive-border bg-destructive-bg"
           >
@@ -168,9 +202,9 @@ async function handleSubmit() {
             <AlertDescription>{{ loginError }}</AlertDescription>
           </Alert>
 
-          <form novalidate class="flex flex-col gap-4" @submit.prevent="handleSubmit">
-            <FieldGroup>
-              <Field :data-invalid="Boolean(emailError)">
+          <form novalidate :aria-busy="submitting" class="flex flex-col gap-5" @submit.prevent="handleSubmit">
+            <FieldGroup class="gap-4">
+              <Field :data-invalid="Boolean(emailError)" class="gap-1.5">
                 <FieldLabel for="login-email">管理员邮箱</FieldLabel>
                 <Input
                   id="login-email"
@@ -190,7 +224,7 @@ async function handleSubmit() {
                 </FieldError>
               </Field>
 
-              <Field :data-invalid="Boolean(passwordError)">
+              <Field :data-invalid="Boolean(passwordError)" class="gap-1.5">
                 <FieldLabel for="login-password">密码</FieldLabel>
                 <div class="relative flex items-center">
                   <Input
@@ -212,6 +246,7 @@ async function handleSubmit() {
                     size="icon-sm"
                     class="text-muted-foreground hover:text-foreground absolute right-1"
                     :disabled="submitting"
+                    :aria-pressed="showPassword"
                     :aria-label="showPassword ? '隐藏密码' : '显示密码'"
                     :title="showPassword ? '隐藏密码' : '显示密码'"
                     @click="showPassword = !showPassword"
@@ -230,6 +265,7 @@ async function handleSubmit() {
               type="submit"
               class="w-full"
               :disabled="submitting"
+              :aria-busy="submitting"
               data-testid="login-submit"
             >
               <Loader2
