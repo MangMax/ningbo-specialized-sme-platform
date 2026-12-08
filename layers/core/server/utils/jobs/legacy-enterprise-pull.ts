@@ -96,10 +96,12 @@ export const legacyEnterprisePullSpec: JobSpec = {
         const rows = await db.select({ id: job.id, state: job.state, result: job.result, error: job.error })
           .from(job).where(inArray(job.id, ids))
         for (const row of rows) {
+          const sourceReadFailed = row.state === 'failed' && row.error === sourceReadError
+          const sourceTotalUnknown = !row.result && (row.state === 'queued' || sourceReadFailed)
           summaries.set(row.id, {
-            progress: { unit: '条源记录' },
+            progress: { unit: '条源记录', ...(sourceTotalUnknown && { total: null }) },
             ...(row.result && { legacyEnterprisePull: JSON.parse(row.result) as LegacyEnterprisePullResult }),
-            ...(row.state === 'failed' && row.error === sourceReadError && { error: sourceReadError }),
+            ...(sourceReadFailed && { error: sourceReadError }),
           })
         }
         return summaries
