@@ -301,7 +301,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
         </template>
         <template #content="{ task, exportSummary }">
           <dl v-if="task.legacyEnterprisePull" class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            <dt class="text-muted-foreground">同步写入时间</dt>
+            <dt class="text-muted-foreground">{{ task.state === 'done' ? '同步写入时间' : '最近提交时间' }}</dt>
             <dd class="tabular-nums">{{ dated(task.legacyEnterprisePull.committedAt) }}</dd>
             <dt class="text-muted-foreground">更新企业</dt>
             <dd class="tabular-nums">{{ task.legacyEnterprisePull.updated }} 家</dd>
@@ -309,7 +309,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             <dd class="tabular-nums">{{ task.legacyEnterprisePull.pending }} 条</dd>
             <template v-if="task.legacyEnterprisePull.fieldIssues">
               <dt class="text-muted-foreground">资料值需核对</dt>
-              <dd class="tabular-nums">{{ task.legacyEnterprisePull.fieldIssues }} 条</dd>
+              <dd class="tabular-nums">{{ task.legacyEnterprisePull.fieldIssues }} 家</dd>
             </template>
           </dl>
           <!-- 产物说明与它的禁用原因同属详情卡，不另起标题层级。 -->

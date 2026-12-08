@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { expect, it } from 'vitest'
 import { readPostgresEnterpriseDetails } from '../../../layers/core/server/utils/enterprise-directory-postgres'
-import { updateLegacyEnterpriseDirectory } from '../../../layers/core/server/utils/legacy-enterprise-directory'
+import { planLegacyEnterpriseDirectory, updateLegacyEnterpriseDirectoryBatch } from '../../../layers/core/server/utils/legacy-enterprise-directory'
 import type { LegacyEnterpriseRow } from '../../../layers/core/server/utils/jobs/legacy-enterprise-source'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
@@ -26,12 +26,14 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
           ('多个候选一', '多个候选一', '91330200000000002L'),
           ('多个候选二', '多个候选二', '９１３３０２００００００００００２Ｌ'),
           ('源无本地企业', '源无本地企业', '91330200000000003P'),
-          ('重复来源企业', '重复来源企业', '91330200000000004T');
+          ('重复来源企业', '重复来源企业', '91330200000000004T'),
+          ('已移出企业', '已移出企业', '913302000000000061');
+        INSERT INTO business.enterprise_directory (enterprise_id, removed_reason) VALUES (6, '本地移出决定');
         INSERT INTO business.enterprise_address VALUES (1, 'operating', '本地经营地址'), (4, 'registered', '本地注册地址');
         INSERT INTO business.enterprise_alias (enterprise_id, name, name_norm, source_kind, verification_status, note, created_at)
           VALUES (1, '本地别名', '本地别名', 'manual', 'confirmed', '本地备注', '2026-01-01');
         INSERT INTO business.enterprise_region (code, name, parent_code, level)
-          VALUES ('339999', '合成区', NULL, 2), ('339999001', '合成街道', '339999', 3);
+          VALUES ('339998', '另一区', NULL, 2), ('339999', '合成区', NULL, 2), ('339999001', '合成街道', '339999', 3);
         INSERT INTO business.enterprise_industry (code, input_id, name, level)
           VALUES ('9911', 'synthetic-9911', '合成行业', 3);
       `)
@@ -46,9 +48,13 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
         sourceRow('９１３３０２００００００００００４Ｔ'),
         sourceRow('91330200000000005X'),
       ]
-      const pull = (rows: LegacyEnterpriseRow[]) => db.transaction(tx => updateLegacyEnterpriseDirectory(tx, rows, {
-        jobId: crypto.randomUUID(), adminId: 'synthetic-admin', checkCancelled: async () => {},
-      }))
+      const pull = (rows: LegacyEnterpriseRow[]) => db.transaction(async tx => {
+        const plan = await planLegacyEnterpriseDirectory(tx, rows)
+        const changes = await updateLegacyEnterpriseDirectoryBatch(tx, rows, [...plan.matches], {
+          jobId: crypto.randomUUID(), adminId: 'synthetic-admin',
+        })
+        return { ...changes, pending: plan.pending }
+      })
 
       expect(await pull([good, ...pending])).toEqual({ updated: 1, pending: 6, fieldIssues: 0 })
       const first = await readPostgresEnterpriseDetails(db, 1)
@@ -65,12 +71,37 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
       })
       expect(await readPostgresEnterpriseDetails(db, 4)).toMatchObject({ registeredAddress: '本地注册地址' })
       expect((await pool.query('SELECT id FROM business.enterprise ORDER BY id')).rows.map(({ id }) => id))
-        .toEqual(['1', '2', '3', '4', '5'])
+        .toEqual(['1', '2', '3', '4', '5', '6'])
       expect((await pool.query('SELECT enterprise_id, address FROM business.enterprise_address ORDER BY enterprise_id, kind')).rows)
         .toEqual([{ enterprise_id: '1', address: '本地经营地址' }, { enterprise_id: '1', address: '源地址二号' },
           { enterprise_id: '4', address: '本地注册地址' }])
       expect((await pool.query('SELECT name, note FROM business.enterprise_alias ORDER BY id')).rows)
         .toEqual([{ name: '本地别名', note: '本地备注' }, { name: '同步原名', note: expect.any(String) }])
+
+      expect(await pull([{ ...good, county: '另一区', region: null, registered_place: null, industry_code: null, enterprise_name: null }]))
+        .toEqual({ updated: 1, pending: 0, fieldIssues: 1 })
+      expect(await readPostgresEnterpriseDetails(db, 1)).toMatchObject({
+        name: '同步新名', districtCode: '339998', townshipCode: null, registeredAddress: null, industryCode: null,
+        operatingAddress: '本地经营地址',
+      })
+      expect(await pull([{ ...good, county: null, region: null, registered_place: null, industry_code: null }]))
+        .toEqual({ updated: 1, pending: 0, fieldIssues: 0 })
+      expect(await readPostgresEnterpriseDetails(db, 1)).toMatchObject({ districtCode: null, townshipCode: null })
+
+      await pool.query("INSERT INTO business.enterprise_merge VALUES (5, 4, '已核准归并', '2026-01-01')")
+      const same = { enterprise_name: '源无本地企业', registered_place: '相同地址' }
+      const linked = [sourceRow('91330200000000003P', same), sourceRow('91330200000000004T', same)]
+      expect(await pull([...linked, sourceRow('913302000000000061', { enterprise_name: '源端仍收录' })]))
+        .toEqual({ updated: 1, pending: 0, fieldIssues: 0 })
+      const merged = await readPostgresEnterpriseDetails(db, 4)
+      expect(merged).toMatchObject({ registeredAddress: '相同地址', revision: 2 })
+      expect(await pull(linked)).toEqual({ updated: 0, pending: 0, fieldIssues: 0 })
+      expect(await pull([linked[0]!, { ...linked[1]!, registered_place: '冲突地址' }]))
+        .toEqual({ updated: 0, pending: 0, fieldIssues: 1 })
+      expect(await readPostgresEnterpriseDetails(db, 4)).toEqual(merged)
+      expect(await readPostgresEnterpriseDetails(db, 6)).toMatchObject({
+        name: '已移出企业', removedReason: '本地移出决定', registeredAddress: null, revision: 1,
+      })
     } finally {
       await connection.close()
       fixture.close()

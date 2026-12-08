@@ -326,11 +326,15 @@ export function setEnterpriseRemoved(db: NodePgDatabase, id: number, revision: n
 export async function applyLegacyEnterpriseDetails(
   tx: Transaction,
   before: NonNullable<Awaited<ReturnType<typeof readPostgresEnterpriseDetails>>>,
-  fields: Codes & { name?: string; registeredAddress?: string },
+  fields: Codes & { name?: string; registeredAddress?: string | null },
   audit: ReviewedAttachment['audit'],
 ) {
-  const { name, registeredAddress, ...codes } = fields
-  const next = { ...before, ...codes }
+  const { name, registeredAddress, districtCode, townshipCode, industryCode } = fields
+  const next = {
+    districtCode: districtCode === undefined ? before.districtCode : districtCode,
+    townshipCode: townshipCode === undefined ? before.townshipCode : townshipCode,
+    industryCode: industryCode === undefined ? before.industryCode : industryCode,
+  }
   const renamed = name !== undefined && name !== before.name
   const addressChanged = registeredAddress !== undefined && registeredAddress !== before.registeredAddress
   const codesChanged = next.districtCode !== before.districtCode || next.townshipCode !== before.townshipCode
@@ -341,7 +345,9 @@ export async function applyLegacyEnterpriseDetails(
     const current = await enterpriseProfileState(tx, before.id)
     await applyEnterpriseProfileChange(tx, current, { name }, { ...audit, previousName: before.name })
   }
-  if (addressChanged) {
+  if (addressChanged && registeredAddress === null) {
+    await tx.delete(enterpriseAddress).where(and(eq(enterpriseAddress.enterpriseId, before.id), eq(enterpriseAddress.kind, 'registered')))
+  } else if (addressChanged && registeredAddress !== null) {
     await tx.insert(enterpriseAddress).values({ enterpriseId: before.id, kind: 'registered', address: registeredAddress })
       .onConflictDoUpdate({
         target: [enterpriseAddress.enterpriseId, enterpriseAddress.kind],

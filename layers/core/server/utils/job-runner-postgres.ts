@@ -42,7 +42,7 @@ export interface PostgresJobContext {
   readonly logContext: Readonly<LogContext>
   readonly executionPrincipal: Readonly<JobExecutionPrincipal>
   progress(done: number, total: number): Promise<void>
-  checkpoint(result: unknown, transaction?: NodePgDatabase): Promise<void>
+  checkpoint(result: unknown, transaction?: NodePgDatabase, progress?: { done: number; total: number }): Promise<void>
   cancelled(): Promise<boolean>
   trackSubmissions<T>(run: TrackSubmissions<T>): Promise<T>
 }
@@ -234,8 +234,8 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
             counts: done === 0 && total === 0 ? { done, total } : makeProgress(done, total) }, logContext)
         }
       },
-      async checkpoint(result, transaction = connection) {
-        if (!await setPostgresJobResult(transaction, id, expected, result)) throw new Error('任务领取已失效')
+      async checkpoint(result, transaction = connection, progress) {
+        if (!await setPostgresJobResult(transaction, id, expected, result, progress)) throw new Error('任务领取已失效')
       },
       async cancelled() { return signal.aborted || postgresJobCancellationRequested(connection, id, claimToken) },
     }

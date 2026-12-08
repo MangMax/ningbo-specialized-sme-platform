@@ -3,7 +3,7 @@ import { asc, isNotNull } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { enterprise, enterpriseIndustry, enterpriseMerge, enterpriseRegion } from '../../../../db/postgresql/enterprise-tables'
 import { legacyEnterpriseUscc } from '../../lib/enterprise-uscc'
-import { EnterpriseKernelError, enterpriseDetailsSchema, enterpriseFieldsSchema, type EnterpriseFields } from './enterprise-contract'
+import { EnterpriseKernelError, enterpriseDetailsSchema, enterpriseFieldsSchema } from './enterprise-contract'
 import { readPostgresEnterpriseDetailsBatch } from './enterprise-directory-postgres'
 import { applyLegacyEnterpriseDetails, lockReviewedEnterpriseBatch } from './enterprise-directory-postgres-write'
 import { canonicalEnterpriseId } from './enterprise-identity-postgres'
@@ -11,15 +11,15 @@ import type { LegacyEnterpriseRow } from './jobs/legacy-enterprise-source'
 
 type Transaction = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 
-async function matchSource(tx: Transaction, rows: LegacyEnterpriseRow[]) {
-  const identities = await tx.select({ id: enterprise.id, uscc: enterprise.usccNorm }).from(enterprise)
+export async function planLegacyEnterpriseDirectory(db: NodePgDatabase, rows: LegacyEnterpriseRow[]) {
+  const identities = await db.select({ id: enterprise.id, uscc: enterprise.usccNorm }).from(enterprise)
     .where(isNotNull(enterprise.usccNorm)).orderBy(asc(enterprise.id))
-  const merged = new Set((await tx.select({ id: enterpriseMerge.fromEnterpriseId }).from(enterpriseMerge)).map(row => row.id))
+  const merged = new Set((await db.select({ id: enterpriseMerge.fromEnterpriseId }).from(enterpriseMerge)).map(row => row.id))
   const owners = new Map<string, Set<number>>()
   for (const { id, uscc } of identities) {
     const identity = legacyEnterpriseUscc(uscc)
     if (identity.verdict !== 'ok') continue
-    const canonical = merged.has(id) ? await canonicalEnterpriseId(tx, id) : id
+    const canonical = merged.has(id) ? await canonicalEnterpriseId(db, id) : id
     if (canonical === null) continue
     const candidates = owners.get(identity.code) ?? new Set<number>()
     candidates.add(canonical)
@@ -31,97 +31,119 @@ async function matchSource(tx: Transaction, rows: LegacyEnterpriseRow[]) {
     return identity.verdict === 'ok' ? identity.code : null
   })
   const matches = new Map<number, LegacyEnterpriseRow[]>()
+  let pending = 0
   for (const [code, group] of source) {
-    if (code === null || group.length !== 1) continue
-    const candidates = owners.get(code)
-    if (candidates?.size !== 1) continue
-    const [owner] = candidates
-    const matchesForOwner = matches.get(owner!) ?? []
-    matchesForOwner.push(group[0]!)
-    matches.set(owner!, matchesForOwner)
+    const candidates = code === null ? undefined : owners.get(code)
+    if (group.length !== 1 || candidates?.size !== 1) {
+      pending += group.length
+      continue
+    }
+    const id = [...candidates][0]!
+    const matched = matches.get(id) ?? []
+    matched.push(group[0]!)
+    matches.set(id, matched)
   }
-  // A canonical enterprise can be reachable by more than one historical credit code.
-  return [...matches].flatMap(([id, group]) => group.length === 1 ? [{ id, row: group[0]! }] : [])
+  return { matches, pending }
 }
 
-function readText(raw: string | null) {
-  return raw?.trim() || undefined
-}
-
-type Region = Pick<typeof enterpriseRegion.$inferSelect, 'code' | 'name' | 'parentCode' | 'level'>
+type Region = typeof enterpriseRegion.$inferSelect
 function uniqueCode(regions: Region[], value: string) {
   const matches = regions.filter(region => region.code === value || region.name === value)
   return matches.length === 1 ? matches[0]!.code : undefined
 }
 
-export async function updateLegacyEnterpriseDirectory(
+function consensus<T>(values: readonly (T | undefined)[]) {
+  const first = values[0]
+  return first !== undefined && values.every(value => value === first) ? first : undefined
+}
+
+async function readDictionaries(tx: Transaction) {
+  const regions = await tx.select().from(enterpriseRegion)
+  return {
+    districts: regions.filter(region => region.level === 2),
+    townships: Map.groupBy(regions.filter(region => region.level === 3), region => region.parentCode),
+    industries: new Set((await tx.select().from(enterpriseIndustry)).filter(row => row.level === 3).map(row => row.code)),
+  }
+}
+
+type Details = Awaited<ReturnType<typeof readPostgresEnterpriseDetailsBatch>>[number]
+type Dictionaries = Awaited<ReturnType<typeof readDictionaries>>
+
+function readOwnedFields(rows: LegacyEnterpriseRow[], before: Details, { districts, townships, industries }: Dictionaries) {
+  const names = rows.map(({ enterprise_name }) => enterpriseFieldsSchema.shape.name.safeParse(enterprise_name))
+  const addresses = rows.map(({ registered_place }) => enterpriseDetailsSchema.shape.registeredAddress.safeParse(registered_place))
+  const districtCodes = rows.map(({ county }) => county === null ? null : uniqueCode(districts, county.trim()))
+  const industryCodes = rows.map(({ industry_code: raw }) => {
+    if (raw === null) return null
+    const code = raw.trim()
+    return /^\d{4}$/.test(code) && industries.has(code) ? code : undefined
+  })
+
+  const name = consensus(names.map(parsed => parsed.data))
+  const registeredAddress = consensus(addresses.map(parsed => parsed.data))
+  let districtCode = consensus(districtCodes)
+  const industryCode = consensus(industryCodes)
+  const townshipCodes = rows.map(({ region }, index) => {
+    if (region === null) return null
+    const district = districtCodes[index]
+    return district == null ? undefined : uniqueCode(townships.get(district) ?? [], region.trim())
+  })
+  let townshipCode = consensus(townshipCodes)
+  let issue = [name, registeredAddress, districtCode, industryCode, townshipCode].includes(undefined)
+
+  // When a district or township is rejected, the surviving pair still has to belong together.
+  const targetDistrict = districtCode === undefined ? before.districtCode : districtCode
+  const targetTownship = townshipCode === undefined ? before.townshipCode : townshipCode
+  if (targetTownship !== null && !townships.get(targetDistrict)?.some(region => region.code === targetTownship)) {
+    if (districtCode !== undefined && townshipCode === undefined) districtCode = undefined
+    else townshipCode = undefined
+    issue = true
+  }
+  return { issue, fields: { name, registeredAddress, districtCode, townshipCode, industryCode } }
+}
+
+export async function updateLegacyEnterpriseDirectoryBatch(
   tx: Transaction,
   rows: LegacyEnterpriseRow[],
-  options: { jobId: string; adminId: string; checkCancelled(): Promise<void> },
+  batch: [number, LegacyEnterpriseRow[]][],
+  options: { jobId: string; adminId: string },
 ) {
-  const candidates = new Map((await matchSource(tx, rows)).map(({ id, row }) => [id, row]))
-  await lockReviewedEnterpriseBatch(tx, [...candidates.keys()], [])
-  // Recheck after taking the directory's writer locks. A concurrent merge may
-  // have redirected an enterprise while this task was waiting for its lock.
-  const matches = (await matchSource(tx, rows)).filter(({ id, row }) => candidates.get(id) === row)
-  const regions = await tx.select().from(enterpriseRegion)
-  const districts = regions.filter(region => region.level === 2)
-  const townships = Map.groupBy(regions.filter(region => region.level === 3), region => region.parentCode)
-  const industries = new Set((await tx.select().from(enterpriseIndustry)).filter(row => row.level === 3).map(row => row.code))
-  const names = new Map(matches.map(({ id, row }) => [
-    id, enterpriseFieldsSchema.shape.name.safeParse(readText(row.enterprise_name)),
-  ]))
-  const details = await readPostgresEnterpriseDetailsBatch(tx, matches.map(match => match.id))
-  const current = new Map(details.filter(row => row.mergedInto === null && row.removedReason === null)
-    .map(row => [row.id, row]))
-  const renames = [...current].flatMap(([id, before]) => {
-    const name = names.get(id)!
-    return name.success && name.data && name.data !== before.name ? [{ id, name: name.data }] : []
-  })
-  await lockReviewedEnterpriseBatch(tx, renames.map(row => row.id), renames.map(row => ({ name: row.name })))
+  const ids = batch.map(([id]) => id)
+  await lockReviewedEnterpriseBatch(tx, ids, [])
+  // A concurrent identity edit may invalidate the grouping. Abort this batch so a fresh pull can regroup.
+  const current = (await planLegacyEnterpriseDirectory(tx, rows)).matches
+  if (batch.some(([id, expected]) => {
+    const actual = current.get(id)
+    return actual?.length !== expected.length || expected.some((row, index) => actual[index] !== row)
+  })) throw new Error('Legacy enterprise identity changed during pull')
+
+  const details = await readPostgresEnterpriseDetailsBatch(tx, ids)
+  const dictionaries = await readDictionaries(tx)
+  const entries = details.filter(row => row.removedReason === null).map(before => ({
+    before, ...readOwnedFields(current.get(before.id)!, before, dictionaries),
+  }))
+  const renames = entries.filter(({ before, fields }) => fields.name !== undefined && fields.name !== before.name)
+  await lockReviewedEnterpriseBatch(tx, renames.map(({ before }) => before.id), renames.map(({ fields }) => ({ name: fields.name })))
 
   let updated = 0
-  let pending = rows.length - matches.length
   let fieldIssues = 0
-  for (const [index, { id, row }] of matches.entries()) {
-    if (index % 100 === 0) await options.checkCancelled()
-    const before = current.get(id)
-    if (!before) {
-      pending++
-      continue
-    }
-    const name = names.get(id)!
-    const address = enterpriseDetailsSchema.shape.registeredAddress.optional().safeParse(readText(row.registered_place))
-    const district = readText(row.county)
-    const township = readText(row.region)
-    const industry = readText(row.industry_code)
-    const districtCode = district ? uniqueCode(districts, district) : undefined
-    const townshipCode = township && (!district || districtCode)
-      ? uniqueCode(townships.get(districtCode ?? before.districtCode) ?? [], township)
-      : undefined
-    const codes: Pick<EnterpriseFields, 'districtCode' | 'townshipCode' | 'industryCode'> = {}
-    // Keep an existing township if the incoming row cannot establish its replacement in the new district.
-    const districtConflict = districtCode && districtCode !== before.districtCode && before.townshipCode && !townshipCode
-    if (districtCode && !districtConflict) codes.districtCode = districtCode
-    if (townshipCode) codes.townshipCode = townshipCode
-    if (industry && /^\d{4}$/.test(industry) && industries.has(industry)) codes.industryCode = industry
-
-    let issue = !name.success || !address.success || Boolean(districtConflict
-      || (district && !districtCode) || (township && !townshipCode) || (industry && !codes.industryCode))
-    const key = `legacy-enterprise-pull:${options.jobId}:${id}`
-    const audit = { idempotencyKey: key, requestHash: createHash('sha256').update(JSON.stringify(name.data ?? null)).digest('hex'),
+  for (const { before, fields, issue } of entries) {
+    let hasIssue = issue
+    const key = `legacy-enterprise-pull:${options.jobId}:${before.id}`
+    const audit = {
+      idempotencyKey: key, requestHash: createHash('sha256').update(JSON.stringify(fields)).digest('hex'),
       actor: { type: 'user' as const, id: `admin:${options.adminId}` },
-      basis: '旧源只读同步：enterprise_zjtx_summary' }
-    const fields = { ...codes, registeredAddress: address.success ? address.data ?? undefined : undefined }
+      basis: '旧源只读同步：enterprise_zjtx_summary',
+    }
     try {
-      if (await applyLegacyEnterpriseDetails(tx, before, { ...fields, name: name.success ? name.data : undefined }, audit)) updated++
+      if (await applyLegacyEnterpriseDetails(tx, before, fields, audit)) updated++
     } catch (error) {
       if (!(error instanceof EnterpriseKernelError) || !['identity_conflict', 'alias_lifecycle_required'].includes(error.code)) throw error
       // The name guard rejects before it writes anything. Other source fields can still advance.
-      issue = true
-      if (await applyLegacyEnterpriseDetails(tx, before, fields, audit)) updated++
+      hasIssue = true
+      if (await applyLegacyEnterpriseDetails(tx, before, { ...fields, name: undefined }, audit)) updated++
     }
-    if (issue) fieldIssues++
+    if (hasIssue) fieldIssues++
   }
-  return { updated, pending, fieldIssues }
+  return { updated, fieldIssues }
 }

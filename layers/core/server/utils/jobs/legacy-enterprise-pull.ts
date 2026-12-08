@@ -5,12 +5,14 @@ import { job } from '../../../../../db/postgresql/job-tables'
 import { LEGACY_ENTERPRISE_PULL_KIND, type LegacyEnterprisePullResult } from '../../../lib/legacy-enterprise-pull'
 import type { TaskSummaryProjection } from '../../../lib/task-center'
 import type { JobSpec } from '../job-contract'
-import { updateLegacyEnterpriseDirectory } from '../legacy-enterprise-directory'
+import { planLegacyEnterpriseDirectory, updateLegacyEnterpriseDirectoryBatch } from '../legacy-enterprise-directory'
 import { legacyEnterpriseSourceConfigured, readLegacyEnterpriseSource } from './legacy-enterprise-source'
 
 const parameters = z.strictObject({ clientRequestId: z.uuid() })
 const sourceReadError = '无法读取受控旧源，请核对连接配置后重新拉取。'
 const cancelled = Symbol('legacy-enterprise-pull-cancelled')
+// A renamed enterprise can hold two name advisory locks. Bound them per transaction.
+const enterpriseBatchSize = 250
 
 export const legacyEnterprisePullSpec: JobSpec = {
   kind: LEGACY_ENTERPRISE_PULL_KIND,
@@ -52,20 +54,38 @@ export const legacyEnterprisePullSpec: JobSpec = {
       const checkCancelled = async () => {
         if (await ctx.cancelled()) throw cancelled
       }
+      let result: LegacyEnterprisePullResult | null = null
       try {
-        const result = await ctx.db.transaction(async tx => {
-          await checkCancelled()
-          const counts = await updateLegacyEnterpriseDirectory(tx, rows, {
-            jobId: ctx.jobId, adminId, checkCancelled,
-          })
-          await checkCancelled()
-          const receipt: LegacyEnterprisePullResult = { ...counts, committedAt: new Date().toISOString() }
-          await ctx.checkpoint(receipt, tx)
-          return receipt
+        const plan = await ctx.db.transaction(tx => planLegacyEnterpriseDirectory(tx, rows), {
+          isolationLevel: 'repeatable read', accessMode: 'read only',
         })
-        return { result, progress: { done: rows.length, total: rows.length } }
+        const entries = [...plan.matches].sort(([left], [right]) => left - right)
+        let done = plan.pending
+        for (let start = 0; start < Math.max(1, entries.length); start += enterpriseBatchSize) {
+          await checkCancelled()
+          const batch = entries.slice(start, start + enterpriseBatchSize)
+          const nextDone = done + batch.reduce((sum, [, group]) => sum + group.length, 0)
+          const previous = result
+          result = await ctx.db.transaction(async tx => {
+            const counts = batch.length
+              ? await updateLegacyEnterpriseDirectoryBatch(tx, rows, batch, { jobId: ctx.jobId, adminId })
+              : { updated: 0, fieldIssues: 0 }
+            await checkCancelled()
+            const receipt: LegacyEnterprisePullResult = {
+              updated: (previous?.updated ?? 0) + counts.updated,
+              fieldIssues: (previous?.fieldIssues ?? 0) + counts.fieldIssues,
+              pending: plan.pending,
+              committedAt: new Date().toISOString(),
+            }
+            await ctx.checkpoint(receipt, tx, { done: nextDone, total: rows.length })
+            return receipt
+          })
+          done = nextDone
+        }
+        return { result }
       } catch (error) {
-        if (error === cancelled || await ctx.cancelled()) return { result: null, cancelled: true }
+        if (error === cancelled || await ctx.cancelled()) return { result, cancelled: true }
+        // The runner preserves the last committed checkpoint when it marks this execution failed.
         throw error
       }
     },
