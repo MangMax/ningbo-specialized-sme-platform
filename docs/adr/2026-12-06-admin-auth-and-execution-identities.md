@@ -135,7 +135,7 @@
 
 ### 4.1 首位管理员初始化与后续受控开通/恢复 CLI（`scripts/admin-auth.mjs`）
 
-在持有 PostgreSQL 连接的受控服务端终端执行（`#948` 实现），严格区分**首位初始化**与**后续按人开通/恢复**，不设用户管理页面、不增新角色、不增新列：
+以下是 `#948` 在持有 PostgreSQL 连接的受控服务端终端提供的命令，区分**首位初始化**与**后续按人开通/恢复**。[#958 的后续决定](2026-12-07-admin-account-management.md)授权由 `#959` 实施受控浏览器管理，首位初始化与应急恢复仍由运维执行：
 
 1. **`bootstrap --email <email> --name <name>`（仅首位初始化）**：
    - 密码仅接受 TTY 隐藏输入或一次性文件描述符，使用 Better Auth 内置 scrypt 哈希写入 `business.auth_account`（`provider_id = 'credential'`, `account_id = user.id`），严禁进入 Git、日志或 stdout。
