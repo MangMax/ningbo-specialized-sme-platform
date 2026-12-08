@@ -81,9 +81,10 @@ export async function manageAdminAccounts(event: H3Event, write: boolean) {
       // A grant that arrived after the initial check can take effect on the next request.
       if (!passwordHash) return { status: 403, code: 'account_management_required' }
       const created = await insertAdminAccount(tx, { email: command.email, name: command.name, passwordHash })
-      return created
-        ? { status: 201, targetId: created }
-        : { status: 409, code: 'admin_email_exists' }
+      if (created) return { status: 201, targetId: created }
+      const [existing] = await tx.select({ id: authUser.id }).from(authUser)
+        .where(eq(authUser.email, command.email)).limit(1)
+      return { status: 409, code: 'admin_email_exists', targetId: existing?.id }
     }
     if (!target) return { status: 404, code: 'admin_not_found' }
     if (target.id === principal.id) return { status: 409, code: 'admin_self_change', targetId }

@@ -133,11 +133,19 @@ it('protects account management, revokes old access, and serializes concurrent d
 
     const expectedAudit = { operation: 'auth.account.create', outcome: 'success', resourceId: bobId,
       actor: { type: 'admin', id: aliceId, via: 'session' } }
+    let duplicateAuditId: string | undefined
     for (const [field, id] of [['actorId', aliceId], ['resourceId', bobId]] as const) {
       const query = new URLSearchParams({ [field]: id, source: 'auth', operation: 'auth.account.create', outcome: 'success' })
       const result = (await request('/api/logs?' + query, { headers: a }).then(r => r.json())).rows
       expect(result).toMatchObject([expectedAudit])
       expect(JSON.stringify(result)).not.toContain(bob.email)
+      query.set('outcome', 'denied')
+      const denied = (await request('/api/logs?' + query, { headers: a }).then(r => r.json())).rows
+      const duplicate = denied.filter((row: { errorCode?: string }) => row.errorCode === 'admin_email_exists')
+      expect(duplicate).toMatchObject([{ ...expectedAudit, outcome: 'denied', id: expect.any(String) }])
+      expect(JSON.stringify(duplicate)).not.toContain(bob.email)
+      duplicateAuditId ??= duplicate[0].id
+      expect(duplicate[0].id).toBe(duplicateAuditId)
     }
     expect(await request('/api/logs/' + auditId, { headers: a }).then(r => r.json())).toMatchObject(expectedAudit)
 

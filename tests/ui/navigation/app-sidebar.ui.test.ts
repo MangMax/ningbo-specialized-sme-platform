@@ -57,7 +57,7 @@ it('shows ordered business and platform menus and follows the current route', as
       ['定时任务', '/scheduled-tasks'],
       ['运行日志', '/logs'],
       ['字典管理', '/dictionaries'],
-      ['密钥配置', '/settings'],
+      ['设置', '/settings'],
     ])
     expect(business.get('a[aria-current="page"]').text()).toBe('关联办理')
 
