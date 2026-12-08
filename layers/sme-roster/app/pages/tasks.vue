@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import LegacyEnterprisePullButton from '#core/app/components/tasks/LegacyEnterprisePullButton.vue'
 import TaskListPanel from '#core/app/components/tasks/TaskListPanel.vue'
 import { TASK_EXPORTS, taskArtifactExpiry, type TaskExportTitle } from '../../lib/sme-roster/task-exports'
+import { LEGACY_ENTERPRISE_PULL_KIND } from '#core/lib/legacy-enterprise-pull'
 import { TASK_STATES } from '#core/lib/task-center'
 import type { TaskList, TaskSummary } from '../../lib/sme-roster/task-summary'
 import { getTaskGroups, resolveTaskFilters, getTaskTabs } from '#core/lib/task-catalog'
@@ -92,6 +93,11 @@ const failureDescription = computed(() => {
   const targetClause = targetScope === sourceScope ? '' : `；请求目标为${targetScope}`
   return `保留上次结果（${sourceScope}）${targetClause}。${order}将在 ${retryIn.value / 1000} 秒后重试。`
 })
+function handleLegacyPullAccepted(id: string) {
+  announce('已受理旧源企业同步；任务在后台执行，状态以下方详情为准。', id)
+  void navigate({ job: id })
+  reload()
+}
 function navigate(patch: Record<string, string | number | undefined>) { return router.push({ path: '/tasks', query: { ...route.query, ...patch } }) }
 function setTab(value: string | number) {
   if (taskTabs.some(tab => tab.id === value)) void navigate({ tab: String(value), group: undefined, titleCode: undefined, page: 1, job: undefined })
@@ -263,7 +269,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             <LegacyEnterprisePullButton
               v-if="data?.authorized && (tab === 'all' || (tab === 'core' && (!group || group === 'enterprise')))"
               :disabled="stale"
-              @accepted="id => { void navigate({ job: id }); reload() }"
+              @accepted="handleLegacyPullAccepted"
             />
             <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
             <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
@@ -272,8 +278,21 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         </template>
         <template #status="{ row }">
-          <span v-if="row.legacyEnterprisePull" class="text-muted-foreground text-xs">
-            更新 {{ row.legacyEnterprisePull.updated }} 家 · 待核 {{ row.legacyEnterprisePull.pending }} 条
+          <span v-if="row.legacyEnterprisePull" class="text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums">
+            <span v-if="row.state === 'failed' || row.state === 'cancelled'" class="text-warning font-medium">部分已提交</span>
+            <span v-if="row.state === 'failed' || row.state === 'cancelled'" aria-hidden="true">·</span>
+            <span>{{ row.state === 'done' && row.legacyEnterprisePull.updated === 0 ? '无企业变更' : `更新 ${row.legacyEnterprisePull.updated} 家` }}</span>
+            <template v-if="row.legacyEnterprisePull.pending > 0 || row.state === 'done'">
+              <span aria-hidden="true">·</span>
+              <span>身份待核 {{ row.legacyEnterprisePull.pending }} 条</span>
+            </template>
+            <template v-if="row.legacyEnterprisePull.fieldIssues > 0">
+              <span aria-hidden="true">·</span>
+              <span class="text-warning font-medium">资料异常 {{ row.legacyEnterprisePull.fieldIssues }} 家</span>
+            </template>
+          </span>
+          <span v-else-if="row.kind === LEGACY_ENTERPRISE_PULL_KIND && (row.state === 'failed' || row.state === 'cancelled')" class="text-muted-foreground text-xs">
+            未写入基础库
           </span>
           <span v-if="row.export?.artifact" class="text-muted-foreground text-xs">{{ availabilityLabels[row.export.artifact.availability] }}</span>
         </template>
@@ -292,26 +311,90 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
       <div data-testid="task-detail-scroll">
         <p v-if="exportNotice" :role="exportNotice.tone" :aria-live="exportNotice.tone === 'status' ? 'polite' : 'assertive'" data-testid="export-notice" class="mb-4 text-sm break-words" :class="exportNotice.tone === 'alert' && 'text-destructive'">{{ exportNotice.text }}</p>
         <RosterTaskDetail v-if="job" :id="job" :dated="dated" @close="closeDetail" @changed="refresh">
+        <template #summary="{ task }">
+          <section
+            v-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && (task.legacyEnterprisePull || task.state === 'failed' || task.state === 'cancelled')"
+            aria-label="旧源同步结果"
+            data-testid="legacy-pull-summary"
+            class="border-border bg-surface-sunken/50 flex min-w-0 flex-col gap-3 rounded-lg border p-3.5 text-sm"
+          >
+            <div v-if="task.state === 'done' && task.legacyEnterprisePull" class="flex flex-col gap-1">
+              <p class="text-foreground font-medium">
+                {{ task.legacyEnterprisePull.updated === 0
+                  ? '同步已完成，本次无企业资料变更。'
+                  : `同步已完成，共更新 ${task.legacyEnterprisePull.updated} 家企业基本资料。` }}
+              </p>
+              <p v-if="task.legacyEnterprisePull.updated === 0" class="text-muted-foreground text-xs leading-relaxed">
+                <template v-if="task.legacyEnterprisePull.pending > 0 || task.legacyEnterprisePull.fieldIssues > 0">
+                  {{ [
+                    task.legacyEnterprisePull.pending > 0 ? `${task.legacyEnterprisePull.pending} 条源记录身份待核` : '',
+                    task.legacyEnterprisePull.fieldIssues > 0 ? `${task.legacyEnterprisePull.fieldIssues} 家企业存在资料异常（已保留本地原值）` : '',
+                  ].filter(Boolean).join('，') }}。
+                </template>
+                <template v-else>全部匹配企业的已核准基本资料均与旧源一致。</template>
+              </p>
+            </div>
+
+            <div
+              v-else-if="(task.state === 'failed' || task.state === 'cancelled') && task.legacyEnterprisePull"
+              class="border-warning-border bg-warning-bg text-warning rounded-md border px-3 py-2 text-xs leading-relaxed"
+            >
+              任务已{{ task.state === 'cancelled' ? '取消' : '中断' }}，以下已提交批次仍保留在企业基础库（不回滚）。原任务不支持续跑，核对后可点击下方“发起新拉取”重新同步。
+            </div>
+
+            <p v-else-if="task.state === 'failed' || task.state === 'cancelled'" class="text-muted-foreground text-xs leading-relaxed">
+              任务在提交任何批次前已{{ task.state === 'cancelled' ? '取消' : '失败' }}，企业基础库未发生变更。核对后可点击下方“发起新拉取”。
+            </p>
+
+            <dl v-if="task.legacyEnterprisePull" class="grid grid-cols-2 gap-x-4 gap-y-2.5">
+              <div class="flex flex-col gap-0.5">
+                <dt class="text-muted-foreground text-xs">已处理源记录</dt>
+                <dd class="text-foreground font-medium tabular-nums">
+                  {{ task.progress.total === null ? `${task.progress.done} 条` : `${task.progress.done} / ${task.progress.total} 条` }}
+                </dd>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <dt class="text-muted-foreground text-xs">更新企业</dt>
+                <dd class="text-foreground font-semibold tabular-nums">{{ task.legacyEnterprisePull.updated }} 家</dd>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <dt class="text-muted-foreground text-xs">身份待核</dt>
+                <dd class="text-foreground tabular-nums">{{ task.legacyEnterprisePull.pending }} 条</dd>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <dt class="text-muted-foreground text-xs">资料异常</dt>
+                <dd class="tabular-nums" :class="task.legacyEnterprisePull.fieldIssues > 0 ? 'text-warning font-medium' : 'text-foreground'">
+                  {{ task.legacyEnterprisePull.fieldIssues }} 家
+                </dd>
+              </div>
+            </dl>
+
+            <div v-if="task.legacyEnterprisePull" class="border-border-secondary flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
+              <span class="text-muted-foreground">
+                最后提交时间：<time :datetime="task.legacyEnterprisePull.committedAt" class="text-foreground tabular-nums">{{ dated(task.legacyEnterprisePull.committedAt) }}</time>
+              </span>
+              <NuxtLink to="/enterprise-library" class="text-primary font-medium underline underline-offset-4">
+                前往企业基础库查看
+              </NuxtLink>
+            </div>
+          </section>
+        </template>
         <template #actions="{ task, current, refresh: refreshDetail }">
           <template v-if="task.export">
             <Button :disabled="!current || downloading || !task.export.canDownload" @click="downloadExport(task, refreshDetail)">{{ downloading ? '校验下载中…' : '下载 Excel' }}</Button>
             <Button variant="outline" :disabled="!current || submitting || !task.export.canRegenerate || !task.export.titleCode || !!exportDisabledReason(task.export.titleCode as TaskExportTitle)" @click="regenerate(task)">重新生成</Button>
             <Button v-if="discoveryFailed" variant="outline" :disabled="discovering" @click="discoverExports">重新发现导出能力</Button>
           </template>
+          <LegacyEnterprisePullButton
+            v-else-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && data?.authorized && (task.state === 'failed' || task.state === 'cancelled' || task.state === 'done')"
+            label="发起新拉取"
+            :variant="task.state === 'done' ? 'outline' : 'default'"
+            size="default"
+            :disabled="stale || !current"
+            @accepted="handleLegacyPullAccepted"
+          />
         </template>
         <template #content="{ task, exportSummary }">
-          <dl v-if="task.legacyEnterprisePull" class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            <dt class="text-muted-foreground">{{ task.state === 'done' ? '同步写入时间' : '最近提交时间' }}</dt>
-            <dd class="tabular-nums">{{ dated(task.legacyEnterprisePull.committedAt) }}</dd>
-            <dt class="text-muted-foreground">更新企业</dt>
-            <dd class="tabular-nums">{{ task.legacyEnterprisePull.updated }} 家</dd>
-            <dt class="text-muted-foreground">身份待核</dt>
-            <dd class="tabular-nums">{{ task.legacyEnterprisePull.pending }} 条</dd>
-            <template v-if="task.legacyEnterprisePull.fieldIssues">
-              <dt class="text-muted-foreground">资料值需核对</dt>
-              <dd class="tabular-nums">{{ task.legacyEnterprisePull.fieldIssues }} 家</dd>
-            </template>
-          </dl>
           <!-- 产物说明与它的禁用原因同属详情卡，不另起标题层级。 -->
           <div v-if="exportSummary" data-testid="export-artifact" class="flex min-w-0 flex-col gap-2">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">

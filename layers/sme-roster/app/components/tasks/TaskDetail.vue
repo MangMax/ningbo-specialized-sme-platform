@@ -4,6 +4,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskArtifactExpiry } from '../../../lib/sme-roster/task-exports'
 import type { TaskSummary } from '../../../lib/sme-roster/task-summary'
+import { LEGACY_ENTERPRISE_PULL_KIND } from '#core/lib/legacy-enterprise-pull'
 import { TASK_STATES } from '#core/lib/task-center'
 import { getTaskKind } from '#core/lib/task-catalog'
 import { useTaskSnapshot } from '#core/app/composables/useTaskSnapshot'
@@ -88,12 +89,20 @@ const current = computed(() => data.value?.id === props.id && sourceKey.value ==
 const actionReason = computed(() => {
   const state = data.value?.state
   if (!current.value || (!showActions.value && state !== 'failed' && state !== 'cancelled')) return ''
+  if (data.value?.kind === LEGACY_ENTERPRISE_PULL_KIND && !inFlight.value) return ''
   return capabilities.value?.reason ?? ''
 })
 const links = computed(() => (data.value?.links ?? []).filter(link => router.resolve(link.to).matched.length))
 // The page renders export-specific content in the `content` slot; a payload
 // without `export` must simply show nothing there.
 const exportSummary = computed(() => data.value?.export ?? null)
+
+function taskStateVariant(state: TaskSummary['state']) {
+  if (state === 'done') return 'success'
+  if (state === 'running' || state === 'queued') return 'info'
+  if (state === 'failed') return 'error'
+  return 'warning'
+}
 
 function format(iso: string | null | undefined, empty: string) {
   if (!iso) return empty
@@ -138,7 +147,7 @@ async function act(action: 'cancel' | 'retry') {
                 <span class="text-muted-foreground">·</span>
                 <span>{{ data.label }}</span>
               </template>
-              <Badge :variant="data.state === 'failed' ? 'destructive' : 'secondary'">{{ TASK_STATES[data.state] }}</Badge>
+              <Badge :variant="taskStateVariant(data.state)">{{ TASK_STATES[data.state] }}</Badge>
             </CardDescription>
           </div>
           <Button variant="ghost" size="sm" @click="emit('close')">关闭详情</Button>
@@ -176,6 +185,8 @@ async function act(action: 'cancel' | 'retry') {
             <p v-if="data.snapshot.truncated">仅展示前 20 个未完成位置，其余仍计入未完成范围。</p>
           </section>
           <Alert v-if="data.error" variant="destructive"><AlertTitle>任务错误</AlertTitle><AlertDescription>{{ data.error }}</AlertDescription></Alert>
+
+          <slot v-if="$slots.summary" name="summary" :task="data" :current="current" :refresh="refresh" />
 
           <template v-if="data.outcome">
             <p class="text-sm" data-testid="task-outcome">
