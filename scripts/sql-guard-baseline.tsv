@@ -32,7 +32,7 @@ layers/sme-roster/server/utils/title-cycle-disposition-postgres.ts	TO6xZrN6KhNwp
 # Justified exceptions: the optional third column records the reviewed reason.
 db/postgresql/admin-accounts.ts	T8Q56gK-7UEGTavl5sHpzf8WZXO6qipSTHdYAQ4kJRJE	Drizzle 无事务级 advisory lock 构造器，继续复用首次开通与账号变更的事务锁。
 db/postgresql/auth-account-management.sql	F4JSORp4_ykG00Fnf-oFZpl6eIb28bDdszdvN70bPWZ0	新建与升级共用账号管理资格列和认证凭据并发保护触发器。
-db/postgresql/auth-catalog-comments.sql	FaQ57GwATTe821FG4OJF6g7tUo6C7ZKADWBOxmgzLR80	已获批五张 business.auth_* 认证表及全部列的中文目录注释。
+db/postgresql/auth-catalog-comments.sql	FczT9mgJ9GdC6xZoLvzWa-4gjDu2NWJkjj_ftSlxXGio	已获批五张 business.auth_* 认证表及全部列的中文目录注释。
 db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立认证连接池在驱动层强制 default_transaction_read_only=off，以隔离只读业务部署与 Better Auth 会话/密钥写入。
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
