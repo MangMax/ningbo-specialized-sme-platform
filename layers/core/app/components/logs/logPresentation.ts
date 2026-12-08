@@ -135,6 +135,9 @@ export const OPERATION_LABELS: Record<string, string> = {
   'db.query.update': '数据库查询 · UPDATE',
   'db.query.delete': '数据库查询 · DELETE',
   'db.query.other': '数据库查询 · 其他',
+  'auth.account.create': '开通管理员账号',
+  'auth.account.disable': '停用管理员账号',
+  'auth.account.restore': '恢复管理员账号',
   // 客户端库的 21 个固定 operation；结果仍由服务端映射的 outcome 表达。
   'client.tus.upload_started': 'tus 上传开始',
   'client.tus.upload_ready': 'tus 上传地址可用',
@@ -242,6 +245,7 @@ export function resourceTypeLabel(resourceType?: string): string {
   if (resourceType === 'database_connection') return '数据库连接'
   if (resourceType === 'export_artifact') return '导出产物'
   if (resourceType === 'export_job') return '导出任务'
+  if (resourceType === 'auth_user') return '管理员账号'
   if (resourceType === 'enterprise') return '企业'
   return resourceType || '资源'
 }

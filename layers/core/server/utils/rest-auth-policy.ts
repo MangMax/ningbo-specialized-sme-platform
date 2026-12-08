@@ -2,7 +2,7 @@ import type { AuthorizationRequirement, PermissionToken } from './auth-principal
 
 export type RestRouteAuthPolicy =
   | { kind: 'public' }
-  | { kind: 'passthrough'; owner: '#948' | '#951' | '#952' | '#953' | 'tus-middleware' | 'non-rest' }
+  | { kind: 'passthrough'; owner: '#948' | '#951' | '#952' | '#953' | '#959' | 'tus-middleware' | 'non-rest' }
   | { kind: 'deferred_to_route'; owner: '#950' }
   | { kind: 'unmatched' }
   | { kind: 'protected'; requirement: AuthorizationRequirement; csrf: boolean }
@@ -14,7 +14,7 @@ interface RestRouteRule {
   requireSession?: boolean
   csrf?: boolean
   deferred?: boolean
-  passthroughOwner?: '#948' | '#951' | '#952' | '#953' | 'tus-middleware'
+  passthroughOwner?: '#948' | '#951' | '#952' | '#953' | '#959' | 'tus-middleware'
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -26,7 +26,7 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
  * - `#950` enforces all general REST routes, credentials (session-only), files,
  *   PDF pages, synchronous exports, and body-branching difference-snapshots.
  * - `tus` (`/api/uploads/**`) enforces its own auth + OPTIONS origin check in `tus.ts`.
- * - `#948` owns `/api/auth/**` and `/api/settings/api-keys/**`.
+ * - The auth and settings account routes enforce their own session rules.
  * - `#951` owns `/mcp`.
  * - `#952` owns `/api/jobs/**`, `/api/task-center/**`, `/api/scheduled-tasks`,
  *   `/api/job-artifacts/:id`, `/api/lead-lists/exports/**`, and `/api/roster/exports/current/**`.
@@ -36,6 +36,7 @@ const REST_AUTH_RULES: readonly RestRouteRule[] = [
   // #948 auth & API key management (self-guarded)
   { methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], pattern: '/api/auth', passthroughOwner: '#948' },
   { methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], pattern: '/api/auth/**', passthroughOwner: '#948' },
+  { methods: ['GET', 'POST'], pattern: '/api/settings/admin-accounts', passthroughOwner: '#959' },
   { methods: ['GET', 'POST'], pattern: '/api/settings/api-keys', passthroughOwner: '#948' },
   { methods: ['DELETE'], pattern: '/api/settings/api-keys/:id', passthroughOwner: '#948' },
 

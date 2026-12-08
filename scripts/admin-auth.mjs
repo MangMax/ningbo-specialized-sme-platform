@@ -3,15 +3,14 @@ import { readFileSync, writeSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { hashPassword } from 'better-auth/crypto'
-import { and, eq, sql } from 'drizzle-orm'
-
-const BOOTSTRAP_LOCK_ID = 742094801
+import { and, eq } from 'drizzle-orm'
 
 const require = createRequire(import.meta.url)
 const { createJiti } = createRequire(require.resolve('nuxt/package.json'))('jiti')
 const jiti = createJiti(import.meta.url, { fsCache: false })
 
 const { usePostgresAuthDb, closePostgresAuthDb } = await jiti.import('../db/postgresql/auth-client.ts')
+const { withAdminAccountLock, insertAdminAccount, setAdminDisabled } = await jiti.import('../db/postgresql/admin-accounts.ts')
 const { authAccount, authApiKey, authSession, authUser } = await jiti.import('../db/postgresql/auth-tables.ts')
 const { createPostgresLogStorage } = await jiti.import('../layers/core/lib/logging/postgres-storage.ts')
 const { LOG_DEFAULTS } = await jiti.import('../layers/core/lib/logging/contract.ts')
@@ -235,7 +234,7 @@ async function findAdminByEmail(db, email) {
 async function run() {
   const { command, flags } = parseArgs(process.argv.slice(2))
   if (!command) {
-    throw new Error('Usage: node scripts/admin-auth.mjs <bootstrap|create-admin|reset-password|disable-admin|enable-admin|revoke-sessions|list-api-keys|revoke-api-key|create-api-key> [options]')
+    throw new Error('Usage: node scripts/admin-auth.mjs <bootstrap|create-admin|reset-password|disable-admin|enable-admin|grant-account-management|revoke-account-management|revoke-sessions|list-api-keys|revoke-api-key|create-api-key> [options]')
   }
 
   const noopLogger = { logQuery() {} }
@@ -247,36 +246,12 @@ async function run() {
     const email = normalizeEmail(flags.get('email'))
     const name = normalizeName(flags.get('name'))
     const passwordHash = await hashPassword(await readPassword(flags))
-    const now = new Date()
-    const userId = randomUUID()
-
-    const created = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_ID})`)
+    const created = await withAdminAccountLock(db, async tx => {
       const [admin] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.role, 'admin')).limit(1)
-      const firstAdmin = admin === undefined
-      if (bootstrap !== firstAdmin) return false
-
-      await tx.insert(authUser).values({
-        id: userId,
-        name,
-        email,
-        emailVerified: true,
-        image: null,
-        createdAt: now,
-        updatedAt: now,
-        role: 'admin',
-        banned: false,
-      })
-      await tx.insert(authAccount).values({
-        id: randomUUID(),
-        accountId: userId,
-        providerId: 'credential',
-        userId,
-        password: passwordHash,
-        createdAt: now,
-        updatedAt: now,
-      })
-      return true
+      if (bootstrap !== (admin === undefined)) return null
+      const userId = await insertAdminAccount(tx, { name, email, passwordHash })
+      if (!userId) throw new Error('Email already in use')
+      return userId
     })
 
     if (!created) {
@@ -289,8 +264,8 @@ async function run() {
       return
     }
 
-    const audit = await writeAuditLog({ operation, outcome: 'success', userId, committed: true })
-    emitSuccessResult({ command, userId }, audit)
+    const audit = await writeAuditLog({ operation, outcome: 'success', userId: created, committed: true })
+    emitSuccessResult({ command, userId: created }, audit)
     return
   }
 
@@ -305,7 +280,7 @@ async function run() {
     const passwordHash = await hashPassword(password)
     const now = new Date()
 
-    const revokedSessions = await db.transaction(async (tx) => {
+    const revokedSessions = await withAdminAccountLock(db, async tx => {
       const updated = await tx
         .update(authAccount)
         .set({ password: passwordHash, updatedAt: now })
@@ -334,40 +309,27 @@ async function run() {
     return
   }
 
-  if (command === 'disable-admin') {
+  if (['disable-admin', 'enable-admin', 'grant-account-management', 'revoke-account-management'].includes(command)) {
     const email = normalizeEmail(flags.get('email'))
-    const target = await findAdminByEmail(db, email)
-    if (!target || target.role !== 'admin') {
-      await writeAuditLog({ operation: 'auth.cli.disable_admin', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
-      throw new Error('Target admin account not found')
-    }
-    const now = new Date()
-    const stats = await db.transaction(async (tx) => {
-      await tx.update(authUser).set({ banned: true, updatedAt: now }).where(eq(authUser.id, target.id))
-      const sessions = await tx.delete(authSession).where(eq(authSession.userId, target.id)).returning({ id: authSession.id })
-      const keys = await tx
-        .update(authApiKey)
-        .set({ enabled: false, updatedAt: now })
-        .where(eq(authApiKey.referenceId, target.id))
-        .returning({ id: authApiKey.id })
-      return { revokedSessions: sessions.length, disabledKeys: keys.length }
+    const operation = 'auth.cli.' + command.replaceAll('-', '_')
+    const result = await withAdminAccountLock(db, async tx => {
+      const target = await findAdminByEmail(tx, email)
+      if (!target || target.role !== 'admin') return null
+      if (command === 'disable-admin' || command === 'enable-admin') {
+        const stats = await setAdminDisabled(tx, target.id, command === 'disable-admin')
+        return { userId: target.id, ...(command === 'disable-admin' ? stats : {}) }
+      }
+      await tx.update(authUser)
+        .set({ accountManager: command === 'grant-account-management', updatedAt: new Date() })
+        .where(eq(authUser.id, target.id))
+      return { userId: target.id }
     })
-
-    const audit = await writeAuditLog({ operation: 'auth.cli.disable_admin', outcome: 'success', userId: target.id, committed: true })
-    emitSuccessResult({ command, userId: target.id, ...stats }, audit, { committed: true })
-    return
-  }
-
-  if (command === 'enable-admin') {
-    const email = normalizeEmail(flags.get('email'))
-    const target = await findAdminByEmail(db, email)
-    if (!target || target.role !== 'admin') {
-      await writeAuditLog({ operation: 'auth.cli.enable_admin', outcome: 'denied', errorCode: 'admin_not_found', committed: false })
+    if (!result) {
+      await writeAuditLog({ operation, outcome: 'denied', errorCode: 'admin_not_found', committed: false })
       throw new Error('Target admin account not found')
     }
-    await db.update(authUser).set({ banned: false, updatedAt: new Date() }).where(eq(authUser.id, target.id))
-    const audit = await writeAuditLog({ operation: 'auth.cli.enable_admin', outcome: 'success', userId: target.id, committed: true })
-    emitSuccessResult({ command, userId: target.id }, audit, { committed: true })
+    const audit = await writeAuditLog({ operation, outcome: 'success', userId: result.userId, committed: true })
+    emitSuccessResult({ command, ...result }, audit)
     return
   }
 

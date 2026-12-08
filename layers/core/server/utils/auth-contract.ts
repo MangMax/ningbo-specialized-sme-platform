@@ -12,6 +12,7 @@ export interface AdminPrincipal {
   email: string
   via: 'session' | 'api_key'
   keyId?: string
+  sessionId?: string
   permissions: AuthPermissionMap
 }
 
@@ -173,6 +174,7 @@ export interface PublicAuthUser {
   name: string
   role: string
   banned: boolean
+  accountManager: boolean
   emailVerified: boolean
   image: string | null
   createdAt: string | Date
@@ -197,6 +199,7 @@ export function projectPublicUser(raw: unknown): PublicAuthUser | null {
     name: u.name,
     role: typeof u.role === 'string' ? u.role : 'user',
     banned: Boolean(u.banned),
+    accountManager: u.accountManager === true,
     emailVerified: Boolean(u.emailVerified),
     image: typeof u.image === 'string' ? u.image : null,
     createdAt: u.createdAt as string | Date,

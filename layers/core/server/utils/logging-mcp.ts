@@ -13,6 +13,7 @@ export const logFilterSchema = {
   requestId: z.string().max(128).optional(), traceId: z.string().max(128).optional(),
   taskId: z.string().max(128).optional(), fileId: z.number().int().positive().optional(),
   batchId: z.union([z.string().max(128), z.number().int()]).optional(),
+  actorId: z.string().max(128).optional(),
   resourceId: z.union([z.string().max(128), z.number().int()]).optional(),
 }
 /** Resolve trusted principal from the MCP event and dispatch through the shared log boundary. */

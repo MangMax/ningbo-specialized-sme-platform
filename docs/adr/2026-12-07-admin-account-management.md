@@ -24,3 +24,17 @@
 | 普通管理员、甲自己的 REST/MCP 密钥、无有效会话或未通过同源校验的请求提交同一操作 | 拒绝，目标状态维持原样。 |
 | 甲提交停用本人，或提交会使可登录指定管理员归零的操作（含并发互停） | 拒绝相应操作。仍可登录的普通管理员不计入保护人数。 |
 | 空库初始化，或已有管理员但指定账号均无法登录 | 空库由运维 `bootstrap`。已有管理员时再次 `bootstrap` 被拒，按需由运维 `enable-admin` 或 `reset-password`，再以新登录回读。 |
+
+## 运维步骤
+
+先备份存量数据库。在受控环境用目标 PostgreSQL 19 的 `psql` 执行 [账号管理迁移](../../upgrade/pg/2026-12-admin-account-management/apply.sql)，再启动新版本。新库随标准建库脚本初始化。资格由 `business.auth_user.account_manager` 按账号 ID 持久化，现存账号和新账号均默认为未指定。
+
+```sh
+psql -X -f upgrade/pg/2026-12-admin-account-management/apply.sql
+node scripts/admin-auth.mjs grant-account-management --email <email>
+node scripts/admin-auth.mjs revoke-account-management --email <email>
+```
+
+运行前在该受控终端配置目标数据库连接及现有认证、日志环境变量。先通过 CLI 开通账号，再按实名邮箱明确授予。获指定者可在登录后的「设置 → 账号管理」核对名单，按每位管理员打开操作日志和目标日志。运维撤销资格立即生效；持有旧会话的请求也会按数据库当前状态校验。账号停用仍保留指定资格，运维可用 `enable-admin` 或 `reset-password` 恢复已指定者的登录条件。
+
+浏览器提交后会等待日志存储确认。若账号变更已经提交而日志写入未获确认，界面会明确显示该状态，运维可按请求标识检查日志存储。日志记录账号标识、操作及结果，人员姓名、邮箱和密码仅用于账号本身。

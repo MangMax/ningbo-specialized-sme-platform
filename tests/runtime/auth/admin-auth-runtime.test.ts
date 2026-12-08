@@ -224,7 +224,7 @@ describe('PostgreSQL 19 admin auth schema, CLI, and principal resolution', () =>
       'auth_account|13',
       'auth_api_key|22',
       'auth_session|8',
-      'auth_user|9',
+      'auth_user|10',
       'auth_verification|6',
     ])
 

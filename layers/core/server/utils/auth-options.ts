@@ -42,6 +42,12 @@ export function createBetterAuthOptions(options: {
           defaultValue: 'user',
           input: false,
         },
+        accountManager: {
+          type: 'boolean',
+          required: true,
+          defaultValue: false,
+          input: false,
+        },
         banned: {
           type: 'boolean',
           required: true,

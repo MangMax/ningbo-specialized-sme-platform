@@ -90,3 +90,29 @@ it('upgrades a pre-auth PostgreSQL 19 database idempotently without turning hist
     await rm(dir, { recursive: true, force: true })
   }
 }, 60_000)
+
+it('upgrades existing administrators without granting eligibility and preserves a later grant on replay', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'admin-account-management-upgrade-'))
+  const fixture = await postgresRuntimeFixture({ dir })
+  try {
+    fixture.psql(['-c', `
+      DROP TRIGGER auth_session_active_owner ON business.auth_session;
+      DROP TRIGGER auth_api_key_active_owner ON business.auth_api_key;
+      DROP FUNCTION business.require_active_auth_owner();
+      ALTER TABLE business.auth_user DROP COLUMN account_manager;
+      INSERT INTO business.auth_user (id, name, email, created_at, updated_at, role, banned)
+      VALUES ('existing-admin', '合成管理员', 'admin@example.com', now(), now(), 'admin', true);
+    `])
+    const migration = join(ROOT, 'upgrade/pg/2026-12-admin-account-management/apply.sql')
+    fixture.psql(['-f', migration])
+    const permissions = () => fixture.psql(['-At', '-c',
+      "SELECT banned, account_manager FROM business.auth_user WHERE id = 'existing-admin'"]).trim()
+    expect(permissions()).toBe('t|f')
+    fixture.psql(['-c', "UPDATE business.auth_user SET account_manager = true WHERE id = 'existing-admin'"])
+    fixture.psql(['-f', migration])
+    expect(permissions()).toBe('t|t')
+  } finally {
+    fixture.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 60_000)

@@ -48,7 +48,7 @@ export function validateLogFilter(input: unknown = {}): LogFilter & { limit: num
     if (raw.module !== UNLABELED_LOG_MODULE && registeredLogModule(raw.module) === null) return invalid()
     filter.module = raw.module
   }
-  for (const key of ['source','operation','outcome','level','requestId','traceId','taskId','fileId','batchId','resourceId']) {
+  for (const key of ['source','operation','outcome','level','requestId','traceId','taskId','fileId','batchId','actorId','resourceId']) {
     const value = raw[key]
     if (value === undefined) continue
     if (typeof value !== 'string' && typeof value !== 'number') return invalid()
@@ -246,6 +246,15 @@ export function createBufferedLogService(options: LogServiceOptions, createTrans
   }
   return {
     emit, flush, status,
+    async writeAuthAudit(input: LogInput) {
+      const event = safeLogEvent(input)
+      const result = await guarded<{ stored: number; code?: string }>('write_auth_audit', event)
+      if (result.stored !== 1) throw new LogServiceError(result.code ?? 'storage_unavailable')
+      counters.accepted++
+      counters.stored++
+      queryRows.clear()
+      return event.id
+    },
     async list(input: LogFilter = {}) {
       const f = validateLogFilter(input)
       const result = await guarded<{ rows: LogSummary[]; nextSeq: number | string | null }>('list', f)
