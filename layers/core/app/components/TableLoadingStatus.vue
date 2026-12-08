@@ -1,7 +1,7 @@
 <script setup lang="ts">
 defineProps<{
   loading: boolean
-  kind: 'ledger' | 'platform-query' | 'files' | 'economic-indicators'
+  kind: 'ledger' | 'platform-query' | 'files' | 'economic-indicators' | 'admin-accounts'
   label: string
 }>()
 </script>

@@ -53,6 +53,7 @@ const fieldLabels: Record<string, string> = {
   source: '来源',
   module: '模块',
   operation: '操作',
+  'actor.id': '操作人标识',
   outcome: '结果',
   durationMs: '耗时（毫秒）',
   statusCode: 'HTTP 状态',

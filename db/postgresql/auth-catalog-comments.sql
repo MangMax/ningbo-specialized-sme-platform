@@ -8,6 +8,13 @@ COMMENT ON COLUMN business.auth_user.created_at IS '账号创建时间（UTC）�
 COMMENT ON COLUMN business.auth_user.updated_at IS '账号最近更新时间（UTC）。';
 COMMENT ON COLUMN business.auth_user.role IS '服务端受控角色，仅允许 admin 或 user。';
 COMMENT ON COLUMN business.auth_user.banned IS '账号是否已封禁。';
+SELECT EXISTS (
+  SELECT FROM information_schema.columns
+  WHERE table_schema = 'business' AND table_name = 'auth_user' AND column_name = 'account_manager'
+) AS has_account_manager \gset
+\if :has_account_manager
+COMMENT ON COLUMN business.auth_user.account_manager IS '运维按人授予的浏览器账号管理资格，默认未授予。';
+\endif
 
 COMMENT ON TABLE business.auth_session IS '浏览器管理员数据库会话表（Better Auth session 模型）。';
 COMMENT ON COLUMN business.auth_session.id IS '会话主键 ID。';

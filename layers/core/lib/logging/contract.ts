@@ -146,7 +146,7 @@ export interface LogFilter {
   module?: string
   from?: string; to?: string; level?: string; source?: string; operation?: string; outcome?: string
   requestId?: string; traceId?: string; taskId?: string; fileId?: number; batchId?: string | number
-  resourceId?: string | number; limit?: number; cursor?: string; sort?: string
+  actorId?: string; resourceId?: string | number; limit?: number; cursor?: string; sort?: string
 }
 /** List projection keeps bounded outcome facts but not single-event references. */
 export type LogSummary = Omit<FieldCapturedLogEvent, 'auditId' | 'receiptId' | 'parentEventId'>

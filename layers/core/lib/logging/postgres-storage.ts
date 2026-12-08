@@ -48,6 +48,10 @@ function predicate(events: LogTables['events'], filter: Filter) {
     const value = filter[column]
     if (value !== undefined) clauses.push(eq(events[column], String(value)))
   }
+  if (filter.actorId !== undefined) {
+    // Drizzle 0.45 cannot extract paths from a text column containing stored JSON.
+    clauses.push(eq(sql<string>`(${events.detail}::jsonb #>> '{actor,id}')`, filter.actorId))
+  }
   if (filter.fileId !== undefined) {
     const fileId = parseFileId(filter.fileId)
     if (fileId === null) return { matches: false as const }

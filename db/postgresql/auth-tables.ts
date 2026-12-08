@@ -11,6 +11,7 @@ export const authUser = businessSchema.table('auth_user', {
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
   role: text('role').notNull().default('user'),
   banned: boolean('banned').notNull().default(false),
+  accountManager: boolean('account_manager').notNull().default(false),
 })
 
 export const authSession = businessSchema.table('auth_session', {

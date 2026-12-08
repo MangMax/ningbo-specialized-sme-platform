@@ -63,6 +63,7 @@ const filter = computed<LogFilter>((previous) => {
       'taskId',
       'fileId',
       'batchId',
+      'actorId',
       'resourceId'
     ].flatMap((key) =>
       typeof route.query[key] === 'string' && route.query[key] ? [[key, route.query[key]]] : []
@@ -145,6 +146,7 @@ const FILTER_LABELS: Record<string, string> = {
   taskId: '任务标识',
   fileId: '文件编号',
   batchId: '批次标识',
+  actorId: '操作人标识',
   resourceId: '资源标识'
 }
 const localStamp = (iso: string) => {

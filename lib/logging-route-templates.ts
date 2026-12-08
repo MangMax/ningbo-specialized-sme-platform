@@ -143,6 +143,7 @@ export const APPLICATION_LOG_ROUTES: ReadonlySet<string> = new Set([
   "/api/roster/title-cycle-dispositions/preflight",
   "/api/roster/uscc-research",
   "/api/scheduled-tasks",
+  "/api/settings/admin-accounts",
   "/api/settings/api-keys",
   "/api/settings/api-keys/:id",
   "/api/settings/credentials",

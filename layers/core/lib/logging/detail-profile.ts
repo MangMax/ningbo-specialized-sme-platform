@@ -23,6 +23,7 @@ export type FieldOmission = 'present' | 'disabled' | 'absent'
 
 const field = (event: DetailEvent, key: string): unknown => {
   const source = event as Record<string, any>
+  if (key === 'actor.id') return event.actor?.id
   if (key.startsWith('origin.')) {
     const origin = source.origin
     return origin && typeof origin === 'object' ? origin[key.slice(7)] : undefined
@@ -91,6 +92,7 @@ function targetFields(event: DetailEvent): string[] {
     case 'file': return event.tus ? [] : ['fileId', 'page'].filter(key => present(event, key))
     case 'ocr': return ['fileId', 'page'].filter(key => present(event, key))
     case 'task': return ['taskId'].filter(key => present(event, key))
+    case 'auth': return ['resourceType', 'resourceId'].filter(key => present(event, key))
     case 'worker': return ['taskId', 'resourceType', 'resourceId'].filter(key => present(event, key))
     case 'platform': return ['batchId', 'page', 'resourceType', 'resourceId'].filter(key => present(event, key))
     case 'import': return ['batchId', 'receiptId', 'resourceType', 'resourceId'].filter(key => present(event, key))
@@ -187,6 +189,9 @@ export function detailProfile(event: DetailEvent): DetailSection[] {
     },
     { title: '结果与计数', fields: resultFields(event) },
   ]
+  if (event.source === 'auth' && present(event, 'actor.id')) {
+    sections[0]!.fields.push('actor.id')
+  }
   if (event.origin) {
     sections.splice(1, 0, {
       title: '采集信息',

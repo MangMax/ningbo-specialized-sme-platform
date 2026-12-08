@@ -345,7 +345,9 @@ it('composes filter and policy controls in shared fields while preserving every 
   wrappers.push(wrapper)
   const dialog = await openTableFilters(wrapper)
   expect(dialog.findAll('[data-slot="field-group"]')).toHaveLength(2)
-  expect(dialog.findAll('[data-slot="field"]')).toHaveLength(13)
+  expect(dialog.findAll('[data-slot="field"]')).toHaveLength(14)
+  expect(dialog.get('label[for="log-actorId"]').text()).toContain('操作人标识')
+  expect(dialog.find('input#log-actorId').exists()).toBe(true)
   for (const label of dialog.findAll('label[for]')) {
     expect(document.getElementById(label.attributes('for')!)).not.toBeNull()
     expect(label.element.closest('[data-slot="field"]')).not.toBeNull()

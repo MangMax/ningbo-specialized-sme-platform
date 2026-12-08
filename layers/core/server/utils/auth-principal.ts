@@ -169,6 +169,7 @@ export async function resolveAuthPrincipal(
       name: user.name,
       email: user.email,
       via: 'session',
+      sessionId: sessionResult.session.id,
       permissions: FULL_ADMIN_SESSION_PERMISSIONS,
     },
     setCookies: sessionHeaders.getSetCookie(),

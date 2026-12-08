@@ -27,6 +27,7 @@ const ids = [
   { key: 'taskId', label: '任务标识' },
   { key: 'fileId', label: '文件编号' },
   { key: 'batchId', label: '批次标识' },
+  { key: 'actorId', label: '操作人标识' },
   { key: 'resourceId', label: '资源标识' }
 ]
 const choices = [

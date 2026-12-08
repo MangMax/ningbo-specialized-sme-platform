@@ -69,7 +69,7 @@ export default defineAppModule({
     { title: '定时任务', url: '/scheduled-tasks', icon: CalendarClock },
     { title: '运行日志', url: '/logs', icon: Logs },
     { title: '字典管理', url: '/dictionaries', icon: BookOpen },
-    { title: '密钥配置', url: '/settings', icon: KeyRound },
+    { title: '设置', url: '/settings', icon: KeyRound },
   ],
   jobKinds: [
     { kind: 'render-pages', label: 'PDF 转图', group: ocr, spec: 'renderPagesSpec' },
