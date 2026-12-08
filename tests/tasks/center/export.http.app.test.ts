@@ -67,6 +67,7 @@ async function startService(_apiToken: string | null = 'synthetic-121') {
     NUXT_BUILD_DIR: join(dir, 'build'),
     NUXT_ROSTER_EXPORT_DIR: exportDir,
     NUXT_DB_READONLY: '0',
+    LEGACY_ENTERPRISE_MYSQL_USER: '',
     NUXT_FILES_DIR: join(dir, 'files'),
     NUXT_INCOMING_DIR: join(dir, 'incoming'),
   }
@@ -120,7 +121,7 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
     'current-roster-export', 'difference-snapshot',
-    'lead-lists-version-export', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
+    'lead-lists-version-export', 'legacy-enterprise-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
   ])
   const retiredKinds = ['event-archive-candidates', 'event-annual-correspondence', 'reconcile', 'roster_task_history_cleanup']
   const { items } = await read('/api/scheduled-tasks')
@@ -133,6 +134,19 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   expect(snapshot.status).toBe(400)
   expect(await snapshot.text()).toContain('dedicated difference-snapshots endpoint')
 }, 120000)
+
+it('requires a browser administrator and configured source before accepting an old-source pull', async () => {
+  const body = JSON.stringify({ kind: 'legacy-enterprise-pull', params: { clientRequestId: crypto.randomUUID() } })
+  const before = (await read('/api/task-center?tab=core&group=enterprise')).total
+  const submit = (headers?: Record<string, string>) => request('/api/jobs', {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
+  })
+  expect((await submit()).status).toBe(401)
+  expect((await submit(headers)).status).toBe(403)
+  const admin = await signInFixtureAdmin(baseUrl)
+  expect((await submit(admin.headers)).status).toBe(409)
+  expect((await read('/api/task-center?tab=core&group=enterprise')).total).toBe(before)
+})
 
 it('discovers a real export in both tabs and downloads the named workbook through its safe summary', async () => {
   // Independent legacy seed in beforeAll has no batch, page or list number.

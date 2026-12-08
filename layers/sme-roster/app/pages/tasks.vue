@@ -2,6 +2,7 @@
 import { describeTableSort, encodeTableSort, readTableSort } from '#core/lib/table-sort'
 import { clientRequestReference } from '#core/lib/client-logging/request-reference'
 import { computed, ref, watch } from 'vue'
+import LegacyEnterprisePullButton from '#core/app/components/tasks/LegacyEnterprisePullButton.vue'
 import TaskListPanel from '#core/app/components/tasks/TaskListPanel.vue'
 import { TASK_EXPORTS, taskArtifactExpiry, type TaskExportTitle } from '../../lib/sme-roster/task-exports'
 import { TASK_STATES } from '#core/lib/task-center'
@@ -259,6 +260,11 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             </div>
         </template>
         <template #actions>
+            <LegacyEnterprisePullButton
+              v-if="data?.authorized && (tab === 'all' || (tab === 'core' && (!group || group === 'enterprise')))"
+              :disabled="stale"
+              @accepted="id => { void navigate({ job: id }); reload() }"
+            />
             <Button v-if="tab === 'core'" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink to="/ocr">识别校对入口</NuxtLink></Button>
             <Button v-if="showsRosterTools" as-child variant="outline" size="sm" class="bg-card shadow-none"><NuxtLink :to="ROSTER_LEDGER_PATH">{{ ENTERPRISE_LIST_TITLE }}</NuxtLink></Button>
             <Button size="sm" variant="outline" :disabled="loading" @click="reload">刷新列表</Button></template>
@@ -266,6 +272,9 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           <ActiveFilterBar :items="activeFilters" @remove="removeFilter" @clear="clearFilters" />
         </template>
         <template #status="{ row }">
+          <span v-if="row.legacyEnterprisePull" class="text-muted-foreground text-xs">
+            更新 {{ row.legacyEnterprisePull.updated }} 家 · 待核 {{ row.legacyEnterprisePull.pending }} 条
+          </span>
           <span v-if="row.export?.artifact" class="text-muted-foreground text-xs">{{ availabilityLabels[row.export.artifact.availability] }}</span>
         </template>
       </TaskListPanel>
@@ -291,6 +300,18 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           </template>
         </template>
         <template #content="{ task, exportSummary }">
+          <dl v-if="task.legacyEnterprisePull" class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt class="text-muted-foreground">同步写入时间</dt>
+            <dd class="tabular-nums">{{ dated(task.legacyEnterprisePull.committedAt) }}</dd>
+            <dt class="text-muted-foreground">更新企业</dt>
+            <dd class="tabular-nums">{{ task.legacyEnterprisePull.updated }} 家</dd>
+            <dt class="text-muted-foreground">身份待核</dt>
+            <dd class="tabular-nums">{{ task.legacyEnterprisePull.pending }} 条</dd>
+            <template v-if="task.legacyEnterprisePull.fieldIssues">
+              <dt class="text-muted-foreground">资料值需核对</dt>
+              <dd class="tabular-nums">{{ task.legacyEnterprisePull.fieldIssues }} 条</dd>
+            </template>
+          </dl>
           <!-- 产物说明与它的禁用原因同属详情卡，不另起标题层级。 -->
           <div v-if="exportSummary" data-testid="export-artifact" class="flex min-w-0 flex-col gap-2">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">

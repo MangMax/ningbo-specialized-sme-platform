@@ -1,4 +1,5 @@
 import { BookOpen, Building2, CalendarClock, FolderOpen, KeyRound, ListTodo, Logs, ScanText } from '@lucide/vue'
+import { LEGACY_ENTERPRISE_PULL_KIND } from '../legacy-enterprise-pull'
 import { defineAppModule } from './module-registry'
 
 const ocr = { id: 'ocr', label: 'OCR' }
@@ -74,5 +75,6 @@ export default defineAppModule({
   jobKinds: [
     { kind: 'render-pages', label: 'PDF 转图', group: ocr, spec: 'renderPagesSpec' },
     { kind: 'ocr', label: 'OCR 识别', group: ocr, spec: 'ocrSpec' },
+    { kind: LEGACY_ENTERPRISE_PULL_KIND, label: '旧源企业同步', group: { id: 'enterprise', label: '企业基础库' }, spec: 'legacyEnterprisePullSpec' },
   ],
 })

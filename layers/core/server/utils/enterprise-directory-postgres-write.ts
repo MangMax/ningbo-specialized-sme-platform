@@ -321,3 +321,33 @@ export function setEnterpriseRemoved(db: NodePgDatabase, id: number, revision: n
     return (await readPostgresEnterpriseDetails(tx, id))!
   })
 }
+
+/** Update only the supplied source-owned fields on an already locked canonical enterprise. */
+export async function applyLegacyEnterpriseDetails(
+  tx: Transaction,
+  before: NonNullable<Awaited<ReturnType<typeof readPostgresEnterpriseDetails>>>,
+  fields: Codes & { name?: string; registeredAddress?: string },
+  audit: ReviewedAttachment['audit'],
+) {
+  const { name, registeredAddress, ...codes } = fields
+  const next = { ...before, ...codes }
+  const renamed = name !== undefined && name !== before.name
+  const addressChanged = registeredAddress !== undefined && registeredAddress !== before.registeredAddress
+  const codesChanged = next.districtCode !== before.districtCode || next.townshipCode !== before.townshipCode
+    || next.industryCode !== before.industryCode
+  if (!renamed && !addressChanged && !codesChanged) return false
+
+  if (renamed) {
+    const current = await enterpriseProfileState(tx, before.id)
+    await applyEnterpriseProfileChange(tx, current, { name }, { ...audit, previousName: before.name })
+  }
+  if (addressChanged) {
+    await tx.insert(enterpriseAddress).values({ enterpriseId: before.id, kind: 'registered', address: registeredAddress })
+      .onConflictDoUpdate({
+        target: [enterpriseAddress.enterpriseId, enterpriseAddress.kind],
+        set: { address: registeredAddress },
+      })
+  }
+  await saveCodes(tx, before.id, before.revision + 1, next)
+  return true
+}

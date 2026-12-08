@@ -55,6 +55,7 @@ export interface TaskSummaryAccess {
 export interface PostgresJobSpec {
   allowBrowserCancel?: boolean
   parse?: (raw: Record<string, unknown>) => JobParseResult
+  authorizeSubmission?(initiator: JobInitiator): void
   validateSubmission?(tx: PostgresJobTransaction, params: Record<string, unknown>): Promise<void>
   projectResult?(db: NodePgDatabase, job: JobDto): Promise<unknown>
   taskCenter?: {
@@ -85,6 +86,7 @@ export async function stageJob(tx: PostgresJobTransaction, input: SubmitPostgres
   if (initiator.type !== 'service' && typeof params.clientRequestId === 'string' && params.clientRequestId.trim().startsWith('schedule:')) {
     throw admissionError(400, 'clientRequestId 不能以 schedule: 开头')
   }
+  handler.authorizeSubmission?.(initiator)
   if (spec.deduplicateRequest || spec.maxPending) await lockPostgresJobAdmission(tx, input.kind)
   let requestKey: string | undefined
   if (spec.deduplicateRequest) {

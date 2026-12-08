@@ -1,5 +1,5 @@
 import { normalizeEnterpriseName } from '../../layers/core/lib/enterprise-name.ts'
-import { normalizeReviewedUscc, usccFormatVerdict, type UsccFormatVerdict } from '../../layers/core/lib/enterprise-uscc.ts'
+import { legacyEnterpriseUscc, normalizeReviewedUscc, type UsccFormatVerdict } from '../../layers/core/lib/enterprise-uscc.ts'
 import { stableJsonHash } from './privacy-guard.ts'
 
 export interface CoreEnterpriseRecord {
@@ -353,7 +353,7 @@ export function reconcileLegacyIdentityAndLeadLists(input: IdentityReconcileInpu
   )
 
   for (const row of sortedSources) {
-    const uscc = row.rawCreditCode ? normalizeReviewedUscc(row.rawCreditCode) : null
+    const { code: uscc, verdict } = legacyEnterpriseUscc(row.rawCreditCode)
     const nameNorm = normalizeEnterpriseName(row.rawEnterpriseName)
     const legacyClueSourceDeclared = Boolean(
       (row.clueSource1 && String(row.clueSource1).trim().length > 0)
@@ -381,7 +381,7 @@ export function reconcileLegacyIdentityAndLeadLists(input: IdentityReconcileInpu
         reason = 'same_name_different_enterprise'
       }
     } else {
-      usccVerdict = usccFormatVerdict(uscc)
+      usccVerdict = verdict
       if (usccVerdict !== 'ok') {
         reason = 'invalid_uscc_format'
         candidateEnterpriseIds = [...(coreByName.get(nameNorm) ?? [])].sort((a, b) => a - b)

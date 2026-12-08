@@ -38,3 +38,9 @@ export function usccFormatVerdict(raw: unknown): UsccFormatVerdict {
   const expected = USCC_ALPHABET[remainder === 31 ? 0 : remainder]
   return expected === code[17] ? 'ok' : 'checksum'
 }
+
+export function legacyEnterpriseUscc(raw: string | null) {
+  const code = raw ? normalizeReviewedUscc(raw) : ''
+  const verdict = code ? usccFormatVerdict(code) : 'missing'
+  return { code, verdict } as const
+}
