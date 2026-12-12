@@ -46,6 +46,8 @@ export async function withLegacyEnterpriseSource<R>(signal: AbortSignal, read: (
   signal.addEventListener('abort', abort, { once: true })
   try {
     signal.throwIfAborted()
+    // Drizzle 0.45 joins MySQL snapshot and access mode without the required comma.
+    // Set isolation on this connection and start one read-only snapshot for the whole pull.
     await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
     await connection.query('START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT')
     return await read(async <T>(sql: string) => {
