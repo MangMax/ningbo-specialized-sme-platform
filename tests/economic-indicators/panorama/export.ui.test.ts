@@ -77,3 +77,47 @@ it('retries the daily report with the displayed filters and sort, without pagina
     vi.unstubAllGlobals()
   }
 })
+
+it('labels both exports with the retained result until retry applies the new conditions', async () => {
+  vi.stubGlobal('useHead', vi.fn())
+  let failed = true
+  const requests: object[] = []
+  vi.stubGlobal('$fetch', async (path: string, { query }: { query: { district?: string } }) => {
+    if (path.endsWith('panorama-export')) {
+      requests.push(query)
+      return new Blob()
+    }
+    if (failed && query.district === '北仑区') throw Error('offline')
+    return { total: 1, rows: [{ id: 1, name: query.district, annual: {} }] }
+  })
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:workbook', revokeObjectURL: vi.fn() }))
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const page = mount(Page)
+  const apply = async (district: string) => {
+    page.getComponent(PanoramaFilters).vm.$emit('apply', { year: 2025, basis: '年度实绩', district, sorts: [] })
+    await flushPromises()
+  }
+  const download = async (label: string) => {
+    const button = page.findAll('button').find(b => b.text() === label)
+    expect(button, label).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+  }
+  try {
+    await apply('鄞州区')
+    await apply('北仑区')
+    expect(page.get('tbody').text()).toContain('鄞州区')
+    await download('导出上次成功结果')
+    await download('导出上次日常统计')
+    failed = false
+    await page.get('[data-testid="table-retry"]').trigger('click')
+    await flushPromises()
+    expect(page.get('tbody').text()).toContain('北仑区')
+    await download('导出全部结果')
+    await download('导出日常统计')
+    expect(requests).toMatchObject([
+      { district: '鄞州区', columns: expect.any(String) }, { district: '鄞州区', report: 'daily' },
+      { district: '北仑区', columns: expect.any(String) }, { district: '北仑区', report: 'daily' },
+    ])
+  } finally { page.unmount(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+})

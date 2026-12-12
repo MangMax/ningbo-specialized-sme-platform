@@ -1,3 +1,5 @@
+import ExcelJS from 'exceljs'
+import { planLegacyEnterpriseDirectory } from '../../../layers/core/server/public'
 import { eq } from 'drizzle-orm'
 import { LEGACY_147_FIELD_CATALOG } from '../../../tools/legacy-baseline/field-catalog'
 import { appendObservations, indicatorSourceColumns } from '../../../layers/economic-indicators/server/utils/source-observations'
@@ -236,4 +238,69 @@ it('reads annual source observations independently of local materials, decisions
   }) })).status).toBe(404)
   expect(after.values).toEqual([local])
   expect(after.history).toEqual([chosen])
+})
+
+it('keeps merged codes historical and unresolved codes pending while only the unique current code feeds daily statistics', async () => {
+  const old = '91330200000000003P', current = '91330200000000000E', second = '91330200000000001H'
+  const [owner] = await app.db.insert(enterprise).values({ name: '归属甲', nameNorm: '归属甲', usccNorm: old }).returning()
+  const id = owner!.id
+  const scope = { enterpriseId: id, metric: 'revenue', year: 2025, basis: '年度实绩' }
+  const local = await post('values', { ...scope, originalValue: '8', amount: '8', unit: '万元', material: '审计报告', locator: 'B2' })
+  const chosen = await post('adoptions', { valueId: local.id, predecessorId: null, actor: '复核', reason: '按审计原件' })
+  const read = async (enterpriseId = id) => (await app.request(base + 'provenance?' +
+    new URLSearchParams({ ...scope, enterpriseId: String(enterpriseId), year: '2025' }))).json()
+  const daily = async () => {
+    const response = await app.request(base + 'panorama-export?' + new URLSearchParams({
+      year: '2025', basis: scope.basis, report: 'daily',
+      filter: JSON.stringify({ mode: 'all', rules: [{ field: 'name', op: 'contains', value: '归属' }] }),
+    }))
+    expect(response.status).toBe(200)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.load(await response.arrayBuffer())
+    const sheet = book.getWorksheet('日常统计')!
+    expect(sheet.getCell('AQ1').value).toBe('旧源观察 · 2025年营业收入（万元，口径待核）')
+    expect(sheet.getCell('N2').value).toBe('8 万元（年度实绩）')
+    return Array.from({ length: sheet.rowCount - 1 }, (_, i) => sheet.getCell('AQ' + (i + 2)).value)
+  }
+  const pull = async (sourceId: number, code: string, amount: string | null) => {
+    const row = { ...Object.fromEntries(indicatorSourceColumns.map(c => [c, null])),
+      id: sourceId, credit_code: code, revenue_scale_thisyear: amount }
+    const plan = await planLegacyEnterpriseDirectory(app.db, [row])
+    expect([...plan.matches.keys()]).toEqual([id])
+    await app.db.transaction(tx => appendObservations(tx, [...plan.matches]))
+  }
+  await pull(83, old, '888')
+  expect(await daily()).toEqual([888])
+  expect.soft((await read()).observations).toMatchObject([{ sourceUscc: old, attribution: 'current', amount: '888' }])
+  await app.db.update(enterprise).set({ usccNorm: current }).where(eq(enterprise.id, id))
+  expect.soft((await read()).observations).toMatchObject([{ sourceUscc: old, attribution: 'pending', amount: '888' }])
+  expect(await daily()).toEqual([null])
+  const [other, prior] = await app.db.insert(enterprise).values([
+    { name: '归属乙', nameNorm: '归属乙', usccNorm: old },
+    { name: '归属丙', nameNorm: '归属丙', usccNorm: second },
+  ]).returning()
+  expect.soft((await read()).observations).toMatchObject([{ attribution: 'pending' }])
+  expect((await read(other!.id)).observations).toBeUndefined()
+  expect(await daily()).toEqual([null, null, null])
+  await app.db.$client.query(`INSERT INTO business.enterprise_merge VALUES
+    ($1,$2,'旧档归并','2026-01-01'),($2,$3,'旧档归并','2026-01-02')`, [other!.id, prior!.id, id])
+  await pull(83, old, '889')
+  await pull(84, second, '777')
+  expect.soft((await read()).observations).toMatchObject([
+    { sourceUscc: second, attribution: 'historical', amount: '777' },
+    { sourceUscc: old, attribution: 'historical', amount: '889' },
+  ])
+  expect(await daily()).toEqual([null])
+  await pull(85, current, '999')
+  expect(await daily()).toEqual([999])
+  const [duplicate] = await app.db.insert(enterprise).values({ name: '同码另企', nameNorm: '同码另企', usccNorm: current.toLowerCase() }).returning()
+  expect.soft((await read()).observations[0]).toMatchObject({ attribution: 'pending', amount: '999' })
+  expect.soft(await daily()).toEqual([null])
+  await app.db.update(enterprise).set({ usccNorm: null }).where(eq(enterprise.id, duplicate!.id))
+  await pull(85, current, null)
+  const after = await read()
+  expect.soft(after.observations[0]).toMatchObject({ attribution: 'current', sourceUscc: current, originalValue: null })
+  expect(after.values).toEqual([local])
+  expect(after.history).toEqual([chosen])
+  expect(await daily()).toEqual([null])
 })
