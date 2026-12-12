@@ -72,6 +72,27 @@ it('新装和存量升级均保留独立转办，重拉更新原单且不生成�
     expect((await pool.query('SELECT enterprise_appeal_record FROM business.enterprise_visit')).rows)
       .toEqual([{ enterprise_appeal_record: '有效更新' }])
     expect((await pool.query('SELECT review_status FROM business.enterprise_transfer')).rows).toEqual([{ review_status: '已退回' }])
+    const batch = {
+      visits: Array.from({ length: 1001 }, (_, i) => ({ ...visit, sourceId: String(i + 100) })),
+      transfers: Array.from({ length: 1001 }, (_, i) => ({ ...ticket, sourceId: String(i + 100), sourceVisitId: String(i + 100) })),
+    }
+    const sync = (cancelled = async () => false) => db.transaction(tx => registerHistory(tx, batch, cancelled))
+    const versions = async () => (await pool.query(`
+      SELECT 'V' AS kind, source_id::text AS id, xmin::text FROM business.enterprise_visit
+      UNION ALL SELECT 'T', source_id, xmin::text FROM business.enterprise_transfer ORDER BY kind,id`)).rows
+    expect(await sync()).toEqual({ visits: 1001, transfers: 1001, pending: 0, missing: 0, conflicts: 0 })
+    const original = await versions()
+    await sync()
+    expect(await versions()).toEqual(original)
+
+    batch.visits[0]!.saveStatus = 1
+    batch.transfers[1000]!.reviewStatus = '已退回'
+    let checks = 0
+    await expect(sync(async () => ++checks === 2)).rejects.toThrow('已取消')
+    expect(await versions()).toEqual(original)
+    await sync()
+    const changed = (await versions()).filter((row, i) => row.xmin !== original[i].xmin)
+    expect(changed).toMatchObject([{ kind: 'T', id: '1100' }, { kind: 'V', id: '100' }])
     expect((await pool.query('SELECT count(*) FROM business.job')).rows[0].count).toBe('0')
   } finally {
     await close()

@@ -50,7 +50,13 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       const pull = () => db.transaction(tx => syncCultivation(tx, source, async () => {}))
       const counts = { memberships: 3, applications: 4, sessions: 5, pending: 4 }
       expect(await pull()).toEqual(counts)
+      const versions = async () => (await connection.pool.query(`
+        SELECT 'M' AS kind, source_id, xmin::text FROM business.cultivation_membership
+        UNION ALL SELECT 'A', source_id, xmin::text FROM business.cultivation_application
+        UNION ALL SELECT 'S', source_id, xmin::text FROM business.mentoring_session ORDER BY kind,source_id`)).rows
+      const original = await versions()
       expect(await pull()).toEqual(counts)
+      expect(await versions()).toEqual(original)
       const history = await readCultivationHistory(db, 1)
       expect(history?.memberships.map(m => m.sourceId)).toEqual(['18446744073709551614', '18446744073709551615'])
       expect(history?.latestYear).toBe(2025)
