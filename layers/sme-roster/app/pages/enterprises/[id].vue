@@ -74,7 +74,8 @@ interface LedgerEvent extends DetailEvent {
 
 const route = useRoute()
 const id = computed(() => String(route.params.id ?? ''))
-const backLabel = computed(() => typeof route.query.currentBack === 'string' ? CURRENT_ENTERPRISES_TITLE : ENTERPRISE_LIST_TITLE)
+const fromLibrary = computed(() => route.query.from === 'library')
+const backLabel = computed(() => fromLibrary.value ? '企业基础库' : typeof route.query.currentBack === 'string' ? CURRENT_ENTERPRISES_TITLE : ENTERPRISE_LIST_TITLE)
 
 /**
  * 返回名录台账。
@@ -87,6 +88,7 @@ const backLabel = computed(() => typeof route.query.currentBack === 'string' ? C
  * 免得把一个来路不明的字符串当路径用。
  */
 const backTo = computed(() => {
+  if (fromLibrary.value) return '/enterprise-library'
   if (typeof route.query.currentBack === 'string') {
     const query: Record<string, string> = {}
     for (const [key, value] of new URLSearchParams(route.query.currentBack)) query[key] = value
@@ -190,14 +192,19 @@ const titleInfo = computed(() => {
   const source = detail.value
   if (!source) return []
   const present = new Set(source.titles)
+  for (const row of qualificationRows.value) {
+    if (row.effectiveQualification?.source && !row.effectiveQualification.supportingTitle) present.add(row.titleCode)
+  }
   const ordered = TITLE_ORDER.filter(code => present.has(code))
   return (ordered.length ? ordered : [...present]).map(code => {
     const first = source.firstRecognition.find(item => item.titleCode === code)
     const award = source.awards.find(item => item.titleCode === code)
     const lifecycle = source.records.find(item => item.titleCode === code)?.lifecycle
+    const qualification = qualificationRows.value.find(item => item.titleCode === code)
     return {
       code,
-      qualification: qualificationRows.value.find(item => item.titleCode === code),
+      qualification,
+      platformOnly: qualification?.effectiveQualification?.source && !first?.year && !lifecycle?.firstRecognitionYear,
       year: first?.year ?? lifecycle?.firstRecognitionYear ?? null,
       batchSeq: award?.batchSeq ?? null,
       dueYear: lifecycle?.dueYear ?? null,
@@ -347,8 +354,13 @@ function openPreview(e: Evidence) {
                 <dt class="min-w-0"><RosterTitleBadge :code="item.code" /></dt>
                 <dd class="grid min-w-0 grid-cols-2 gap-4 text-base leading-6 sm:grid-cols-3">
                   <div class="col-span-2 sm:col-span-1"><p class="text-muted-foreground text-sm">当前资格：</p><p class="mt-1 font-semibold">{{ item.qualification?.effectiveQualification ? CURRENT_STATUS_LABELS[item.qualification.effectiveQualification.status] : item.qualification ? qualificationGroupLabel[item.qualification.group] : '未知（尚无评估结果）' }}</p></div>
-                  <div><p class="text-muted-foreground text-sm">首次认定</p><p class="mt-1 font-semibold tabular-nums">{{ item.year ?? '年份待核' }}<span v-if="item.batchSeq != null" class="text-muted-foreground ml-2 text-sm font-normal">第 {{ item.batchSeq }} 批</span></p></div>
-                  <div><p class="text-muted-foreground text-sm">下次复核</p><p class="mt-1 font-semibold tabular-nums">{{ item.dueYear ?? '年份待核' }}<span v-if="item.needsReview" class="text-warning ml-2 text-sm font-normal">待核</span></p></div>
+                  <div v-if="item.platformOnly" class="col-span-2 min-w-0 wrap-anywhere text-sm">
+                    <p v-for="basis in item.qualification?.effectiveQualification?.presentationBasis" :key="basis">{{ basis }}</p>
+                  </div>
+                  <template v-else>
+                    <div><p class="text-muted-foreground text-sm">首次认定</p><p class="mt-1 font-semibold tabular-nums">{{ item.year ?? '年份待核' }}<span v-if="item.batchSeq != null" class="text-muted-foreground ml-2 text-sm font-normal">第 {{ item.batchSeq }} 批</span></p></div>
+                    <div><p class="text-muted-foreground text-sm">下次复核</p><p class="mt-1 font-semibold tabular-nums">{{ item.dueYear ?? '年份待核' }}<span v-if="item.needsReview" class="text-warning ml-2 text-sm font-normal">待核</span></p></div>
+                  </template>
                 </dd>
               </div>
             </dl>
