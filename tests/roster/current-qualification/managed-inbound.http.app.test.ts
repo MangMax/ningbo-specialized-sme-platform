@@ -6,7 +6,7 @@ import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as s from '../fixtures/postgres-tables'
 import { qualificationExportFixture } from '../current-export/fixtures/qualification-export'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 
 const f = qualificationExportFixture()

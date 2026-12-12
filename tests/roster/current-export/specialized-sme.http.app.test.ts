@@ -12,7 +12,8 @@ import { eq } from 'drizzle-orm'
 import * as s from '../fixtures/postgres-tables'
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { readDevelopmentDiscovery, specializedExportFixture, expectCounts, rows, route, year as y, type Event } from './fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
+import { specializedExportFixture, expectCounts, rows, route, year as y, type Event } from './fixtures/specialized-export'
 
 let developmentSpec: any
 vi.setConfig({ testTimeout: 60_000 })

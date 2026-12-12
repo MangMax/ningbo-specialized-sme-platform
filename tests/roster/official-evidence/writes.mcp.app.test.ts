@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { OfficialPublishedRow, RosterImportPayload } from '../../../layers/sme-roster/lib/roster-import-client'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 import { issueFixtureApiKey, registerFixtureAdmin } from '../../support/admin-auth'
 import { postgresFixtureRows } from './fixtures/postgres-rows'
@@ -30,20 +30,7 @@ let readFirst: ReturnType<typeof postgresFixtureRows>['readFirst']
 let serial = 0
 let caseSerial = 0
 
-beforeAll(async () => {
-  postgres = await postgresRuntimeFixture({ dir: root })
-}, 90000)
-beforeEach(async () => {
-  dir = mkdtempSync(join(root, 'case-'))
-  filesDir = join(dir, 'files')
-  mkdirSync(filesDir)
-  writeFileSync(join(filesDir, 'notice.txt'), bytes)
-  const database = 'official_evidence_case_' + ++caseSerial
-  postgres!.psql(['-d', 'template1', '-c', 'CREATE DATABASE ' + database + ' TEMPLATE postgres'])
-  const connection = new URL(postgres!.url)
-  connection.pathname = '/' + database
-  pool = new pg.Pool({ connectionString: connection.href, options: '-c search_path=business,public' })
-  readFirst = postgresFixtureRows(pool).readFirst
+async function seedTemplate(pool: pg.Pool) {
   await pool.query(`
     INSERT INTO enterprise(id,name,name_norm) VALUES(1,'Alpha','Alpha'),(2,'Beta','Beta');
     INSERT INTO record(id,enterprise_id,title_code,source) VALUES(1,1,'specialized_sme','jxj'),(2,2,'specialized_sme','jxj');
@@ -59,6 +46,26 @@ beforeEach(async () => {
     VALUES (1, 'jxj', 'announcement', 'specialized_sme')
   `)
   await registerFixtureAdmin(pool, token)
+}
+
+beforeAll(async () => {
+  postgres = await postgresRuntimeFixture({ dir: root })
+  // Disconnect before cloning. Each case issues its own key and mutates only its copy.
+  const template = postgresFixturePool({ connectionString: postgres.url, options: '-c search_path=business,public' })
+  try { await seedTemplate(template.pool) }
+  finally { await template.close() }
+}, 90000)
+beforeEach(async () => {
+  dir = mkdtempSync(join(root, 'case-'))
+  filesDir = join(dir, 'files')
+  mkdirSync(filesDir)
+  writeFileSync(join(filesDir, 'notice.txt'), bytes)
+  const database = 'official_evidence_case_' + ++caseSerial
+  postgres!.psql(['-d', 'template1', '-c', 'CREATE DATABASE ' + database + ' TEMPLATE postgres'])
+  const connection = new URL(postgres!.url)
+  connection.pathname = '/' + database
+  pool = new pg.Pool({ connectionString: connection.href, options: '-c search_path=business,public' })
+  readFirst = postgresFixtureRows(pool).readFirst
   const port = await reserveLoopbackPort()
   child = spawnCompiledApp(port, {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -144,7 +151,9 @@ it('commits compatible source associations and genuine same-key receipts through
   await commit({ officialEvidenceAppends: [await append(2, row({ nameRaw: null }))] })
   expect(await readFirst('SELECT count(*) n FROM official_evidence_row_revision')).toEqual({ n: 2 })
 }, 10000)
-async function seedPair() { await commit({ officialEvidenceAppends: [await append(1)] }); await commit({ officialEvidenceAppends: [await append(2, row({ nameRaw: null }))] }) }
+async function seedPair() {
+  await commit({ officialEvidenceAppends: [await append(1), await append(2, row({ nameRaw: null }))] })
+}
 it.each([1, null])('protects earlier publication after correction with original storedFileId %s', async storedFileId => {
   const tools = (await listAllMcpTools(params => client!.listTools(params))).tools
   expect(tools.some(tool => tool.name === 'save_roster_batch')).toBe(true)

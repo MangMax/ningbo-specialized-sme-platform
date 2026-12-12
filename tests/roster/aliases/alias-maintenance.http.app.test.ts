@@ -1,5 +1,5 @@
 import { listAllMcpTools } from '../../support/mcp-tools'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

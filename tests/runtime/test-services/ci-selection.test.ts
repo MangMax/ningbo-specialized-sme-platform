@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { selectBusinessTests } from '../../../scripts/select-business-tests.mjs'
-import { matrices } from '../../../scripts/business-test-groups.mjs'
+import { filesForGroup, inventory, matrices } from '../../../scripts/business-test-groups.mjs'
 
 it('selects the owning business for a test without running unrelated groups', () => {
   const result = selectBusinessTests(['tests/logging/core/foundation.test.ts'])
@@ -25,7 +25,9 @@ it.each([
   'layers/sme-roster/server/api/export.get.ts',
 ])('requires PostgreSQL endpoint coverage when %s changes', (path) => {
   const result = selectBusinessTests([path])
-  expect(result.native).toContainEqual(expect.objectContaining({ group: 'PostgreSQL 19 · 文件分段与名录入口' }))
+  const selected = result.native.flatMap(group => filesForGroup(group.group).map(row => row.file))
+  if (path.startsWith('tests/')) expect(selected).toContain(path)
+  else expect(result.full).toBe(true)
 })
 
 it('keeps shared qualification consumers and unknown or deleted paths in full coverage', () => {
@@ -53,4 +55,27 @@ it('leaves documentation-only PR test matrices empty and unions separate busines
   const mixed = selectBusinessTests(['tests/logging/core/foundation.test.ts', 'tests/roster/ledger/filters.test.ts'])
   expect(mixed.app.filter(row => row.business === '日志 · 审计')).toHaveLength(1)
   expect(mixed.app.some(row => row.business === '名录 · 企业台账与年度流程')).toBe(true)
+})
+
+it.each(['README-tools.ts', 'docs/helper.ts', 'docs/adr/decision.md'])('treats %s conservatively', path => {
+  expect(selectBusinessTests([path]).full).toBe(true)
+})
+
+it('runs each file in the full matrix once, with a dedicated watcher', () => {
+  const result = selectBusinessTests([], 'workflow_dispatch')
+  const rows = inventory()
+  const files = [...result.native, ...result.app].flatMap(row => filesForGroup(row.group, rows).map(r => r.file))
+  expect(files.sort()).toEqual(inventory().map(r => r.file))
+})
+
+it('selects container acceptance for deployment inputs and full release runs', () => {
+  for (const path of ['Dockerfile', 'compose.yaml', 'pnpm-lock.yaml', 'scripts/check-postgresql.mjs',
+    'db/postgresql/bootstrap.sql', 'upgrade/pg/update/apply.sql', 'layers/cultivation/server/tables.ts',
+    'layers/sme-roster/lib/platform/postgres-batch-segment-table.ts', 'layers/core/lib/core/manifest.ts',
+    'layers/core/server/utils/auth-options.ts']) {
+    expect(selectBusinessTests([path]).deployment, path).toBe(true)
+  }
+  expect(selectBusinessTests(['docs/agents/testing.md']).deployment).toBe(false)
+  expect(selectBusinessTests(['tests/roster/imports/import-discovery.test.ts']).deployment).toBe(false)
+  expect(selectBusinessTests([], 'workflow_dispatch').deployment).toBe(true)
 })

@@ -28,9 +28,9 @@ export function postgresFixturePool(options) {
 
 /**
  * Create an isolated PostgreSQL runtime.
- * @param {{ dir: string; bin?: string; logsOnly?: boolean }} options
+ * @param {{ dir: string; bin?: string; logsOnly?: boolean; restoreFrom?: string }} options
  */
-export async function postgresRuntimeFixture({ dir, bin = process.env.ROSTER_TEST_POSTGRES_BIN, logsOnly = false }) {
+export async function postgresRuntimeFixture({ dir, bin = process.env.ROSTER_TEST_POSTGRES_BIN, logsOnly = false, restoreFrom }) {
   if (!bin) throw new Error('Set ROSTER_TEST_POSTGRES_BIN to the PostgreSQL 19 bin directory')
   const binDir = resolve(bin)
   const version = execFileSync(join(binDir, 'postgres'), ['--version'], { encoding: 'utf8' }).trim()
@@ -60,13 +60,23 @@ export async function postgresRuntimeFixture({ dir, bin = process.env.ROSTER_TES
   }
 
   try {
-    run('initdb', ['-D', data, '-U', user, '-A', 'trust', '--locale=C', '-E', 'UTF8'])
+    // Only the disposable initial files skip the flush. The running server keeps normal durability.
+    run('initdb', ['--no-sync', '-D', data, '-U', user, '-A', 'trust', '--locale=C', '-E', 'UTF8'])
     const socketSetting = socket.replaceAll('\\', '\\\\').replaceAll("'", "''")
     appendFileSync(join(data, 'postgresql.conf'), "\nlisten_addresses = ''\nport = 5432\nunix_socket_directories = '" + socketSetting + "'\n")
     run('pg_ctl', ['-D', data, '-l', log, '-w', 'start'])
-    node(['scripts/initialize-postgresql.mjs', ...(logsOnly ? ['--logs-only'] : [])])
+    if (restoreFrom) {
+      // Restore into a clean cluster. Initializing the current schema would mask missing dump objects.
+      const dump = join(fixture, 'source.dump')
+      run('pg_dump', ['-w', '--format=custom', '--no-owner', '--no-acl', '--schema=business', '--schema=runtime_logs',
+        '--file=' + dump, '--dbname=' + restoreFrom])
+      psql(['-c', 'CREATE EXTENSION pg_trgm'])
+      run('pg_restore', ['-w', '--exit-on-error', '--no-owner', '--no-acl', '--dbname=' + url.href, dump])
+    } else {
+      node(['scripts/initialize-postgresql.mjs', ...(logsOnly ? ['--logs-only'] : [])])
+    }
     return {
-      url: url.href, psql, close,
+      url: url.href, psql, close, log,
       env: {
         NUXT_POSTGRES_DIRECTORY_URL: url.href,
         NUXT_POSTGRES_LOG_URL: url.href,

@@ -41,8 +41,10 @@ export async function registerFixtureApiKey(
   )
 }
 
+let syntheticPasswordHash: Promise<string> | undefined
+
 export async function registerFixtureAdmin(pool: Pick<pg.Pool, 'query'>, token: string) {
-  const passwordHash = await hashPassword(SYNTHETIC_ADMIN_PASSWORD)
+  const passwordHash = await (syntheticPasswordHash ??= hashPassword(SYNTHETIC_ADMIN_PASSWORD))
   const keyHash = await defaultKeyHasher(token)
   const permissions = JSON.stringify(AUTH_API_KEY_PRESETS.rest_automation.permissions)
   await pool.query(

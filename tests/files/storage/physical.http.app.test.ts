@@ -4,7 +4,7 @@ import { registerEnterpriseSource } from '../../../layers/core/server/utils/ente
 import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
-import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lstatSync, linkSync, renameSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'

@@ -53,3 +53,17 @@ docker compose up -d --no-build --wait app
 test "$before" = "$(snapshot)"
 curl -fsS "http://127.0.0.1:${ROSTER_PORT}/api/health"
 ```
+
+## 隔离镜像验收
+
+在干净的候选工作区使用 Docker Compose 和同一提交的开发契约。以下命令为每次运行生成新项目名和临时凭据，完成后清理本次容器、卷和镜像标签。
+
+```sh
+set -e
+evidence=$(mktemp -d)
+export TEST_DISCOVERY_ARTIFACT="$evidence/discovery.json"
+node tests/support/development-discovery.mjs "$TEST_DISCOVERY_ARTIFACT"
+bash tests/support/compose-smoke.sh
+```
+
+先设置 `ROSTER_TEST_POSTGRES_BIN` 指向本机 PostgreSQL 19 的 bin 目录。验证包含空库安装、首位管理员登录、保留卷重建后同一账号登录，以及缺少指标来源列时拒绝放行。只在本轮临时库制造缺列场景。

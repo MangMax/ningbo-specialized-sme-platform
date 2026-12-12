@@ -1,6 +1,6 @@
 import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
 import { registerFixtureAdmin } from '../../support/admin-auth'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { spawnCompiledApp } from '../../support/owned-process.mjs'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
 import { businessIdentity } from '../current-export/fixtures/specialized-export'

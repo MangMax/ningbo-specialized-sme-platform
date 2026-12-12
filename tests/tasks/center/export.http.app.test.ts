@@ -10,7 +10,7 @@ import ExcelJS from 'exceljs'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'task-export-121-'))
 const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-121' }

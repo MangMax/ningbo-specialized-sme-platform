@@ -1,7 +1,8 @@
 import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
 import { seedPostgresPlatformQuery } from '../../platform/fixtures/postgres-query'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
-import { readDevelopmentDiscovery, businessIdentity, expectedBusinessIdentity } from './fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
+import { businessIdentity, expectedBusinessIdentity } from './fixtures/specialized-export'
 import { confirmCurrentExportExclusion } from '../fixtures/qualification-decisions'
 import { createHash } from 'node:crypto'
 

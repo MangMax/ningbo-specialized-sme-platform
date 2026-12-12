@@ -1,22 +1,8 @@
 // One explicit business owner per directory. Unknown owners fail selection.
-import { readFileSync, readdirSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 export const loggingBusiness = '日志 · 审计'
-const postgresGroup = {
-  group: 'PostgreSQL 19 · 文件分段与名录入口',
-  project: 'native',
-  postgres: true,
-}
-export const postgresTestFiles = [
-  'tests/cultivation/history/enterprise-history.test.ts',
-  'tests/cultivation/history/latest.test.ts',
-  'tests/runtime/database/enterprise-match-candidates.http.test.ts',
-  'tests/files/segments/postgres-source-boundaries.http.test.ts',
-  'tests/roster/comparison/enterprise-title-antijoin.test.ts',
-  'tests/roster/enterprise-read/research-postgres.http.test.ts',
-]
 const owners = {
   "经济指标 · 年度营收": ["economic-indicators/revenue", "economic-indicators/panorama", "economic-indicators/workbook"],
   "基线对账 · 离线只读工具": [
@@ -150,47 +136,69 @@ const owners = {
   ]
 }
 const watcher = 'tests/runtime/development/nuxt-runtime-watch.http.app.test.ts'
+export const watcherGroup = { group: '深度测试 · 运行环境 · 开发服务热更新', project: 'watcher' }
+
+/** @returns {string[]} */
+function walk(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = dir + '/' + entry.name
+    return entry.isDirectory() ? walk(path) : [path]
+  })
+}
+
 export function inventory() {
-  function walk(dir) { return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(`${dir}/${e.name}`):[`${dir}/${e.name}`]) }
-  return walk('tests').filter(f=>f.endsWith('.test.ts')).sort().map(file=>{
-    const directory=file.split('/').slice(1,3).join('/')
-    const matches=Object.entries(owners).filter(([,dirs])=>dirs.includes(directory))
-    if(matches.length!==1) throw new Error(`Expected exactly one business owner: ${file} (${matches.length})`)
-    const project=file===watcher?'deep':file.endsWith('.app.test.ts')?'app':file.endsWith('.upgrade.test.ts')?'upgrade':'runtime'
-    return {file,project,business:matches[0][0],group:`${project} · ${matches[0][0]}`}
+  const byDirectory = new Map()
+  for (const [owner, dirs] of Object.entries(owners)) {
+    for (const dir of dirs) {
+      if (byDirectory.has(dir)) throw new Error('Duplicate business owner: ' + dir)
+      byDirectory.set(dir, owner)
+    }
+  }
+  return walk('tests').filter(file => file.endsWith('.test.ts')).sort().map(file => {
+    const business = byDirectory.get(file.split('/').slice(1, 3).join('/'))
+    if (!business) throw new Error('Missing business owner: ' + file)
+    const project = file === watcher ? 'deep'
+      : file.endsWith('.app.test.ts') ? 'app'
+      : file.endsWith('.upgrade.test.ts') ? 'upgrade' : 'runtime'
+    return { file, project, business, group: project + ' · ' + business }
   })
 }
-export function matrices(includeUpgrade=true) {
-  const rows=inventory().filter(r=>r.project!=='deep'&&(includeUpgrade||r.project!=='upgrade'))
-  const unique=[...new Map(rows.map(r=>[`${r.business}:${r.project==='app'?'app':'native'}`,r])).values()].map(r=>{
-    const project=r.project==='app'?'app':'native'
-    const upgrade=project==='native'&&rows.some(row=>row.business===r.business&&row.project==='upgrade')
-    const group=`${project==='app'?'应用进程':upgrade?'逻辑及升级':'逻辑'} · ${r.business}`
-    return {group,business:r.business,project,upgrade}
-  })
-  return {native:[...unique.filter(r=>r.project==='native'), postgresGroup],app:unique.filter(r=>r.project==='app')}
+
+export function matrices(includeUpgrade = true, rows = inventory()) {
+  const groups = { native: new Map(), app: new Map() }
+  for (const { business, project } of rows) {
+    if (project === 'deep' || (!includeUpgrade && project === 'upgrade')) continue
+    const lane = project === 'app' ? 'app' : 'native'
+    const upgrade = project === 'upgrade' || groups[lane].get(business)?.upgrade === true
+    const label = lane === 'app' ? '应用进程' : upgrade ? '逻辑及升级' : '逻辑'
+    groups[lane].set(business, { group: label + ' · ' + business, business, project: lane, upgrade })
+  }
+  return { native: [...groups.native.values()], app: [...groups.app.values()] }
 }
-if(process.argv[1]===fileURLToPath(import.meta.url)) {
- const [command,arg,...extra]=process.argv.slice(2)
- if(command==='matrix') console.log(JSON.stringify(matrices(arg!=='false')))
- else if(command==='inventory') console.log(JSON.stringify(inventory(),null,2))
- else if (command === 'verify-postgres') {
-   const report = JSON.parse(readFileSync(arg, 'utf8'))
-   for (const file of postgresTestFiles) {
-     const assertions = report.testResults.find(result => resolve(result.name) === resolve(file))
-       ?.assertionResults.filter(assertion => assertion.fullName.includes('PostgreSQL'))
-     if (!assertions?.length || assertions.some(assertion => assertion.status !== 'passed')) {
-       throw new Error(`Expected PostgreSQL tests to run and pass in ${file}`)
-     }
-   }
- }
- else if(command==='run'||command==='list') {
-   const group=[...matrices(true).native,...matrices(true).app,...matrices(false).native].find(r=>r.group===arg)
-   const rows = group?.postgres
-     ? postgresTestFiles.map(file => ({ file, project: 'runtime' }))
-     : group ? inventory().filter(r=>r.business===group.business && (group.project==='app'?r.project==='app':r.project==='runtime'||(group.upgrade&&r.project==='upgrade'))) : []
-   if(!rows.length) throw new Error(`Unknown/empty test group: ${arg}`)
-   const result=spawnSync('pnpm',[...(command==='list'?['exec','vitest','list','--filesOnly','--json']:['test']),...[...new Set(rows.map(r=>r.project))].map(p=>`--project=${p}`),...rows.map(r=>r.file),'--maxWorkers=1','--no-file-parallelism',...extra],{stdio:'inherit'})
-   process.exit(result.status??1)
- } else throw new Error('Use inventory, matrix [false], run GROUP [vitest options], or verify-postgres REPORT')
+
+export function filesForGroup(name, rows = inventory()) {
+  if (name === watcherGroup.group) return rows.filter(row => row.project === 'deep')
+  const { native, app } = matrices(true, rows)
+  const group = [...native, ...app, ...matrices(false, rows).native].find(row => row.group === name)
+  if (!group) throw new Error('Unknown test group: ' + name)
+  const projects = group.project === 'app' ? ['app'] : group.upgrade ? ['runtime', 'upgrade'] : ['runtime']
+  return rows.filter(row => row.business === group.business && projects.includes(row.project))
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [command, arg, ...extra] = process.argv.slice(2)
+  if (command === 'matrix') console.log(JSON.stringify(matrices(arg !== 'false')))
+  else if (command === 'inventory') console.log(JSON.stringify(inventory(), null, 2))
+  else if (command === 'run' || command === 'list') {
+    const rows = filesForGroup(arg)
+    if (!rows.length) throw new Error('Empty test group: ' + arg)
+    const projects = [...new Set(rows.map(row => row.project))]
+    const args = command === 'list' ? ['exec', 'vitest', 'list', '--filesOnly', '--json'] : ['test']
+    const result = spawnSync('pnpm', [
+      ...args, ...projects.map(project => '--project=' + project), ...rows.map(row => row.file),
+      '--maxWorkers=1', '--no-file-parallelism', ...extra,
+    ], { stdio: 'inherit' })
+    if (result.error) throw result.error
+    process.exitCode = result.status ?? 1
+  } else throw new Error('Use inventory, matrix [false], run GROUP or list GROUP')
 }

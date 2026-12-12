@@ -52,7 +52,7 @@ describe('roster import announcement discovery', () => {
     null,
     { sourceDocument: { source: 'unknown', title: null }, records: [] },
     { sourceDocument: { source: 'jxj' }, records: [{ enterprise: { name: '兼容测试', uscc: null }, titleCode: 'bad', events: [{ eventType: 'bad', year: 2021.9, evidence: [{ sourceFile: 'a.pdf', page: '2', extra: 7 }] }] }] },
-  ])('passes legacy announcement values unchanged to domain validation', announcement => {
+  ])('passes legacy announcement values unchanged to domain validation (#%#)', announcement => {
     const payload = { announcement, unknownExtra: { raw: null }, aliases: null }
     expect(rosterImportMcpPayloadSchema.parse(payload)).toEqual(payload)
   })
@@ -94,7 +94,7 @@ describe('legacy alias import discovery', () => {
     }
   })
 
-  it.each([null, false, {}, [], [null], [{ name: '  旧名  ', sourceKind: 'unknown', sourceRefId: 2.9, verificationStatus: null, extra: { raw: null } }]])('keeps legacy alias values unchanged for core validation', aliases => {
+  it.each([null, false, {}, [], [null], [{ name: '  旧名  ', sourceKind: 'unknown', sourceRefId: 2.9, verificationStatus: null, extra: { raw: null } }]])('keeps legacy alias values unchanged for core validation (#%#)', aliases => {
     const payload = { aliases, unrelated: { raw: null } }
     expect(rosterImportMcpPayloadSchema.parse(payload)).toEqual(payload)
   })
@@ -112,7 +112,7 @@ it('discovers export snapshot identity and source row fields without inventing b
   }
 })
 
-it.each([null, false, {}, { titleCode: 'bad', year: 2026.9, rows: [null], extra: null }])('keeps legacy snapshot values unchanged for core validation', exportSnapshot => {
+it.each([null, false, {}, { titleCode: 'bad', year: 2026.9, rows: [null], extra: null }])('keeps legacy snapshot values unchanged for core validation (#%#)', exportSnapshot => {
   expect(rosterImportMcpPayloadSchema.parse({ exportSnapshot })).toEqual({ exportSnapshot })
 })
 

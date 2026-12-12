@@ -5,7 +5,7 @@ import ExcelJS from 'exceljs'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { enterprise } from '../../../db/postgresql/enterprise-tables'
 import { record, recordEvent, recordEvidence } from '../../../db/postgresql/ledger-tables'
-import { captureDiscovery, readDiscoveryArtifact } from '../../support/development-discovery.mjs'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { postgresLeadFixture } from './fixtures/postgres-leads'
 
 const fixture = postgresLeadFixture()
@@ -43,8 +43,7 @@ async function post(path: string, body: object, status: number) {
 }
 
 it('exports preserved lead rows with effective roster titles for linked enterprises through the public task flow', async () => {
-  const artifact = process.env.TEST_DISCOVERY_ARTIFACT
-  const discovery = artifact ? readDiscoveryArtifact(artifact) : (await captureDiscovery()).spec
+  const discovery = await readDevelopmentDiscovery()
   expect(discovery.paths[`${base}/exports`]?.post).toBeDefined()
   expect(discovery.paths[`${base}/exports/{jobId}/download`]?.get).toBeDefined()
   const versionPaths = discovery.paths

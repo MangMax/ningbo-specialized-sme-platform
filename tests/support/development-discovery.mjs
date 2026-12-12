@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnOwnedChild, reserveLoopbackPort, waitForHttp, stopOwnedChild } from './owned-process.mjs'
-import { postgresRuntimeFixture } from './postgres-fixture.mjs'
 
 const cwd = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim()
@@ -16,6 +16,7 @@ export function readDiscoveryArtifact(path) {
   return capture.spec
 }
 export async function captureDiscovery() {
+  const { postgresRuntimeFixture } = await import('./postgres-fixture.mjs')
   const dir = mkdtempSync(join(tmpdir(), 'development-discovery-'))
   let child
   let postgres
@@ -45,6 +46,28 @@ export async function captureDiscovery() {
     }
   }
 }
+// Capture real development discovery separately from compiled business requests.
+/** @type {Promise<any> | undefined} */
+let discoveryPromise
+export function readDevelopmentDiscovery() {
+  return discoveryPromise ??= process.env.TEST_DISCOVERY_ARTIFACT
+    ? Promise.resolve(readDiscoveryArtifact(process.env.TEST_DISCOVERY_ARTIFACT))
+    : captureDevelopmentDiscovery()
+}
+async function captureDevelopmentDiscovery() {
+  // Single-worker files share only immutable discovery JSON for this runner.
+  // Process start time prevents reuse after a PID is recycled.
+  const owner = execFileSync('ps', ['-p', String(process.ppid), '-o', 'lstart='], { encoding: 'utf8' })
+  const key = createHash('sha256').update(process.cwd() + head() + process.ppid + owner).digest('hex')
+  const cache = join(tmpdir(), `native-discovery-${key}.json`)
+  if (existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8'))
+  const spec = (await captureDiscovery()).spec
+  const pending = cache + `.${process.pid}`
+  writeFileSync(pending, JSON.stringify(spec))
+  renameSync(pending, cache)
+  return spec
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (!process.argv[2]) throw new Error('Expected output artifact path')
   writeFileSync(process.argv[2], JSON.stringify(await captureDiscovery()))
