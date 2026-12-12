@@ -27,8 +27,10 @@ export const originTime = (e: EventTime) => e.year ?? (e.eventType === 'award' ?
 export const factTime = (e: EventTime) => e.eventType === 'award' ? awardTime(e) : e.decidedYear
 /** Dated readers share one event visibility boundary; undated plans retain all facts. */
 export function qualificationEventAppliesAt(event: EventTime & { formalValidity?: FormalValidity | null }, year: number, day?: string): boolean {
-  return !day || year === Infinity ||
-    ((factTime(event) == null || factTime(event)! <= year) && (!event.formalValidity?.publishedOn || event.formalValidity.publishedOn <= day))
+  if (!day || year === Infinity) return true
+  return (event.year == null || event.year <= year) &&
+    (event.decidedYear == null || event.decidedYear <= year) &&
+    (!event.formalValidity?.publishedOn || event.formalValidity.publishedOn <= day)
 }
 interface CycleFacts {
   awards: QualificationEvent[]
