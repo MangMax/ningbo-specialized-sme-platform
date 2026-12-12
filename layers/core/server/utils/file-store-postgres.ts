@@ -3,6 +3,7 @@ import { and, asc, count, eq, inArray, isNull, like, ne, or, sql, type SQL } fro
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { createError } from 'h3'
 import { usePostgresDirectoryDb } from '../../../../db/postgresql/client'
+import { enterpriseSource } from '../../../../db/postgresql/enterprise-source-tables'
 import { filePhysicalIntent, storedFile } from '../../../../db/postgresql/file-tables'
 import { postgresFileCategoryRules, serverFileCategories } from './file-category-runtime'
 import type { LogContext } from '../../lib/logging'
@@ -73,12 +74,23 @@ async function withFileReferences(db: PostgresFileDb, files: FileRow[], categori
   if (!files.length) return files
   const ids = files.map(file => file.id)
   const counts = new Map<number, number>()
+  const sources = await db.select({ fileId: enterpriseSource.fileId, module: enterpriseSource.module, total: count() })
+    .from(enterpriseSource).where(inArray(enterpriseSource.fileId, ids))
+    .groupBy(enterpriseSource.fileId, enterpriseSource.module)
+  const contributions = new Map<string, ReadonlyMap<number, number>>()
   for (const category of categories) {
     const addReferences = category.postgres?.countReferences
     if (!addReferences) continue
-    for (const [id, count] of await addReferences(db, ids)) {
+    const references = await addReferences(db, ids)
+    contributions.set(category.id, references)
+    for (const [id, count] of references) {
       counts.set(id, (counts.get(id) ?? 0) + count)
     }
+  }
+  // 同一模块已计入的原件不因补充企业来源而重复计数。独立来源按来源登记计，不按企业数计。
+  for (const { fileId, module, total } of sources) {
+    if (fileId === null || contributions.get(module)?.get(fileId)) continue
+    counts.set(fileId, (counts.get(fileId) ?? 0) + total)
   }
   return files.map(file => ({ ...file, referenceCount: counts.get(file.id) ?? 0 }))
 }
@@ -148,8 +160,23 @@ export async function activePostgresPhysicalIntent(db: PostgresFileDb, id: numbe
   return intent?.state
 }
 
+function lockRegistrationPath(db: PostgresFileDb, relPath: string) {
+  // 首次登记前没有可锁的行。落位和登记按同一路径串行，避免查空后另一事务登记并隔离。
+  return db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`file-path:${relPath}`}, 0))`)
+}
+
+export function linkUnregisteredUpload(relPath: string, place: () => Promise<void>) {
+  return usePostgresFileDb().transaction(async tx => {
+    await lockRegistrationPath(tx, relPath)
+    if (await readPostgresFileIdentity(tx, relPath)) return false
+    await place()
+    return true
+  })
+}
+
 export async function lockOrRegisterPostgresFile(db: PostgresFileDb, facts: ScannedFile) {
   const { relPath, filename, ext, bytes, sha256 } = facts
+  await lockRegistrationPath(db, relPath)
   const find = () => db.select().from(storedFile).where(eq(storedFile.relPath, relPath)).for('update')
   const [existing] = await find()
   if (existing) return { row: baseFile(existing), created: false }

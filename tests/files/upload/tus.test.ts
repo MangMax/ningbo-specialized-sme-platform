@@ -21,6 +21,10 @@ import { createTus, MAX_SIZE, TUS_PATH, withTusObservation, type TusObservation 
  */
 
 const { resolveUploadPlacement } = createFileCategoryRules([rosterFileServerCategory])
+async function emptyRegistry(_path: string, place: () => Promise<void>) {
+  await place()
+  return true
+}
 const BASE = 'http://localhost'
 
 /** 把声明的 metadata 编成 tus 的 `Upload-Metadata` 头值(base64 值)。 */
@@ -102,7 +106,7 @@ describe('tus 上传端点 + 落位规则', () => {
     filesDir = join(work, 'files')
     incomingDir = join(work, '.incoming')
     await mkdir(filesDir, { recursive: true })
-    tus = createTus({ filesDir, incomingDir, landing: resolveUploadPlacement, allowedOrigins: ['http://localhost'] })
+    tus = createTus({ filesDir, incomingDir, landing: resolveUploadPlacement, linkIfUnregistered: emptyRegistry, allowedOrigins: ['http://localhost'] })
   })
 
   afterAll(async () => {
@@ -322,7 +326,7 @@ describe('tus request-local observation (real @tus/server callbacks)', () => {
     filesDir = join(work, 'files')
     incomingDir = join(work, '.incoming')
     await mkdir(filesDir, { recursive: true })
-    tus = createTus({ filesDir, incomingDir, landing: resolveUploadPlacement, allowedOrigins: ['http://localhost'] })
+    tus = createTus({ filesDir, incomingDir, landing: resolveUploadPlacement, linkIfUnregistered: emptyRegistry, allowedOrigins: ['http://localhost'] })
   })
   afterAll(async () => { await rm(work, { recursive: true, force: true }) })
 

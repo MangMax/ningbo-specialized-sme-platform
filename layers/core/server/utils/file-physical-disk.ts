@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, fstatSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, linkSync, unlinkSync, fstatSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { compareFileContentIdentity, type StoredFileContentIdentity } from './file-identity'
 import { FileMaintenanceError, resolveInsideRoot } from './file-store-contract'
@@ -45,20 +45,22 @@ export function verifyPhysicalOriginal(root: string, intent: Intent) {
 
 export function movePhysicalFile(root: string, intent: Intent, action: 'quarantine' | 'recover') {
   const p = paths(root, intent)
-  if (action === 'quarantine') {
-    if (lstatSync(p.quarantine, { throwIfNoEntry: false })) {
-      if (lstatSync(p.original, { throwIfNoEntry: false })) fail('原路径和隔离副本同时存在，保留两者等待处理')
-      verify(p.quarantine, intent)
-    } else {
-      verify(p.original, intent)
-      renameSync(p.original, p.quarantine)
-    }
+  const [from, to] = action === 'quarantine' ? [p.original, p.quarantine] : [p.quarantine, p.original]
+  const source = lstatSync(from, { throwIfNoEntry: false, bigint: true })
+  if (!source) {
+    verify(to, intent)
   } else {
-      if (lstatSync(p.quarantine, { throwIfNoEntry: false })) {
-        if (lstatSync(p.original, { throwIfNoEntry: false })) fail('原路径已存在，禁止覆盖')
-        verify(p.quarantine, intent)
-        renameSync(p.quarantine, p.original)
-      } else verify(p.original, intent)
+    verify(from, intent)
+    try {
+      linkSync(from, to)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      // 只续办已建立硬链接、尚未移除旧目录项的同一次移动。
+      const target = lstatSync(to, { bigint: true })
+      if (!target.isFile() || target.dev !== source.dev || target.ino !== source.ino) fail('目标路径已存在，禁止覆盖')
+    }
+    syncDirs(to, join(p.base, 'directory-entry'))
+    unlinkSync(from)
   }
-  syncDirs(p.original, p.quarantine, join(p.base, 'directory-entry'))
+  syncDirs(from, to, join(p.base, 'directory-entry'))
 }

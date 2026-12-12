@@ -1,6 +1,6 @@
 import { link, mkdir, rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { basename, extname, join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { EVENTS, Server } from '@tus/server'
 import { FileStore } from '@tus/file-store'
 
@@ -52,6 +52,7 @@ export interface TusConfig {
   /** 跨源白名单。 */
   allowedOrigins: string[]
   landing: ResolveUploadPlacement
+  linkIfUnregistered: (relPath: string, place: () => Promise<void>) => Promise<boolean>
 }
 
 /**
@@ -157,7 +158,7 @@ export function createTus(config: TusConfig): Server {
       await mkdir(dir, { recursive: true })
       // PATCH 的 getUpload 会带 storage.path(工作目录里的临时文件);兜底用 id 拼。
       const src = upload.storage?.path ?? join(incoming, upload.id)
-      const landed = await linkUnique(src, dir, filename, name => assertOwnership([...dirs, name].join('/')))
+      const relativePath = await linkUnique(src, dir, filename, dirs, assertOwnership, config.linkIfUnregistered)
       // 落位后清掉工作目录里的 sidecar 元数据,别让 `.incoming/` 攒垃圾。
       await rm(join(incoming, `${upload.id}.json`), { force: true })
       // The original mkdir/link/rm work has succeeded; only now is the upload
@@ -167,7 +168,6 @@ export function createTus(config: TusConfig): Server {
       // 相对文件库根,正斜杠分隔。
       // HTTP 头是 ByteString(≤255),中文文件名不能直接放进去 —— 百分号编码后
       // 客户端 decodeURIComponent 还原,路径里的空格、括号一并不用手拼。
-      const relativePath = segments.slice(0, -1).concat(basename(landed)).join('/')
       return { headers: { 'X-Upload-Path': encodeURIComponent(relativePath) } }
     },
     // A response error is an observation, never a claim that bytes/placement rolled back.
@@ -188,13 +188,14 @@ let server: Server | undefined
  * 取得 tus `Server` 单例(Nitro 从 `server/utils/**` 自动导入,中间件直接用)。
  * 首次调用发生在请求期内,此时 `useRuntimeConfig()` 可用。
  */
-export function getTus(landing: ResolveUploadPlacement): Server {
+export function getTus(landing: ResolveUploadPlacement, linkIfUnregistered: TusConfig['linkIfUnregistered']): Server {
   if (server) return server
   server = createTus({
     filesDir: filesDir(),
     incomingDir: incomingDir(),
     allowedOrigins: allowedOrigins(),
     landing,
+    linkIfUnregistered,
   })
   return server
 }
@@ -204,20 +205,23 @@ export function getTus(landing: ResolveUploadPlacement): Server {
  * 优先用 `link`(目标已存在会 EEXIST,原子、O(1)、需同卷),成功后再 `unlink` 源。
  * 撞名依次尝试 `<name> (1)`、`<name> (2)`……
  */
-async function linkUnique(src: string, dir: string, filename: string, assertOwnership: (name: string) => void): Promise<string> {
+async function linkUnique(
+  src: string, dir: string, filename: string, dirs: string[],
+  assertOwnership: (path: string) => void, linkIfUnregistered: TusConfig['linkIfUnregistered'],
+): Promise<string> {
   const ext = extname(filename)
   const stem = ext ? filename.slice(0, filename.length - ext.length) : filename
   for (let n = 0; ; n += 1) {
     const name = n === 0 ? filename : `${stem} (${n})${ext}`
-    if (n > 0) assertOwnership(name)
-    const target = join(dir, name)
+    const relPath = [...dirs, name].join('/')
+    if (n > 0) assertOwnership(relPath)
     try {
-      await link(src, target)
-      await rm(src, { force: true })
-      return target
+      if (!await linkIfUnregistered(relPath, () => link(src, join(dir, name)))) continue
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
       throw error
     }
+    await rm(src, { force: true })
+    return relPath
   }
 }

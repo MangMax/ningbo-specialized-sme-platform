@@ -15,7 +15,7 @@ export const rosterFileOpenApi = {
     titleCode: { type: 'string', nullable: true },
     categoryState: { type: 'string', enum: ['set', 'inferred', 'unset'] },
     parseState: { type: 'string', enum: ['unparsed', 'parsed', 'failed'] },
-    referenceCount: { type: 'integer', description: '当前出处引用数。' },
+    referenceCount: { type: 'integer', description: '保护原件的业务引用数，包含企业来源及正式历史。同一出处或处置多次修订只计一次。' },
     parts: {
       type: 'array',
       items: {

@@ -93,6 +93,7 @@ layers/core/server/utils/file-physical-postgres.ts	TxR9YA6RVcueoTEYJlMAgoqkpfiKH
 layers/core/server/utils/file-store-postgres.ts	T9aFAGnJFdTDLedsdQoGwjkG_TibHidjwuU-x6sZ2BH8	Drizzle 0.45.4 inArray 展开每个值，使用显式数组类型与一个绑定参数维持无界输入。
 layers/core/server/utils/file-store-postgres.ts	Tc8LKUDOTLyjn-vD3KOicalFaM0oaKWQWhzYoSeQ7lmo	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/core/server/utils/file-store-postgres.ts	TuFfaPLzCcLOe5HZTc_53ISGOk8jnB_lGgV0nfrW-sJM	Drizzle 0.45.4 无 ASCII translate/COLLATE 表达式，避免 SQLite LIKE 折叠范围扩大。
+layers/core/server/utils/file-store-postgres.ts	TwaRuQ8FjpZjcO5LAH3ggN-7N6tUaD1_-0dLacOgmg1g	首次登记前没有文件行可锁。Drizzle 不提供事务级 advisory 锁，按绑定路径串行化上传落位与登记。
 layers/core/server/utils/job-runner-postgres.ts	TMpznVwwyLxOTRUlZ9prSiO-_R9fxMT73F0fwU8pDhPU	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
 layers/core/server/utils/job-runner-postgres.ts	TZSJDjn6RaJjV8OcZBMeczoes6UIRQUo07S0NzMlq5x4	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
 layers/core/server/utils/job-store-postgres.ts	TQXpq6y8Xz_o_TismXn4v5O2_Bk7AdCTQGTC6PxpdyLs	Drizzle 0.45.4 无 CASE 表达式构造器，恢复阶段在单条写语句中区分身份缺失与重启中断错误。

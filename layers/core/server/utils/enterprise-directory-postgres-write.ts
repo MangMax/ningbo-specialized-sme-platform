@@ -2,6 +2,8 @@ import { and, asc, desc, eq, inArray, ne, notExists, or, sql } from 'drizzle-orm
 import { unionAll } from 'drizzle-orm/pg-core'
 import { enterprise, enterpriseAddress, enterpriseAlias, enterpriseDirectory, enterpriseIndustry, enterpriseMerge, enterpriseProfileAudit, enterpriseRegion } from '../../../../db/postgresql/enterprise-tables'
 import { enterpriseSource, enterpriseSourceLink } from '../../../../db/postgresql/enterprise-source-tables'
+import { storedFile } from '../../../../db/postgresql/file-tables'
+import { activePostgresPhysicalIntent } from './file-store-postgres'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { normalizeEnterpriseName } from '../../lib/enterprise-name'
 import { normalizeReviewedUscc } from '../../lib/enterprise-uscc'
@@ -97,6 +99,10 @@ export async function lockReviewedEnterpriseBatch(
 
 export async function registerEnterpriseSource(tx: Transaction, input: EnterpriseSource, enterpriseIds: readonly number[]) {
   const { module, businessTable, versionKey, channel, listType, acquiredOn, series, fileId, sha256 } = input
+  if (fileId !== null) {
+    await tx.select({ id: storedFile.id }).from(storedFile).where(eq(storedFile.id, fileId)).for('key share')
+    if (await activePostgresPhysicalIntent(tx, fileId)) conflict('source_conflict', '原件正在隔离或恢复，不能登记企业来源')
+  }
   const [{ id: insertedId } = {}] = await tx.insert(enterpriseSource).values({
     module, businessTable, versionKey, channelCode: channel, listTypeCode: listType, acquiredOn, series, fileId, sha256,
   }).onConflictDoNothing({ target: [enterpriseSource.module, enterpriseSource.businessTable, enterpriseSource.versionKey] })
