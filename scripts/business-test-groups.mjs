@@ -56,6 +56,7 @@ const owners = {
     "runtime/auth",
     "runtime/credentials",
     "runtime/database",
+    "cultivation/history",
     "runtime/development",
     "runtime/discovery",
     "runtime/http-contract",
