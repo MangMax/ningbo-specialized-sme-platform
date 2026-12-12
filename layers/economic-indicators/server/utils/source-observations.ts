@@ -16,7 +16,7 @@ function series(metric: SourceMetric, column: string, unit: string, periods: rea
   }))
 }
 
-const fields = [
+export const observationFields = [
   ...series('revenue', 'revenue_scale_*', '万元', [...past, ...future]),
   ...series('revenue', 'business_income_*', '万元', recent, true),
   ...series('mainRevenue', 'mainbusinessincome_*', '万元', [...recent, ...future]),
@@ -39,7 +39,7 @@ const fields = [
   { metric: 'rdExpenseTwoYearTotal', locator: 'rd_expense_2year', unit: '万元', year: 2025, basis: '2024–2025 年实绩', interval: false },
 ] as const
 
-export const indicatorSourceColumns = fields.map(field => field.locator)
+export const indicatorSourceColumns = observationFields.map(field => field.locator)
 export type IndicatorSourceRow = { id: number; credit_code: string | null } & Record<string, string | number | null>
 
 // A row number may be replaced for the same credit code, but must never be
@@ -50,18 +50,22 @@ export async function indicatorOwners(tx: NodePgDatabase) {
   return new Map(sources.map(source => [source.id!, source.code!]))
 }
 
-export async function appendObservations(tx: NodePgDatabase, batch: [number, IndicatorSourceRow[]][]) {
-  const previous = await tx.selectDistinctOn([value.enterpriseId, value.sourceUscc, value.locator], {
+export function latestObservations(tx: NodePgDatabase, ids: number[]) {
+  return tx.selectDistinctOn([value.enterpriseId, value.sourceUscc, value.locator], {
     enterpriseId: value.enterpriseId, sourceUscc: value.sourceUscc, sourceRowId: value.sourceRowId, locator: value.locator, originalValue: value.originalValue,
-  }).from(value).where(and(inArray(value.enterpriseId, batch.map(([id]) => id)), isNotNull(value.sourceRowId)))
+  }).from(value).where(and(inArray(value.enterpriseId, ids), isNotNull(value.sourceRowId)))
     .orderBy(value.enterpriseId, value.sourceUscc, value.locator, desc(value.id))
+}
+
+export async function appendObservations(tx: NodePgDatabase, batch: [number, IndicatorSourceRow[]][]) {
+  const previous = await latestObservations(tx, batch.map(([id]) => id))
   const known = new Map(previous.map(row => [row.enterpriseId + ':' + row.sourceUscc + ':' + row.locator, row]))
   const changes: (typeof value.$inferInsert)[] = []
   for (const [enterpriseId, rows] of batch) {
     for (const row of rows) {
       const { code, verdict } = legacyEnterpriseUscc(row.credit_code)
       if (verdict !== 'ok' || !Number.isSafeInteger(row.id)) throw new Error('旧源指标行缺少身份信息')
-      for (const { locator, metric, unit, year, basis, interval } of fields) {
+      for (const { locator, metric, unit, year, basis, interval } of observationFields) {
         const raw = row[locator]
         if (raw === undefined) throw new Error('旧源指标行缺少必要字段')
         const originalValue = raw === null || String(raw).trim() === '' ? null : String(raw)
@@ -85,7 +89,7 @@ export async function annualObservations(tx: NodePgDatabase, enterpriseId: numbe
     .orderBy(value.sourceUscc, value.locator, desc(value.id))
   return rows.map(({ sourceRowId, locator, metric, material, unit, basis, originalValue, amount }) => ({
     sourceRowId: sourceRowId!, locator, metric, material, unit, basis, originalValue, amount,
-    interval: fields.some(field => field.locator === locator && field.interval)
+    interval: observationFields.some(field => field.locator === locator && field.interval)
       || (metric === 'rdExpenseTwoYearTotal' && amount === null && originalValue !== null),
   }))
 }

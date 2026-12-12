@@ -53,6 +53,7 @@ async function load() {
 }
 watch(target, load, { immediate: true })
 const exporting = ref(false)
+const daily = ref(false)
 const exportFailed = ref(false)
 let exportRequest: AbortController | undefined
 function invalidateExport() {
@@ -63,10 +64,11 @@ function invalidateExport() {
 }
 watch([target, displayed, () => visible.value.join(',')], invalidateExport, { flush: 'sync' })
 onBeforeUnmount(invalidateExport)
-async function download() {
+async function download(isDaily: boolean) {
   if (!displayed.value || loading.value || exporting.value) return
   const { page: _page, limit: _limit, ...filters } = displayed.value.query
-  const query = { ...filters, columns: visible.value.join(',') }
+  daily.value = isDaily
+  const query = { ...filters, ...(isDaily ? { report: 'daily' } : { columns: visible.value.join(',') }) }
   const controller = new AbortController()
   exportRequest = controller
   exporting.value = true
@@ -77,7 +79,7 @@ async function download() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = '企业综合查询-' + query.year + '.xlsx'
+    link.download = (isDaily ? '日常统计-' : '企业综合查询-') + query.year + '.xlsx'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch {
@@ -204,7 +206,8 @@ function clearFilters() {
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
           </template>
           <template #actions>
-            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(false)"><FileDown aria-hidden="true" />{{ exporting && !daily ? '正在导出…' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(true)"><FileDown aria-hidden="true" />{{ exporting && daily ? '正在导出…' : '导出日常统计' }}</Button>
           </template>
         </TableToolbar>
         <ActiveFilterBar :items="chips" @edit="editor?.edit(Number($event.slice(5)))" @remove="removeChip" @clear="clearFilters" />
@@ -212,7 +215,7 @@ function clearFilters() {
       </template>
       <template #status>
         <TableFailureState v-if="exportFailed" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
-          description="查询结果和列顺序已保留。" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download" />
+          description="查询结果和列顺序已保留。" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download(daily)" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
       </template>
