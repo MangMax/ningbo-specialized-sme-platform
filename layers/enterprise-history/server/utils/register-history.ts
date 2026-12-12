@@ -1,6 +1,6 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
-import { legacyEnterpriseOwners } from '../../../core/server/public'
+import { legacyEnterpriseOwners, sourceRowChange } from '../../../core/server/public'
 import { planHistory } from './plan-history'
 import { transfer, visit } from './tables'
 
@@ -19,36 +19,31 @@ export async function registerHistory(
   const pendingVisits = source.visits.map(row => row.sourceId).filter(id => !visits.has(id))
   const pendingTransfers = source.transfers.map(row => row.sourceId).filter(id => !transfers.has(id))
   // Keep each IN list well below the PostgreSQL bind limit, in the same snapshot transaction.
-  async function updateIds(ids: string[], write: (batch: string[]) => Promise<unknown>) {
-    for (let offset = 0; offset < ids.length; offset += 1000) {
+  async function batches<T>(rows: T[], write: (batch: T[]) => Promise<unknown>) {
+    for (let offset = 0; offset < rows.length; offset += 1000) {
       if (await cancelled()) throw new Error('已取消')
-      await write(ids.slice(offset, offset + 1000))
+      await write(rows.slice(offset, offset + 1000))
     }
   }
-  await updateIds(pendingVisits, ids =>
-    tx.update(visit).set({ enterpriseId: null }).where(inArray(visit.sourceId, ids.map(Number))))
+  await batches(pendingVisits, ids =>
+    tx.update(visit).set({ enterpriseId: null }).where(and(isNotNull(visit.enterpriseId), inArray(visit.sourceId, ids.map(Number)))))
   for (const id of pendingVisits) visits.set(id, null)
-  await updateIds(pendingTransfers, ids =>
-    tx.update(transfer).set({ enterpriseId: null }).where(inArray(transfer.sourceId, ids)))
+  await batches(pendingTransfers, ids =>
+    tx.update(transfer).set({ enterpriseId: null }).where(and(isNotNull(transfer.enterpriseId), inArray(transfer.sourceId, ids))))
   const linked = await tx.select({ id: transfer.sourceId, owner: transfer.enterpriseId, visitId: transfer.sourceVisitId })
     .from(transfer).where(eq(transfer.visitLinkStatus, 'linked'))
   const stale = linked.filter(({ owner, visitId }) => owner == null || (visitId != null && visits.has(visitId) && visits.get(visitId) !== owner))
-  await updateIds(stale.map(row => row.id), ids =>
+  await batches(stale.map(row => row.id), ids =>
     tx.update(transfer).set({ visitLinkStatus: 'conflict' }).where(inArray(transfer.sourceId, ids)))
-  let processed = 0
-  for (const { enterpriseId, row } of plan.visits) {
-    if (processed++ % 50 === 0 && await cancelled()) throw new Error('已取消')
-    const { creditCode: _, sourceId, ...fields } = row
-    const values = { enterpriseId, ...fields }
-    await tx.insert(visit).values({ sourceId: Number(sourceId), ...values })
-      .onConflictDoUpdate({ target: visit.sourceId, set: values })
-  }
-  for (const { enterpriseId, row, visitLinkStatus } of plan.transfers) {
-    if (processed++ % 50 === 0 && await cancelled()) throw new Error('已取消')
-    const { creditCode: _, sourceId, ...fields } = row
-    const values = { enterpriseId, visitLinkStatus, ...fields }
-    await tx.insert(transfer).values({ sourceId, ...values })
-      .onConflictDoUpdate({ target: transfer.sourceId, set: values })
-  }
+  await batches(plan.visits, batch => tx.insert(visit).values(
+    batch.map(({ enterpriseId, row: { sourceId, creditCode: _, ...fields } }) => ({
+      sourceId: Number(sourceId), enterpriseId, ...fields,
+    })),
+  ).onConflictDoUpdate(sourceRowChange(visit)))
+  await batches(plan.transfers, batch => tx.insert(transfer).values(
+    batch.map(({ enterpriseId, visitLinkStatus, row: { creditCode: _, ...fields } }) => ({
+      enterpriseId, visitLinkStatus, ...fields,
+    })),
+  ).onConflictDoUpdate(sourceRowChange(transfer)))
   return plan.counts
 }

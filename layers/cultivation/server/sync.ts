@@ -1,5 +1,5 @@
-import { getTableColumns, inArray, sql } from 'drizzle-orm'
-import { legacyEnterpriseOwners, legacyEnterpriseUscc, type PostgresJobTransaction } from '../../core/server/public'
+import { and, inArray, isNotNull } from 'drizzle-orm'
+import { legacyEnterpriseOwners, legacyEnterpriseUscc, sourceRowChange, type PostgresJobTransaction } from '../../core/server/public'
 import { matchCultivation } from './match'
 import type { CultivationSource } from './source'
 import { application, membership, session } from './tables'
@@ -7,13 +7,6 @@ import { application, membership, session } from './tables'
 function unresolved<T extends string | number>(source: { sourceId: T }[], accepted: { sourceId: T }[]) {
   const valid = new Set(accepted.map(row => row.sourceId))
   return source.map(row => row.sourceId).filter(id => !valid.has(id))
-}
-
-// These three tables contain source-owned columns only. The source key is immutable.
-function sourceValues(table: typeof membership | typeof application | typeof session) {
-  const { sourceId, ...fields } = getTableColumns(table)
-  return Object.fromEntries(Object.entries(fields).map(([key, column]) =>
-    [key, sql`excluded.${sql.identifier(column.name)}`]))
 }
 
 export interface PullCounts {
@@ -36,9 +29,9 @@ export async function syncCultivation(tx: PostgresJobTransaction, source: Cultiv
   // A missing source row alone does not revoke its owner. A present but now
   // ambiguous row must no longer appear in the previous enterprise's history.
   await batches(unresolved(source.memberships, memberships), ids =>
-    tx.update(membership).set({ enterpriseId: null }).where(inArray(membership.sourceId, ids)))
+    tx.update(membership).set({ enterpriseId: null }).where(and(isNotNull(membership.enterpriseId), inArray(membership.sourceId, ids))))
   await batches(unresolved(source.applications, applications), ids =>
-    tx.update(application).set({ enterpriseId: null }).where(inArray(application.sourceId, ids)))
+    tx.update(application).set({ enterpriseId: null }).where(and(isNotNull(application.enterpriseId), inArray(application.sourceId, ids))))
 
   // Detach old rounds before moving the parent. Reattach only the rows that
   // this snapshot explicitly links to the new owner's application.
@@ -61,17 +54,11 @@ export async function syncCultivation(tx: PostgresJobTransaction, source: Cultiv
   const sessions = candidates.filter(row =>
     !previousLinks.has(row.sourceId) || previousLinks.get(row.sourceId) === row.applicationId)
   await batches(unresolved(source.sessions, sessions), ids =>
-    tx.update(session).set({ applicationId: null }).where(inArray(session.sourceId, ids)))
+    tx.update(session).set({ applicationId: null }).where(and(isNotNull(session.applicationId), inArray(session.sourceId, ids))))
 
-  await batches(memberships, batch => tx.insert(membership).values(batch).onConflictDoUpdate({
-    target: membership.sourceId, set: sourceValues(membership),
-  }))
-  await batches(applications, batch => tx.insert(application).values(batch).onConflictDoUpdate({
-    target: application.sourceId, set: sourceValues(application),
-  }))
-  await batches(sessions, batch => tx.insert(session).values(batch).onConflictDoUpdate({
-    target: session.sourceId, set: sourceValues(session),
-  }))
+  await batches(memberships, batch => tx.insert(membership).values(batch).onConflictDoUpdate(sourceRowChange(membership)))
+  await batches(applications, batch => tx.insert(application).values(batch).onConflictDoUpdate(sourceRowChange(application)))
+  await batches(sessions, batch => tx.insert(session).values(batch).onConflictDoUpdate(sourceRowChange(session)))
   return {
     memberships: memberships.length, applications: applications.length, sessions: sessions.length,
     pending: source.memberships.length - memberships.length + source.applications.length - applications.length

@@ -544,7 +544,8 @@ upgrade/pg/2026-12-indicator-source/apply.sql	F5c704r5kWRJfm_MKp0VfnaROq96_IeLDk
 layers/cultivation/lib/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
 layers/cultivation/server/history.ts	TnscTz72vp4sRe02TZW7xsZYJAZYfS0zOYgokDlDaOSs	申报倒序时无年度记录排末，不参与最新年度。
 layers/cultivation/server/history.ts	TwULr-bnnCiq9bn4XlL9XfyltVrbc0H-Pdpg1NhBXim8	同轮辅导时间倒序，空时间排末。
-layers/cultivation/server/sync.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	按来源主键更新，列名仅取自模块表声明并由 Drizzle 引用。
+layers/core/server/utils/jobs/source-row-change.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	Drizzle 无 EXCLUDED 列引用接口，列名由表定义提供并通过标识符转义。
+layers/core/server/utils/jobs/source-row-change.ts	TiPEW-Fhr_Qe3UDcjIsMDdvVgDW3oHd8Jnu0NJxxW0jY	Drizzle 无 IS DISTINCT FROM 条件构造器，按来源字段判定含 NULL 的变化，避免原样重写。
 db/postgresql/cultivation.sql	FhZ0CiCRcVq-8Mg8LSJvq4ByCX6Whr6oaOU4GfyyY4WU	培育成员、申报、辅导的建表约束与中文目录注释。
 upgrade/pg/2026-12-cultivation/apply.sql	FS7m1jt7H_e1p1B-I2mebWBtPE6bM5hddogp4PM39eZc	已有库单事务安装培育与申报模块，复用新装结构。
 layers/enterprise-history/server/utils/history-source.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
