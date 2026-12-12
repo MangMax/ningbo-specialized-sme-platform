@@ -11,7 +11,8 @@ const district = sql<string | null>`coalesce(${enterpriseRegion.name}, nullif(${
 
 export async function readPanoramaInSnapshot(tx: Pick<NodePgDatabase, 'select'>, query: PanoramaConditions,
   window?: { page: number; limit: number },
-  fields: readonly (typeof panoramaFields[number])[] = panoramaFields): Promise<PanoramaResult> {
+  fields: readonly (typeof panoramaFields[number])[] = panoramaFields,
+  consume?: (rows: PanoramaRow[]) => Promise<void>): Promise<PanoramaResult> {
   const scope = and(eq(ad.isCurrent, true), eq(ad.year, query.year), eq(ad.basis, query.basis))
   const owner = eq(ad.enterpriseId, enterprise.id)
   // Drizzle has no CASE/arithmetic or NULLS LAST builder. PostgreSQL numeric keeps the source precision, even past the safe integer range.
@@ -75,7 +76,9 @@ export async function readPanoramaInSnapshot(tx: Pick<NodePgDatabase, 'select'>,
         if (year === query.year && basis === query.basis) row.indicators[metric] = value
       }
     }
-    result.rows.push(...block.map(id => rows.get(id)!))
+    const batch = block.map(id => rows.get(id)!)
+    if (consume) await consume(batch)
+    else result.rows.push(...batch)
   }
   return result
 }

@@ -3,11 +3,12 @@ import { z } from 'zod'
 import { usePostgresDirectoryDb } from '../../../../../db/postgresql/client'
 import { displayRevenue } from '../../../lib/contracts'
 import { labels, panoramaFields, panoramaYears } from '../../../lib/panorama'
+import { dailyStatistics } from '../../utils/daily-statistics'
 import { indicatorInput } from '../../utils/indicator-input'
 import { panoramaInput } from '../../utils/panorama-input'
 import { readPanoramaInSnapshot } from '../../utils/panorama-query'
 
-defineRouteMeta({ openAPI: { tags: ['经济指标'], summary: '按综合查询条件和可见列顺序导出全部命中企业',
+defineRouteMeta({ openAPI: { tags: ['经济指标'], summary: '按综合查询条件导出可见列或日常统计',
   parameters: [
     { in: 'query', name: 'year', required: true, schema: { type: 'integer' } },
     { in: 'query', name: 'basis', required: true, schema: { type: 'string' } },
@@ -15,16 +16,29 @@ defineRouteMeta({ openAPI: { tags: ['经济指标'], summary: '按综合查询�
     { in: 'query', name: 'district', schema: { type: 'string' } },
     { in: 'query', name: 'revenueMin', schema: { type: 'string' } },
     { in: 'query', name: 'sort', description: '按优先级逗号分隔 field:asc 或 field:desc', schema: { type: 'string' } },
-    { in: 'query', name: 'columns', required: true, description: '按显示顺序逗号分隔的字段名', schema: { type: 'string' } },
+    { in: 'query', name: 'report', description: '日常统计传 daily，省略时须提供 columns', schema: { type: 'string', enum: ['daily'] } },
+    { in: 'query', name: 'columns', description: '按显示顺序逗号分隔的字段名', schema: { type: 'string' } },
   ], responses: { 200: { description: '企业综合查询 Excel 工作簿' } } } })
 
+const dailyParams = panoramaInput.extend({ report: z.literal('daily') })
 const params = panoramaInput.extend({
   columns: z.string().transform(s => s.split(',')).pipe(z.array(z.enum(panoramaFields)).min(1).max(panoramaFields.length))
     .refine(fields => new Set(fields).size === fields.length, '导出列重复。'),
 })
 
 export default defineEventHandler(async event => {
-  const { columns, sort, ...conditions } = indicatorInput(params, getQuery(event))
+  const query = getQuery(event)
+  if (query.report !== undefined) {
+    const { report, sort, ...conditions } = indicatorInput(dailyParams, query)
+    const bytes = await usePostgresDirectoryDb().transaction(tx =>
+      dailyStatistics(tx, { ...conditions, sorts: sort ?? [] }),
+    { isolationLevel: 'repeatable read', accessMode: 'read only' })
+    setHeader(event, 'cache-control', 'private, no-store')
+    setHeader(event, 'content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    setHeader(event, 'content-disposition', 'attachment; filename="' + report + '-' + conditions.year + '.xlsx"')
+    return bytes
+  }
+  const { columns, sort, ...conditions } = indicatorInput(params, query)
   const { rows } = await usePostgresDirectoryDb().transaction(tx =>
     readPanoramaInSnapshot(tx, { ...conditions, sorts: sort ?? [] }, undefined, columns),
   { isolationLevel: 'repeatable read', accessMode: 'read only' })

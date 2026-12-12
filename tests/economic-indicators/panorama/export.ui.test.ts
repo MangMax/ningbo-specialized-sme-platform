@@ -50,3 +50,29 @@ it('retains export retry feedback while pending and ignores late downloads and f
     vi.unstubAllGlobals()
   }
 })
+
+it('retries the daily report with the displayed filters and sort, without pagination or a visible column selection', async () => {
+  vi.stubGlobal('useHead', vi.fn())
+  const requests: object[] = []
+  vi.stubGlobal('$fetch', async (path: string, options: { query: object }) => {
+    if (!path.endsWith('panorama-export')) return { total: 0, rows: [] }
+    requests.push(options.query)
+    throw Error('unavailable')
+  })
+  const page = mount(Page)
+  try {
+    const filter = { mode: 'all' as const, rules: [{ field: 'name' as const, op: 'contains' as const, value: '甲' }] }
+    page.getComponent(PanoramaFilters).vm.$emit('apply', { year: 2025, basis: '年度实绩', filter, sorts: [{ field: 'uscc', direction: 'desc' }] })
+    await flushPromises()
+    await page.findAll('button').find(b => b.text() === '导出日常统计')!.trigger('click')
+    await flushPromises()
+    await page.get('[data-testid="table-retry"]').trigger('click')
+    await flushPromises()
+    const query = { report: 'daily', year: 2025, basis: '年度实绩', filter: JSON.stringify(filter), sort: 'uscc:desc' }
+    expect(requests).toEqual([query, query])
+  } finally {
+    page.unmount()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
