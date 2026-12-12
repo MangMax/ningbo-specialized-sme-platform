@@ -14,6 +14,7 @@ export const APPLICATION_LOG_ROUTES: ReadonlySet<string> = new Set([
   "/api/core/enterprises/:id/membership",
   "/api/core/enterprises/:id/sources",
   "/api/core/enterprises/match-candidates",
+  "/api/cultivation/enterprises/:id",
   "/api/economic-indicators/adoptions",
   "/api/economic-indicators/materials",
   "/api/economic-indicators/panorama",

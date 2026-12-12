@@ -10,6 +10,7 @@ const postgresGroup = {
   postgres: true,
 }
 export const postgresTestFiles = [
+  'tests/cultivation/history/enterprise-history.test.ts',
   'tests/cultivation/history/latest.test.ts',
   'tests/runtime/database/enterprise-match-candidates.http.test.ts',
   'tests/files/segments/postgres-source-boundaries.http.test.ts',

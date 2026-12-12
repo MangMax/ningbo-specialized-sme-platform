@@ -15,6 +15,7 @@ $$;
 CREATE SCHEMA business;
 SET LOCAL search_path TO business, public;
 \ir enterprise-directory-schema.sql
+\ir cultivation.sql
 \ir economic-indicator-schema.sql
 \ir indicator-calculation.sql
 \ir indicator-source.sql

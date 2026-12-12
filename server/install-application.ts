@@ -1,3 +1,4 @@
+import * as cultivationSpecs from '../layers/cultivation/server/job'
 import { appManifests } from '../lib/installed-manifests'
 import { installAppModules } from '../lib/app-modules'
 import * as coreSpecs from '../layers/core/server/modules/core/job-specs'
@@ -25,6 +26,7 @@ export function installApplicationServer(): void {
     ['sme-roster', rosterSpecs],
     ['lead-lists', leadListSpecs],
     ['economic-indicators', { legacyIndicatorPullSpec }],
+    ['cultivation', cultivationSpecs],
   ]))
   registerJobSpecs()
 }

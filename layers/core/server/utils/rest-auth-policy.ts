@@ -81,6 +81,7 @@ const REST_AUTH_RULES: readonly RestRouteRule[] = [
   { methods: ['POST'], pattern: '/api/core/enterprises/:id/details', permission: 'business:write' },
   { methods: ['PATCH'], pattern: '/api/core/enterprises/:id/membership', permission: 'business:write' },
   { methods: ['GET'], pattern: '/api/core/enterprises/:id/sources', permission: 'business:read' },
+  { methods: ['GET'], pattern: '/api/cultivation/enterprises/:id', permission: 'business:read' },
 
   // core — credentials (browser admin session only; API keys always 403)
   { methods: ['GET'], pattern: '/api/settings/credentials', requireSession: true, csrf: false },
