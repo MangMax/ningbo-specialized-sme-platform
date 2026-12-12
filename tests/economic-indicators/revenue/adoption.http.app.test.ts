@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { indicatorValue } from '../../../db/postgresql/indicator-tables'
-import { enterprise } from '../../../db/postgresql/enterprise-tables'
+import { enterprise, enterpriseMerge } from '../../../db/postgresql/enterprise-tables'
 import { nativeAppAdapter } from '../../support/native-app'
 
 const dir = mkdtempSync(join(tmpdir(), 'indicator-http-'))
@@ -282,8 +282,10 @@ it('keeps merged codes historical and unresolved codes pending while only the un
   expect.soft((await read()).observations).toMatchObject([{ attribution: 'pending' }])
   expect((await read(other!.id)).observations).toBeUndefined()
   expect(await daily()).toEqual([null, null, null])
-  await app.db.$client.query(`INSERT INTO business.enterprise_merge VALUES
-    ($1,$2,'旧档归并','2026-01-01'),($2,$3,'旧档归并','2026-01-02')`, [other!.id, prior!.id, id])
+  await app.db.insert(enterpriseMerge).values([
+    { fromEnterpriseId: other!.id, intoEnterpriseId: prior!.id, basis: '旧档归并', recordedAt: '2026-01-01' },
+    { fromEnterpriseId: prior!.id, intoEnterpriseId: id, basis: '旧档归并', recordedAt: '2026-01-02' },
+  ])
   await pull(83, old, '889')
   await pull(84, second, '777')
   expect.soft((await read()).observations).toMatchObject([

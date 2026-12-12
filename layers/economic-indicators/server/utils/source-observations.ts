@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
-import { legacyEnterpriseUscc } from '../../../core/server/public'
+import { legacyEnterpriseOwners, legacyEnterpriseUscc } from '../../../core/server/public'
+import { enterprise } from '../../../../db/postgresql/enterprise-tables'
 import { indicatorValue as value } from '../../../../db/postgresql/indicator-tables'
 import type { SourceMetric, SourceObservation } from '../../lib/source-metrics'
 
@@ -84,14 +85,26 @@ export async function appendObservations(tx: NodePgDatabase, batch: [number, Ind
   return changes.length
 }
 
+export function observationAttribution(owners: Map<string, Set<number>>, enterpriseId: number, currentCode: string,
+  sourceUscc: string | null): SourceObservation['attribution'] {
+  const candidates = sourceUscc && owners.get(sourceUscc)
+  if (!candidates || candidates.size !== 1 || !candidates.has(enterpriseId)) return 'pending'
+  return sourceUscc === currentCode ? 'current' : 'historical'
+}
+
 export async function annualObservations(tx: NodePgDatabase, enterpriseId: number, year: number): Promise<SourceObservation[]> {
   const rows = await tx.selectDistinctOn([value.sourceUscc, value.locator]).from(value)
     .where(and(eq(value.enterpriseId, enterpriseId), eq(value.year, year), isNotNull(value.sourceRowId)))
     .orderBy(value.sourceUscc, value.locator, desc(value.id))
-  return rows.map(({ sourceRowId, locator, metric, material, unit, basis, originalValue, amount }) => {
+  if (!rows.length) return []
+  const [owner] = await tx.select({ code: enterprise.usccNorm }).from(enterprise).where(eq(enterprise.id, enterpriseId))
+  const currentCode = legacyEnterpriseUscc(owner?.code ?? null).code
+  const owners = await legacyEnterpriseOwners(tx)
+  return rows.map(({ sourceRowId, sourceUscc, locator, metric, material, unit, basis, originalValue, amount }) => {
     const field = observationFields.find(item => item.locator === locator)
     return {
-      sourceRowId: sourceRowId!, locator, metric, material, unit, basis: field?.basis ?? basis, originalValue, amount,
+      sourceRowId: sourceRowId!, sourceUscc, attribution: observationAttribution(owners, enterpriseId, currentCode, sourceUscc),
+      locator, metric, material, unit, basis: field?.basis ?? basis, originalValue, amount,
       interval: field?.interval === true || (metric === 'rdExpenseTwoYearTotal' && amount === null && originalValue !== null),
     }
   })

@@ -1,3 +1,8 @@
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { finished, pipeline } from 'node:stream/promises'
 import { Workbook, Worksheet } from 'documonster/excel'
 import { z } from 'zod'
 import { usePostgresDirectoryDb } from '../../../../../db/postgresql/client'
@@ -33,13 +38,38 @@ export default defineEventHandler(async event => {
   const query = getQuery(event)
   if (query.report !== undefined) {
     const { report, sort, ...conditions } = indicatorInput(dailyParams, query)
-    const bytes = await usePostgresDirectoryDb().transaction(tx =>
-      dailyStatistics(tx, { ...conditions, sorts: sort ?? [] }),
-    { isolationLevel: 'repeatable read', accessMode: 'read only' })
-    setHeader(event, 'cache-control', 'private, no-store')
-    setHeader(event, 'content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    setHeader(event, 'content-disposition', 'attachment; filename="' + report + '-' + conditions.year + '.xlsx"')
-    return bytes
+    const dir = await mkdtemp(join(tmpdir(), 'daily-statistics-'))
+    const path = join(dir, 'daily.xlsx')
+    const response = event.node.res
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    response.once('close', cancel)
+    try {
+      if (response.destroyed) return
+      const stream = createWriteStream(path, { mode: 0o600, signal: controller.signal })
+      const closed = finished(stream).catch((error: Error) => error)
+      try {
+        await usePostgresDirectoryDb().transaction(tx =>
+          dailyStatistics(tx, { ...conditions, sorts: sort ?? [] }, stream),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' })
+      } finally {
+        stream.destroy()
+        await closed
+      }
+      if (stream.errored) throw stream.errored
+      if (response.destroyed) return
+      setHeader(event, 'content-length', String((await stat(path)).size))
+      setHeader(event, 'cache-control', 'private, no-store')
+      setHeader(event, 'content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      setHeader(event, 'content-disposition', 'attachment; filename="' + report + '-' + conditions.year + '.xlsx"')
+      await pipeline(createReadStream(path), response)
+    } catch (error) {
+      if (!response.destroyed) throw error
+    } finally {
+      response.off('close', cancel)
+      await rm(dir, { recursive: true, force: true })
+    }
+    return
   }
   const { columns, sort, ...conditions } = indicatorInput(params, query)
   const { rows } = await usePostgresDirectoryDb().transaction(tx =>

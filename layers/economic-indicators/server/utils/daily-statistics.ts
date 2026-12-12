@@ -1,6 +1,7 @@
-import { Writable } from 'node:stream'
+import { once } from 'node:events'
+import type { Writable } from 'node:stream'
 import { createError } from 'h3'
-import { legacyEnterpriseUscc } from '../../../core/server/public'
+import { legacyEnterpriseOwners, legacyEnterpriseUscc } from '../../../core/server/public'
 import { Stream } from 'documonster/excel'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
@@ -12,7 +13,7 @@ import { metricLabels, metrics } from '../../lib/metrics'
 import { panoramaYears, type PanoramaConditions } from '../../lib/panorama'
 import { sourceMetricLabels } from '../../lib/source-metrics'
 import { readPanoramaInSnapshot } from './panorama-query'
-import { latestObservations, observationFields } from './source-observations'
+import { latestObservations, observationAttribution, observationFields } from './source-observations'
 
 const titles = {
   little_giant: '专精特新“小巨人”企业', specialized_sme: '专精特新中小企业', innovative_sme: '创新型中小企业',
@@ -57,7 +58,7 @@ function columnName(index: number): string {
   return (index > 26 ? columnName(Math.floor((index - 1) / 26)) : '') + String.fromCharCode(65 + (index - 1) % 26)
 }
 
-export async function dailyStatistics(tx: PostgresQualificationTransaction, query: PanoramaConditions) {
+export async function dailyStatistics(tx: PostgresQualificationTransaction, query: PanoramaConditions, stream: Writable) {
   const asOf = Date.now()
   const years = panoramaYears(query.year)
   const headers = [
@@ -66,8 +67,6 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
     ...metrics.flatMap(metric => years.map(year => `本地采用 · ${year}年${metricLabels[metric]}（含口径）`)),
     ...sourceHeaders, '最新申报年度', ...rounds.flatMap(n => roundLabels.map(label => label + '（第' + n + '轮）')),
   ]
-  const chunks: Buffer[] = []
-  const stream = new Writable({ write(chunk, _, done) { chunks.push(chunk); done() } })
   const book = new Stream.WorkbookWriter({ stream, useStyles: true, useSharedStrings: false, trueStreaming: true })
   const sheet = book.addWorksheet('日常统计', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1, topLeftCell: 'C2' }] })
   sheet.columns = headers.map((label, i) => ({ width: i === 0 || i >= headers.length - 15 ? 40 : Math.max(22, Math.min(42, label.length * 2)) }))
@@ -78,7 +77,9 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
   Stream.setRowAlignment(header, { wrapText: true, vertical: 'middle' })
   Stream.commitRow(header)
 
+  let owners: Map<string, Set<number>> | undefined
   const { total } = await readPanoramaInSnapshot(tx, query, undefined, undefined, async rows => {
+    if (stream.errored) throw stream.errored
     const ids = rows.map(row => row.id)
     const directory = await profiles(tx, ids)
     const qualifications = await readPostgresEffectiveQualificationsBatch(tx, ids, asOf)
@@ -86,12 +87,15 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
     const codes = new Map(rows.map(row => [row.id, legacyEnterpriseUscc(row.uscc).code]))
     const observations = new Map<number, Map<string, string | null>>()
     for (const entry of await latestObservations(tx, ids)) {
-      if (!entry.sourceUscc || entry.sourceUscc !== codes.get(entry.enterpriseId)) continue
+      owners ??= await legacyEnterpriseOwners(tx)
+      if (observationAttribution(owners, entry.enterpriseId, codes.get(entry.enterpriseId)!, entry.sourceUscc) !== 'current') continue
       const values = observations.get(entry.enterpriseId) ?? new Map<string, string | null>()
       values.set(entry.locator, entry.originalValue)
       observations.set(entry.enterpriseId, values)
     }
     for (const row of rows) {
+      if (stream.errored) throw stream.errored
+      if (stream.writableNeedDrain) await once(stream, 'drain')
       const profile = directory.get(row.id)
       const effective = qualifications.get(row.id) ?? []
       const application = applications.get(row.id)
@@ -119,5 +123,4 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
   sheet.autoFilter = 'A1:' + columnName(headers.length) + (total + 1)
   sheet.commit()
   await book.commit()
-  return Buffer.concat(chunks)
 }

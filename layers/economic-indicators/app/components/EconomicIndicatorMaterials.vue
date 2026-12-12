@@ -110,14 +110,22 @@ async function save() {
       <template v-if="result">
         <details v-if="result.observations?.length" open class="space-y-2">
           <summary class="cursor-pointer font-medium">{{ scope.year }} 年旧源观察 · {{ result.observations.length }} 项</summary>
-          <p class="text-sm text-muted-foreground">本年度各指标按来源列展示，独立于所选指标和采用决定。</p>
+          <p class="text-sm text-muted-foreground">来源为旧系统企业年度指标。日常统计只在旧源观察列展示当前码的值，不影响本地采用决定。</p>
           <article v-for="row in result.observations" :key="row.sourceRowId + ':' + row.locator" class="space-y-1 rounded-md border p-3 text-sm">
             <div class="flex flex-wrap items-center justify-between gap-1">
               <strong>{{ sourceMetricLabels[row.metric] }}</strong>
               <Badge variant="secondary">{{ row.basis }}</Badge>
             </div>
-            <p class="break-all">{{ row.interval ? '区间原文' : row.amount === null ? '原文' : '精确值' }} · {{ row.originalValue ?? '未提供' }}（{{ row.unit }}）</p>
-            <p class="break-all text-xs text-muted-foreground">{{ row.material }} · ID {{ row.sourceRowId }} · {{ row.locator }}</p>
+            <p v-if="row.originalValue !== null" class="break-all">{{ row.interval ? '区间原文' : row.amount === null ? '原文' : '精确值' }} · {{ row.originalValue }}（{{ row.unit }}）</p>
+            <p v-else>来源已清空，日常统计留空</p>
+            <p v-if="row.attribution === 'historical'">已归并旧码 · 仅供历史查阅，未纳入日常统计</p>
+            <p v-else-if="row.attribution === 'pending'">归属待核 · 未纳入日常统计</p>
+            <p v-else-if="row.originalValue !== null">当前码 · 纳入日常统计</p>
+            <p class="break-all text-xs text-muted-foreground">来源信用代码 · {{ row.sourceUscc || '缺失' }}</p>
+            <details class="text-xs text-muted-foreground">
+              <summary class="cursor-pointer">查看原始出处</summary>
+              <p class="mt-1 break-all">{{ row.material }} · ID {{ row.sourceRowId }} · {{ row.locator }}</p>
+            </details>
           </article>
         </details>
         <div class="flex items-center justify-between"><h3 class="font-medium">{{ loadedMetric && loadedMetric !== metric ? metricLabels[loadedMetric] + ' · ' : '' }}材料版本</h3><Button v-if="editable && !adding && !choosing" size="sm" @click="adding = true; receipt = ''; error = ''">录入材料</Button></div>

@@ -182,6 +182,11 @@ function pinStyle(field: string) {
   const offset = frozenOffsets.value[field]
   return offset === undefined ? undefined : { '--pin-left': offset + 'px' }
 }
+const exportingPrevious = computed(() => {
+  const previous = displayed.value?.query
+  const next = target.value
+  return previous && (['year', 'basis', 'district', 'filter', 'sort'] as const).some(key => previous[key] !== next[key])
+})
 const previousDescription = computed(() => {
   if (!displayed.value) return undefined
   const { query, result } = displayed.value
@@ -211,8 +216,8 @@ function clearFilters() {
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
           </template>
           <template #actions>
-            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(false)"><FileDown aria-hidden="true" />{{ exporting && !daily ? '正在导出…' : '导出全部结果' }}</Button>
-            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(true)"><FileDown aria-hidden="true" />{{ exporting && daily ? '正在导出…' : '导出日常统计' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(false)"><FileDown aria-hidden="true" />{{ exporting && !daily ? '正在导出…' : exportingPrevious ? '导出上次成功结果' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(true)"><FileDown aria-hidden="true" />{{ exporting && daily ? '正在导出…' : exportingPrevious ? '导出上次日常统计' : '导出日常统计' }}</Button>
           </template>
         </TableToolbar>
         <ActiveFilterBar :items="chips" @edit="editor?.edit(Number($event.slice(5)))" @remove="removeChip" @clear="clearFilters" />

@@ -14,6 +14,8 @@ export const sourceMetricLabels = {
 export type SourceMetric = keyof typeof sourceMetricLabels
 export interface SourceObservation {
   sourceRowId: number
+  sourceUscc: string | null
+  attribution: 'current' | 'historical' | 'pending'
   metric: SourceMetric
   basis: string
   locator: string
