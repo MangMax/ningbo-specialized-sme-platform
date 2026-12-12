@@ -17,6 +17,7 @@ SET LOCAL search_path TO business, public;
 \ir enterprise-directory-schema.sql
 \ir economic-indicator-schema.sql
 \ir indicator-calculation.sql
+\ir indicator-source.sql
 \ir enterprise-directory-indexes.sql
 \ir enterprise-identity-schema.sql
 \ir enterprise-identity-integrity.sql

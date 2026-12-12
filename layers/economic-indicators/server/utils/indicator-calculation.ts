@@ -2,13 +2,14 @@ import type { IndicatorValue } from '../../lib/contracts'
 import { currencyScales } from '../../lib/metrics'
 
 // Work in decimal integers until rounding the percentage to six decimal places.
-function currency(value: IndicatorValue | undefined) {
+type Operand = Pick<IndicatorValue, 'amount' | 'unit'>
+function currency(value: Operand | undefined) {
   if (value?.amount == null || !Object.hasOwn(currencyScales, value.unit)) return null
   const [whole, fraction = ''] = value.amount.split('.')
   return { integer: BigInt(whole + fraction), exponent: currencyScales[value.unit]! - fraction.length }
 }
 
-export function percentage(numerator?: IndicatorValue, denominator?: IndicatorValue) {
+export function percentage(numerator?: Operand, denominator?: Operand) {
   const n = currency(numerator)
   const d = currency(denominator)
   const unavailable = (unavailableReason: string) => ({ amount: null, unavailableReason })

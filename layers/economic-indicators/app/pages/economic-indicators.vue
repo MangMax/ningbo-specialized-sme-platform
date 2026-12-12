@@ -127,7 +127,7 @@ onMounted(refresh)
       <div class="data-table-scroll">
         <Empty v-if="!loading && !failed && !rows.length">
           <EmptyHeader><EmptyTitle>{{ chips.length ? '未找到匹配的已采用指标' : '暂无已采用指标' }}</EmptyTitle>
-          <EmptyDescription>{{ chips.length ? '可清除条件，查看全部已采用指标。' : '选择企业并录入材料后，可指定采用值。' }}</EmptyDescription></EmptyHeader>
+          <EmptyDescription>{{ chips.length ? '可清除条件，查看全部已采用指标。' : '通过“管理指标材料”选择企业和年度，查看旧源观察或录入材料。' }}</EmptyDescription></EmptyHeader>
           <EmptyContent v-if="chips.length"><Button variant="outline" size="sm" @click="applyFilters({})">清除筛选条件</Button></EmptyContent>
         </Empty>
         <Table v-if="rows.length" class="data-table hidden sm:table"><TableHeader><TableRow>

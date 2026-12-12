@@ -121,7 +121,7 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
     'current-roster-export', 'difference-snapshot',
-    'lead-lists-version-export', 'legacy-enterprise-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
+    'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
   ])
   const retiredKinds = ['event-archive-candidates', 'event-annual-correspondence', 'reconcile', 'roster_task_history_cleanup']
   const { items } = await read('/api/scheduled-tasks')

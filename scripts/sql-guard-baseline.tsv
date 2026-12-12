@@ -36,7 +36,7 @@ db/postgresql/auth-catalog-comments.sql	FczT9mgJ9GdC6xZoLvzWa-4gjDu2NWJkjj_ftSlx
 db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立认证连接池在驱动层强制 default_transaction_read_only=off，以隔离只读业务部署与 Better Auth 会话/密钥写入。
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
-db/postgresql/bootstrap.sql	FkK6ht5a80VGaFyc8G1Gbr40HNBBSHcGXiqV996VGmOE	Install the PostgreSQL schema and shared catalog comments.
+db/postgresql/bootstrap.sql	FeBubkrsPh0stEBiPzHqV53zuoiPvo8ZOTdkOtGQc9Hs	Install the PostgreSQL schema and shared catalog comments.
 db/postgresql/business-catalog-comments.sql	FS40OCAFybSfKBCidQEk1Xo9adWwkTHBcYYRxl8TD_Og	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
@@ -534,3 +534,6 @@ upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhy
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	旧源拉取在同一只读事务读取关联原单，防止跨次查询读到不同版本。
+db/postgresql/indicator-source.sql	FREIIrW8G2PnKXbQX9JWTjC1SqnEhVtDjjzLXb0PkUIo	新库与升级共用旧源指标行标识及字段注释。
+layers/economic-indicators/server/utils/indicator-pull.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
+upgrade/pg/2026-12-indicator-source/apply.sql	FSXO8JZRbHWTEt9ejekiEKKlEJIMBxaJ_NbombcQWtJs	在事务中为已有指标材料表增加可空来源行号。
