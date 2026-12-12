@@ -13,6 +13,7 @@ import type { JobSpec } from '../layers/core/server/utils/job-contract'
 import * as leadListSpecs from '../layers/lead-lists/server/utils/export-job'
 import { leadListFileServerCategory } from '../layers/lead-lists/server/utils/file-category'
 
+import { legacyIndicatorPullSpec } from '../layers/economic-indicators/server/utils/indicator-pull'
 import { indicatorWorkbookFileCategory } from '../layers/economic-indicators/server/utils/indicator-workbook-file-category'
 
 export function installApplicationServer(): void {
@@ -23,6 +24,7 @@ export function installApplicationServer(): void {
     ['core', coreSpecs],
     ['sme-roster', rosterSpecs],
     ['lead-lists', leadListSpecs],
+    ['economic-indicators', { legacyIndicatorPullSpec }],
   ]))
   registerJobSpecs()
 }

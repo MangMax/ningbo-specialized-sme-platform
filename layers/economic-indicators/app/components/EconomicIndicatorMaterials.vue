@@ -11,6 +11,7 @@ import { Input } from '#core/app/components/ui/input'
 import { describeFetchError } from '#core/lib/file-content-status'
 import { displayRevenue, type IndicatorProvenance, type IndicatorScope } from '../../lib/contracts'
 
+import { sourceMetricLabels } from '../../lib/source-metrics'
 import IndicatorMaterialForm from './IndicatorMaterialForm.vue'
 import { metrics, metricLabels, type Metric } from '../../lib/metrics'
 
@@ -107,6 +108,18 @@ async function save() {
       <TableFailureState v-if="readFailed" :compact="!!result" :pending="pending" title="材料读取失败" :description="result && loadedMetric ? '保留上次读取的' + metricLabels[loadedMetric] + '材料。' : '可以重新读取此指标的材料。'" @retry="load" />
       <p v-if="pending" role="status">正在读取材料…</p>
       <template v-if="result">
+        <details v-if="result.observations?.length" open class="space-y-2">
+          <summary class="cursor-pointer font-medium">{{ scope.year }} 年旧源观察 · {{ result.observations.length }} 项</summary>
+          <p class="text-sm text-muted-foreground">本年度各指标按来源列展示，独立于所选指标和采用决定。</p>
+          <article v-for="row in result.observations" :key="row.sourceRowId + ':' + row.locator" class="space-y-1 rounded-md border p-3 text-sm">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <strong>{{ sourceMetricLabels[row.metric] }}</strong>
+              <Badge variant="secondary">{{ row.basis }}</Badge>
+            </div>
+            <p class="break-all">{{ row.interval ? '区间原文' : row.amount === null ? '原文' : '精确值' }} · {{ row.originalValue ?? '未提供' }}（{{ row.unit }}）</p>
+            <p class="break-all text-xs text-muted-foreground">{{ row.material }} · ID {{ row.sourceRowId }} · {{ row.locator }}</p>
+          </article>
+        </details>
         <div class="flex items-center justify-between"><h3 class="font-medium">{{ loadedMetric && loadedMetric !== metric ? metricLabels[loadedMetric] + ' · ' : '' }}材料版本</h3><Button v-if="editable && !adding && !choosing" size="sm" @click="adding = true; receipt = ''; error = ''">录入材料</Button></div>
         <p v-if="!result.values.length" class="text-sm text-muted-foreground">此年度和口径尚无材料。</p>
         <article v-for="value in result.values" :key="value.id" class="space-y-1 rounded-md border p-3 text-sm">

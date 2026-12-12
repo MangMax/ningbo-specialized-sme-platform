@@ -40,10 +40,10 @@ async function evaluate(db: NodePgDatabase, workbook: Awaited<ReturnType<typeof 
     for (const row of response.rows) matches.set(Number(row.key), row)
   }
   const ids = [...new Set([...matches.values()].flatMap(m => m.candidates.map(c => c.id)))]
-  const current = await db.select({ value: val }).from(ad).innerJoin(val, eq(val.id, ad.valueId))
+  const current = await db.select({ value: val, metric: ad.metric }).from(ad).innerJoin(val, eq(val.id, ad.valueId))
     .where(and(inArray(ad.enterpriseId, ids), eq(ad.basis, input.basis), eq(ad.isCurrent, true)))
   const key = (enterpriseId: number | null, metric: string | null, year: number | null) => JSON.stringify([enterpriseId, metric, year])
-  const adopted = new Map(current.map(({ value }) => [key(value.enterpriseId, value.metric, value.year), value]))
+  const adopted = new Map(current.map(({ value, metric }) => [key(value.enterpriseId, metric, value.year), { ...value, metric }]))
   const columns = new Map(workbook.columns.map(col => [col.column, col]))
   return workbook.cells.map(cell => {
     const match = matches.get(cell.row)!

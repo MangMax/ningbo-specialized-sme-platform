@@ -1,3 +1,4 @@
+import type { SourceObservation } from './source-metrics'
 import type { Metric } from './metrics'
 export interface IndicatorScope {
   enterpriseId: number
@@ -33,6 +34,7 @@ export interface IndicatorAdoption {
 export interface IndicatorProvenance {
   values: IndicatorValue[]
   history: IndicatorAdoption[]
+  observations?: SourceObservation[]
   operands?: IndicatorValue[]
 }
 
