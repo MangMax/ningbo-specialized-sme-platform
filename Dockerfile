@@ -15,14 +15,14 @@ RUN npm install --global --no-audit --no-fund "$(node -p "require('./package.jso
 FROM postgres-tools AS database-tools
 WORKDIR /app
 COPY --from=dependencies /usr/local/bin/node /usr/local/bin/node
-COPY --from=dependencies /usr/lib/*/libatomic.so.1* /usr/local/lib/
+COPY --from=dependencies /usr/lib/*/libatomic.so.1.* /usr/local/lib/
 RUN ldconfig && node --version && psql --version
 COPY --from=dependencies /app/node_modules ./node_modules
-COPY package.json ./
-COPY db ./db
-COPY layers ./layers
-COPY lib ./lib
-COPY scripts ./scripts
+COPY --chown=postgres:postgres package.json ./
+COPY --chown=postgres:postgres db ./db
+COPY --chown=postgres:postgres layers ./layers
+COPY --chown=postgres:postgres lib ./lib
+COPY --chown=postgres:postgres scripts ./scripts
 USER postgres
 ENTRYPOINT ["node"]
 CMD ["--version"]
