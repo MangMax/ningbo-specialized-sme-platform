@@ -32,6 +32,19 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+it('publishes and accepts exactly the five retained query statuses', async () => {
+  const { paths } = await readDevelopmentDiscovery()
+  const params = paths['/api/platform/queries'].get.parameters
+  const filter = params.find((p: { name: string }) => p.name === 'status')
+  const states = ['success', 'failed', 'no_record', 'not_queried', 'partial']
+  expect(filter.schema.enum).toEqual(states)
+  expect(filter.description).toContain('部分结果')
+  for (const status of states) {
+    expect((await app.request('/api/platform/queries?status=' + status)).status).toBe(200)
+  }
+  expect((await app.request('/api/platform/queries?status=invalid')).status).toBe(400)
+})
+
 function input(label: string, source: 'apply_list' | 'business_list', relations: NonNullable<NonNullable<RosterImportRequest['payload']['platformQueries']>[number]['relations']>): RosterImportRequest {
   return { idempotencyKey: `249:${label}`, sourceKind: 'alias_evidence', sourceIdentity: `synthetic:249:${label}`, payload: { platformQueries: [{ interface: source, queryKey: `synthetic:249:${label}`, queriedAt: '2026-10-23T00:00:00.000Z', status: 'success', rawResponse: '原始响应 🙂\n', relations }] } }
 }
