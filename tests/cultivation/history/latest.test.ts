@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { expect, it } from 'vitest'
-import { readLatestCultivation } from '../../../layers/cultivation/public'
+import { readLatestCultivation } from '../../../layers/cultivation/server/public'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL reads only the latest application and the newest detail per round in the caller snapshot', async () => {

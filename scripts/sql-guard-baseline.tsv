@@ -541,7 +541,7 @@ layers/cultivation/server/source.ts	LzJfGZEaDLVhxNt5IJnV-SUfO21HXoWyjMPDMxqZvkuE
 db/postgresql/indicator-source.sql	FUSpYqgGZPuykKIZT2kfGowlK9PurLXOFwaY7TVR0ekk	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
 layers/economic-indicators/server/utils/indicator-source.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
 upgrade/pg/2026-12-indicator-source/apply.sql	F5c704r5kWRJfm_MKp0VfnaROq96_IeLDkE1zcwcBMzs	在事务中为已有指标材料表增加可空来源行号。
-layers/cultivation/lib/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
+layers/cultivation/server/public.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
 layers/cultivation/server/history.ts	TnscTz72vp4sRe02TZW7xsZYJAZYfS0zOYgokDlDaOSs	申报倒序时无年度记录排末，不参与最新年度。
 layers/cultivation/server/history.ts	TwULr-bnnCiq9bn4XlL9XfyltVrbc0H-Pdpg1NhBXim8	同轮辅导时间倒序，空时间排末。
 layers/core/server/utils/jobs/source-row-change.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	Drizzle 无 EXCLUDED 列引用接口，列名由表定义提供并通过标识符转义。

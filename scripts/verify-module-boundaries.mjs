@@ -173,12 +173,17 @@ for (const dir of layerDirs) {
       }
       const owner = layerOf(target)
       if (!owner && sourceExtension.test(target)) reachable.add(target)
+      const serverEntry = owner && target === resolve(layersDir, owner, 'server/public.ts')
+      if (serverEntry && !path.startsWith(resolve(layersDir, layer, 'server') + sep)) {
+        reportViolation('only server modules can use a server/public.ts entry')
+        return
+      }
       if (owner && owner !== layer && owner !== 'core') {
         if (layer === 'core') {
           reportViolation(`core cannot depend on ${owner}`)
           return
         }
-        if (target !== resolve(layersDir, owner, 'public.ts')) {
+        if (!serverEntry && target !== resolve(layersDir, owner, 'public.ts')) {
           reportViolation(`${layer} must use ${owner}/public.ts`)
           return
         }

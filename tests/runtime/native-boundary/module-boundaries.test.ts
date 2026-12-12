@@ -293,3 +293,19 @@ test('keeps old MySQL reads out of local queries, scheduled handlers and exports
   for (const file of ['details.ts', 'export.ts', 'job.ts', 'report.ts', 'cultivation/server/history.ts', 'direct.ts']) expect(result.stderr).toContain(file + ':')
   expect(result.stderr).not.toMatch(/-source\.ts:|\/source\.ts:|enterprise-history\/server\/history\.ts:|legacy-mysql\.ts:|audit\.ts:/)
 })
+
+test('business server readers are available only to server callers via server/public', () => {
+  const result = verify({
+    'layers/billing/server/public.ts': 'export { read } from "./query"',
+    'layers/billing/server/query.ts': 'export function read() {}',
+    'layers/billing/public.ts': 'export { read } from "./server/public"',
+    'layers/advice/server/export.ts': 'import { read } from "../../billing/server/public"',
+    'layers/advice/server/internal.ts': 'import { read } from "../../billing/server/query"',
+    'layers/advice/app/view.ts': 'import { read } from "../../billing/server/public"',
+  })
+  expect(result.status).toBe(1)
+  expect(result.stderr).not.toContain('advice/server/export.ts')
+  expect(result.stderr).toContain('advice/server/internal.ts')
+  expect(result.stderr).toContain('advice/app/view.ts')
+  expect(result.stderr).toContain('billing/public.ts')
+})
