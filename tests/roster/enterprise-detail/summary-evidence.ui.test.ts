@@ -231,6 +231,21 @@ it('shows selected platform qualification without internal provenance or obsolet
   expect(summary.text()).not.toContain('当前有效状态：有效企业；正式资格已经结束')
 })
 
+it('attributes inherited platform dates to the supporting title while retaining the original review years', async () => {
+  const item = state.detail.qualificationAssessment.titles[0]
+  item.effectiveQualification = {
+    status: 'effective', supportingTitle: 'little_giant', source: { source: 'recognized_list' },
+    presentationBasis: ['平台认定有效至 2028 年'],
+  }
+  await openDetail()
+  const summary = view!.get('[aria-label="称号与复核安排"]')
+  expect(summary.text()).toContain('按有效专精特新“小巨人”资格计入')
+  expect(summary.text()).toMatch(/首次认定\s*2021.*下次复核\s*2027/)
+  await summary.findAll('button').find(button => button.text() === '资格依据')!.trigger('click')
+  await flushPromises()
+  expect(summary.get('section').text()).toMatch(/按有效专精特新“小巨人”资格计入.*平台认定有效至 2028 年/)
+})
+
 it('opens a platform-only title from the library without suggesting missing publication dates', async () => {
   state.detail.enterprise.titles = []
   state.detail.enterprise.firstRecognition = []

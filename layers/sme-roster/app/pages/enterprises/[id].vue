@@ -112,7 +112,10 @@ const { data, isLoading, error, refetch } = useQuery({
 })
 
 // Presentation only: all eligibility and applicability decisions come from the detail snapshot.
-const qualificationRows = computed(() => data.value?.qualificationAssessment?.titles ?? [])
+const qualificationRows = computed(() => data.value?.qualificationAssessment?.titles.map(item => {
+  const title = item.effectiveQualification?.supportingTitle
+  return { ...item, inherited: title ? `按有效${titleLabel(title)}资格计入` : null }
+}) ?? [])
 const assessmentTime = computed(() => data.value?.qualificationAssessment?.asOf)
 const assessmentDateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -353,7 +356,11 @@ function openPreview(e: Evidence) {
               >
                 <dt class="min-w-0"><RosterTitleBadge :code="item.code" /></dt>
                 <dd class="grid min-w-0 grid-cols-2 gap-4 text-base leading-6 sm:grid-cols-3">
-                  <div class="col-span-2 sm:col-span-1"><p class="text-muted-foreground text-sm">当前资格：</p><p class="mt-1 font-semibold">{{ item.qualification?.effectiveQualification ? CURRENT_STATUS_LABELS[item.qualification.effectiveQualification.status] : item.qualification ? qualificationGroupLabel[item.qualification.group] : '未知（尚无评估结果）' }}</p></div>
+                  <div class="col-span-2 sm:col-span-1">
+                    <p class="text-muted-foreground text-sm">当前资格：</p>
+                    <p class="mt-1 font-semibold">{{ item.qualification?.effectiveQualification ? CURRENT_STATUS_LABELS[item.qualification.effectiveQualification.status] : item.qualification ? qualificationGroupLabel[item.qualification.group] : '未知（尚无评估结果）' }}</p>
+                    <p v-if="item.qualification?.inherited" class="text-sm">{{ item.qualification.inherited }}</p>
+                  </div>
                   <div v-if="item.platformOnly" class="col-span-2 min-w-0 wrap-anywhere text-sm">
                     <p v-for="basis in item.qualification?.effectiveQualification?.presentationBasis" :key="basis">{{ basis }}</p>
                   </div>
@@ -376,10 +383,11 @@ function openPreview(e: Evidence) {
                     </span>
                   </div>
                   <dl class="mt-2.5 grid grid-cols-1 gap-x-4 gap-y-2 text-sm leading-5 sm:grid-cols-[5.5rem_minmax(0,1fr)]">
-                    <template v-if="item.effectiveQualification?.presentationBasis?.length">
+                    <template v-if="item.inherited || item.effectiveQualification?.presentationBasis?.length">
                       <dt class="text-muted-foreground text-xs leading-5 sm:pt-0.5">资格依据</dt>
                       <dd class="min-w-0 space-y-1 wrap-anywhere">
-                        <p v-for="basis in item.effectiveQualification.presentationBasis" :key="basis">{{ basis }}</p>
+                        <p v-if="item.inherited" class="font-medium">{{ item.inherited }}</p>
+                        <p v-for="basis in item.effectiveQualification?.presentationBasis" :key="basis">{{ basis }}</p>
                       </dd>
                     </template>
                     <template v-if="!item.effectiveQualification?.source">
