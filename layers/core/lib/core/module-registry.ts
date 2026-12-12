@@ -52,6 +52,7 @@ export type AppModuleManifest = {
   readonly credentials?: readonly AppCredential[]
   readonly fileCategories?: FileCategory
   readonly nav?: readonly AppNavItem[]
+  readonly enterpriseLinks?: readonly { label: string; to: (enterpriseId: number) => string }[]
   readonly jobKinds?: readonly AppJobKind[]
 }
 
