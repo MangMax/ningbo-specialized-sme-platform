@@ -301,6 +301,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
     routes: [
       { path: '/tasks', component: PagesTasks },
       { path: '/roster', component: defineComponent({ render: () => h('div', '历年优质中小企业') }) },
+      { path: '/logs', component: defineComponent({ render: () => h('div', '运行日志') }) },
       { path: '/ocr', component: defineComponent({ render: () => h('div', '识别校对') }) },
     ],
   })
@@ -472,6 +473,46 @@ it('读取拉取权限失败时禁止提交，重试后显示当前内容不可�
   expect(submit.disabled).toBe(true)
   submit.click()
   expect(raw).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['core', 'enterprise', 'legacy-enterprise-pull', '拉取旧源企业资料'],
+  ['economic-indicators', 'indicators', 'legacy-indicator-pull', '旧源年度指标同步'],
+  ['cultivation', 'cultivation', 'cultivation-pull', '拉取培育与申报'],
+  ['enterprise-history', 'enterprise', 'enterprise-history-pull', '走访与转办同步'],
+])('%s 按模块分组发起拉取，受理后定位到该任务和关联日志', async (module, group, kind, label) => {
+  state.query = { tab: module, group }
+  const task = unknownTask({ id: jobId('REC'), module, group, kind, label, items: [], progress: { done: 4, total: 12, unit: '条', stage: '读取' } })
+  const calls = installFetch(({ url }) => {
+    if (url === '/api/jobs/kinds') return json({ kinds: [{ kind, canSubmit: true, submissionReason: null }] })
+    if (url === '/api/jobs') return json({ jobId: task.id }, 202)
+    if (url.endsWith('/capabilities')) return capabilities
+    return url === '/api/task-center' ? json(listOf([task], true)) : json(task)
+  })
+  const wrapper = await mountPage()
+  const trigger = wrapper.get('[data-testid="legacy-pull-trigger"]')
+  expect(trigger.text()).toBe(label)
+  await trigger.trigger('click')
+  await flushPromises()
+  document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!.click()
+  const dialog = await waitForSheet()
+  await flushPromises()
+  expect(calls.filter(call => call.method === 'POST')).toMatchObject([{ url: '/api/jobs', body: { kind } }])
+  expect(routerRef.current!.currentRoute.value.query).toEqual({ tab: module, group, job: task.id })
+  expect(dialog.textContent).toContain('4 / 12 条')
+  expect(dialog.querySelector('a[href="/logs?taskId=' + task.id + '"]')?.textContent).toContain('查看关联运行日志')
+  expect(dialog.textContent).not.toContain('重新生成')
+})
+
+it('OCR 深链打开识别校对入口，不使用旧的名录筛选或显示拉取操作', async () => {
+  state.query = { tab: 'core', group: 'ocr', titleCode: 'little_giant' }
+  const calls = installFetch(({ url }) => url.endsWith('/capabilities') ? capabilities : json(listOf([], true)))
+  const wrapper = await mountPage()
+  expect(wrapper.find('[data-testid="legacy-pull-trigger"]').exists()).toBe(false)
+  expect(calls.find(call => call.url === '/api/task-center')?.query).toMatchObject({ tab: 'core', group: 'ocr', titleCode: undefined })
+  await wrapper.get('a[href="/ocr"]').trigger('click')
+  await flushPromises()
+  expect(routerRef.current!.currentRoute.value.path).toBe('/ocr')
 })
 
 it('切换拉取内容时分别重试未确认的请求，受理后返回对应任务', async () => {
