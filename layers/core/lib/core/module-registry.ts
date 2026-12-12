@@ -20,6 +20,7 @@ export type AppJobKind = {
   readonly group: { readonly id: string; readonly label: string }
   readonly progressPhase?: string
   readonly pullDescription?: string
+  readonly retry?: { readonly label: string; readonly notice: string }
   readonly schedule?: { readonly cron: string; readonly frequency: string }
   /** Export name in the owning module's server JobSpec adapter. */
   readonly spec: string

@@ -1,4 +1,5 @@
 import type { JobState } from './job'
+export const taskBrowserHeaders = { 'x-task-center-browser': '1' }
 export const TASK_STATES: Record<JobState, string> = { queued: '排队中', running: '运行中', done: '已完成', failed: '失败', cancelled: '已取消' }
 export interface TaskSummaryItem {}
 interface TaskSummaryBase {

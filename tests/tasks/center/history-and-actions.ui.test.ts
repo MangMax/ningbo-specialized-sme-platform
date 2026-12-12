@@ -22,6 +22,10 @@
 //
 // The drawer is a **real** Reka Sheet: it teleports into document.body, so the
 // detail is read from `document`, not from the wrapper.
+import { getAppModules, installAppModules } from '../../../lib/app-modules'
+import core from '#core/lib/core/manifest'
+import { taskCenterUiKey } from '#core/app/task-center-ui'
+import { rosterTaskUi } from '#sme-roster/app/task-center-ui'
 import { openTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -209,20 +213,19 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 // teleports into document.body, disabled buttons that cannot be clicked) is part
 // of what these tests are about.
 async function autoRegisteredComponents() {
-  const [PageHeader, NuxtLink, TablePagination, TableLoadingStatus, TableFailureState, TaskProgress, TaskDetail] = await Promise.all([
+  const [PageHeader, NuxtLink, TablePagination, TableLoadingStatus, TableFailureState, TaskProgress] = await Promise.all([
     import('../../../layers/core/app/components/PageHeader.vue'),
     import('vue-router').then(m => m.RouterLink),
     import('../../../layers/core/app/components/TablePagination.vue'),
     import('../../../layers/core/app/components/TableLoadingStatus.vue'),
     import('../../../layers/core/app/components/TableFailureState.vue'),
     import('../../../layers/core/app/components/tasks/TaskProgress.vue'),
-    import('../../../layers/sme-roster/app/components/tasks/TaskDetail.vue'),
   ])
   const component = (mod: { default: unknown }) => mod.default as ReturnType<typeof defineComponent>
   return {
     PageHeader: component(PageHeader), NuxtLink, TablePagination: component(TablePagination),
     TableLoadingStatus: component(TableLoadingStatus), TableFailureState: component(TableFailureState),
-    TaskProgress: component(TaskProgress), RosterTaskDetail: component(TaskDetail),
+    TaskProgress: component(TaskProgress),
   }
 }
 
@@ -292,7 +295,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
   restoreLayout.push(layout(options.viewport ?? 'desktop'))
   // The page's polling/watchers belong to the page instance; a module loaded once
   // is fine, but a test that remounts after "leaving" gets a fresh module too.
-  if (!pageModule || options.freshPage) pageModule = await import('../../../layers/sme-roster/app/pages/tasks.vue')
+  if (!pageModule || options.freshPage) pageModule = await import('../../../layers/core/app/pages/tasks.vue')
   const { default: PagesTasks } = pageModule
   const components = await autoRegisteredComponents()
   const Host = defineComponent({ components: { RouterView }, template: '<RouterView />' })
@@ -301,6 +304,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
     routes: [
       { path: '/tasks', component: PagesTasks },
       { path: '/roster', component: defineComponent({ render: () => h('div', '历年优质中小企业') }) },
+      { path: '/enterprise-library', component: defineComponent({ render: () => h('div', '企业基础库') }) },
       { path: '/logs', component: defineComponent({ render: () => h('div', '运行日志') }) },
       { path: '/ocr', component: defineComponent({ render: () => h('div', '识别校对') }) },
     ],
@@ -317,7 +321,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
       components,
       plugins: [{
         install(app) {
-          app.provide('tasks-ui-router', router)
+          app.provide(taskCenterUiKey, { 'sme-roster': rosterTaskUi })
           routerRef.current = router
         },
       }, router],
@@ -513,6 +517,36 @@ it('OCR 深链打开识别校对入口，不使用旧的名录筛选或显示拉
   await wrapper.get('a[href="/ocr"]').trigger('click')
   await flushPromises()
   expect(routerRef.current!.currentRoute.value.path).toBe('/ocr')
+})
+
+it('只安装底座时，旧名录深链回到全部任务，保留同步进度和重试', async () => {
+  const modules = getAppModules()
+  installAppModules([core])
+  try {
+    const task = unknownTask({
+      id: jobId('REC'), module: 'core', group: 'enterprise', kind: 'legacy-enterprise-pull', label: '旧源企业同步',
+      state: 'failed', items: [], capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '' },
+    })
+    state.query = { tab: 'sme-roster', group: 'export', titleCode: 'little_giant', job: task.id }
+    const calls = installFetch(({ url, method }) => {
+      if (method === 'POST') return json({ jobId: task.id }, 202)
+      return url === '/api/task-center' ? json(listOf([task], true)) : json(task)
+    })
+    const wrapper = await mountPage()
+    const dialog = await waitForSheet()
+    expect(wrapper.findAll('[data-task-tab]').map(tab => tab.attributes('data-task-tab'))).toEqual(['all', 'core'])
+    const query = calls.find(call => call.url === '/api/task-center')?.query
+    expect(query).toMatchObject({ tab: 'all', group: undefined })
+    expect(query).not.toHaveProperty('titleCode')
+    expect(dialog.textContent).toContain('2 / 10 项')
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(calls.filter(call => call.method === 'POST').map(call => call.url)).toEqual([`/api/task-center/${task.id}/retry`])
+    expect(calls.some(call => call.url.startsWith('/api/roster/'))).toBe(false)
+    expect(dialog.textContent).toContain('同步重试已受理')
+  } finally {
+    installAppModules(modules)
+  }
 })
 
 it('切换拉取内容时分别重试未确认的请求，受理后返回对应任务', async () => {
@@ -1066,7 +1100,7 @@ describe('一次播报、一处确认', () => {
     const announcing = Array.from(document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]'))
       .filter(node => /已受理|已校验/.test(node.textContent ?? ''))
     expect(announcing).toHaveLength(1)
-    expect(announcing[0]!.getAttribute('data-testid')).toBe('export-notice')
+    expect(announcing[0]!.getAttribute('data-testid')).toBe('task-request-notice')
     expect(announcing[0]!.textContent).toMatch(/导出已受理/)
     // The standing bar keeps the request visible; it is simply not a live region.
     const bar = wrapper.get('[data-testid="export-request-bar"]')
@@ -1078,7 +1112,7 @@ describe('一次播报、一处确认', () => {
     state.detail = platformTask()
     await wrapper.vm.$router.push({ path: '/tasks', query: state.query as Record<string, string> })
     await settle()
-    expect(document.querySelector('[data-testid="export-notice"]')).toBeNull()
+    expect(document.querySelector('[data-testid="task-request-notice"]')).toBeNull()
   })
 })
 

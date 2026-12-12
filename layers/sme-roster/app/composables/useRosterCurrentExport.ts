@@ -2,8 +2,7 @@ import { onMounted, ref, type Ref } from 'vue'
 import { TASK_EXPORTS, type TaskExportTitle } from '../../lib/sme-roster/task-exports'
 import { isJobId } from '#core/lib/job'
 import { useRosterExportRequestLog } from './useRosterExportRequestLog'
-
-export const rosterTaskBrowserHeaders = { 'x-task-center-browser': '1' }
+import { taskBrowserHeaders } from '#core/lib/task-center'
 
 /** Shared full-title protocol. Query filters deliberately have no input here. */
 export function useRosterCurrentExport(readOnlyReason?: Readonly<Ref<string>>) {
@@ -38,7 +37,7 @@ export function useRosterCurrentExport(readOnlyReason?: Readonly<Ref<string>>) {
       }
       catch { return { error: '无法保存请求标识，本次未发送导出请求。请恢复浏览器会话存储后重试。' } }
       const response = await $fetch.raw<{ jobId: string }>(entry.path, {
-        method: 'POST', headers: rosterTaskBrowserHeaders,
+        method: 'POST', headers: taskBrowserHeaders,
         body: { clientRequestId: intent.clientRequestId, ...(regenerateOf ? { regenerateOf } : {}) }, retry: 0,
       })
       if (response.status !== 202 || !isJobId(response._data?.jobId)) throw new Error('Unconfirmed acceptance')
