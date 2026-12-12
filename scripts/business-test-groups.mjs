@@ -147,15 +147,25 @@ function walk(dir) {
 }
 
 // Keep scope selection independent of the CI runner layout.
-function suiteFor(business, project, directory) {
+function suiteFor(business, project, directory, file) {
   if (project === 'app') {
     if (business === '名录 · 资格与认定读取') {
       if (directory === 'roster/recognition-read') return '名录 · 认定读取'
       if (directory === 'roster/little-giant') return '名录 · 小巨人'
       return '名录 · 当前资格'
     }
+    if (business === '名录 · 工作簿导出') {
+      if (directory === 'roster/status-workbook' || /\/(?:innovative|specialized)-sme\.http\.app\.test\.ts$/.test(file)) {
+        return '名录 · 称号工作簿下载'
+      }
+      return '名录 · 工作簿资格规则'
+    }
     if (business === '文件 · 存储、OCR识别、解析与预览') {
       return directory === 'files/ocr' ? '文件 · OCR识别' : '文件 · 存储、解析与预览'
+    }
+  } else if (business === '运行环境 · 界面与基础设施') {
+    if (['runtime/auth', 'runtime/credentials', 'runtime/database', 'cultivation/history'].includes(directory)) {
+      return '运行环境 · 数据库与认证'
     }
   } else if (business === '名录 · 导入与证据') {
     return directory === 'roster/official-evidence' ? '名录 · 正式证据' : '名录 · 导入与事件更正'
@@ -166,9 +176,11 @@ function suiteFor(business, project, directory) {
 // Only combine suites when all owners are already required.
 const combined = {
   app: {
+    '名录 · 认定读取与小巨人': ['名录 · 认定读取', '名录 · 小巨人'],
     '平台 · 申报办理与采集回放': ['平台 · 申报与办理', '平台 · 采集与查询回放'],
   },
   native: {
+    '名录 · 资格读取与差异决定': ['名录 · 资格与认定读取', '名录 · 对应与差异决定'],
     '平台 · 申报办理与认定目录': ['平台 · 申报与办理', '平台 · 认定目录'],
     '平台 · 采集回放与归档': ['平台 · 采集与查询回放', '平台 · 归档与引用迁移'],
     '名录 · 工作簿与导出任务': ['名录 · 工作簿导出', '名录 · 导出任务执行'],
@@ -190,7 +202,7 @@ export function inventory() {
     const project = file === watcher ? 'deep'
       : file.endsWith('.app.test.ts') ? 'app'
       : file.endsWith('.upgrade.test.ts') ? 'upgrade' : 'runtime'
-    const suite = suiteFor(business, project, directory)
+    const suite = suiteFor(business, project, directory, file)
     return { file, project, business, suite, group: project + ' · ' + suite }
   })
 }

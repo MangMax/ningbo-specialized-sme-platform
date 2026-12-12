@@ -109,3 +109,18 @@ it('only combines light platform jobs during full runs and excludes upgrades on 
   expect(all).toContain('tests/platform/queries/query-coverage.http.app.test.ts')
   expect(all).toContain('tests/platform/declarations/declare-kind.http.app.test.ts')
 })
+
+it('separates database and authentication setup from infrastructure, and title downloads from workbook rules', () => {
+  const { native, app } = selectBusinessTests([], 'push')
+  const plan = inventory()
+  const suites = new Map([...native, ...app].flatMap(group =>
+    filesForGroup(group.group, plan).map(row => [row.file, group.group] as const)))
+  const auth = 'tests/runtime/auth/admin-auth-runtime.test.ts'
+  const cleanup = 'tests/runtime/test-services/isolated-service-cleanup.test.ts'
+  const download = 'tests/roster/current-export/innovative-sme.http.app.test.ts'
+  const eligibility = 'tests/roster/current-export/source-identity-eligibility.http.app.test.ts'
+  for (const path of [auth, cleanup, download, eligibility]) expect(suites.has(path), path).toBe(true)
+  expect(suites.get(auth)).not.toBe(suites.get(cleanup))
+  expect(suites.get(download)).not.toBe(suites.get(eligibility))
+  expect(native.length + app.length).toBeLessThanOrEqual(32)
+})
