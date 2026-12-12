@@ -8,7 +8,7 @@ import { TASK_EXPORTS, taskArtifactExpiry, type TaskExportTitle } from '../../li
 import { LEGACY_ENTERPRISE_PULL_KIND } from '#core/lib/legacy-enterprise-pull'
 import { TASK_STATES } from '#core/lib/task-center'
 import type { TaskList, TaskSummary } from '../../lib/sme-roster/task-summary'
-import { getTaskGroups, resolveTaskFilters, getTaskTabs } from '#core/lib/task-catalog'
+import { getPullJobs, getTaskGroups, resolveTaskFilters, getTaskTabs } from '#core/lib/task-catalog'
 import { JOB_STATES, type JobState } from '#core/lib/job'
 import { useTaskSnapshot } from '#core/app/composables/useTaskSnapshot'
 import { useRosterCurrentExport, rosterTaskBrowserHeaders } from '#sme-roster/app/composables/useRosterCurrentExport'
@@ -31,6 +31,7 @@ const scalar = (raw: unknown) => typeof raw === 'string' ? raw : ''
 const filters = computed(() => resolveTaskFilters(route.query.tab, route.query.group))
 const tab = computed(() => filters.value.tab.id)
 const group = computed(() => filters.value.group?.id)
+const pullJobs = computed(() => getPullJobs(tab.value, group.value))
 const groups = computed(() => getTaskGroups(tab.value))
 const showsRosterTools = computed(() => tab.value === 'sme-roster' && (!group.value || group.value === 'platform'))
 const showsExportFilter = computed(() => tab.value === 'all' || tab.value === 'sme-roster' && (!group.value || group.value === 'export'))
@@ -93,8 +94,8 @@ const failureDescription = computed(() => {
   const targetClause = targetScope === sourceScope ? '' : `；请求目标为${targetScope}`
   return `保留上次结果（${sourceScope}）${targetClause}。${order}将在 ${retryIn.value / 1000} 秒后重试。`
 })
-function handleLegacyPullAccepted(id: string) {
-  announce('已受理旧源企业同步；任务在后台执行，状态以下方详情为准。', id)
+function handleLegacyPullAccepted(id: string, label: string) {
+  announce(`已受理「${label}」，请在任务详情中查看进度。`, id)
   void navigate({ job: id })
   reload()
 }
@@ -267,7 +268,8 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
         </template>
         <template #actions>
             <LegacyEnterprisePullButton
-              v-if="data?.authorized && (tab === 'all' || (tab === 'core' && (!group || group === 'enterprise')))"
+              v-if="data?.authorized && pullJobs.length"
+              :jobs="pullJobs"
               :disabled="stale"
               @accepted="handleLegacyPullAccepted"
             />
@@ -387,6 +389,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           </template>
           <LegacyEnterprisePullButton
             v-else-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && data?.authorized && (task.state === 'failed' || task.state === 'cancelled' || task.state === 'done')"
+            :jobs="getPullJobs('core', 'enterprise')"
             label="发起新拉取"
             :variant="task.state === 'done' ? 'outline' : 'default'"
             size="default"
