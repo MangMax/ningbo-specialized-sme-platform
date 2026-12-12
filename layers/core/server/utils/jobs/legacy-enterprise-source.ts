@@ -46,6 +46,7 @@ export async function withLegacyEnterpriseSource<R>(signal: AbortSignal, read: (
   signal.addEventListener('abort', abort, { once: true })
   try {
     signal.throwIfAborted()
+    await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
     await connection.query('START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT')
     return await read(async <T>(sql: string) => {
       signal.throwIfAborted()

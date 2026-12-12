@@ -61,7 +61,9 @@ async function pull() {
     emit('accepted', response._data.jobId, label)
   } catch (error) {
     const status = (error as { response?: { status?: number } }).response?.status
-    if (status === 409) {
+    if (status === 401) {
+      failure.value = '登录已失效，请重新登录后再提交。'
+    } else if (status === 409) {
       requests.delete(kind)
       failure.value = '此部署尚未配置受控旧源，请联系管理员核对只读旧源连接后再试。'
     } else if (status === 429) {
@@ -112,7 +114,7 @@ async function pull() {
         <p class="text-muted-foreground">中途失败或取消时，已提交的批次仍会保留。</p>
 
         <Alert v-if="failure" variant="destructive" role="alert" data-testid="legacy-pull-error">
-          <AlertTitle>提交未受理</AlertTitle>
+          <AlertTitle>拉取提交遇到问题</AlertTitle>
           <AlertDescription>{{ failure }}</AlertDescription>
         </Alert>
       </div>

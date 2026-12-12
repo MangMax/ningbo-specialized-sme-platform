@@ -533,6 +533,7 @@ layers/core/lib/logging/postgres-storage.ts	TQFa5lCGk63PayLpbo7kFec-oUn63MYiEm9G
 upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhyTf1G_kj2v2nHAIwbQI	存量 PostgreSQL 账号管理资格和凭据保护迁移。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
+layers/core/server/utils/jobs/legacy-enterprise-source.ts	CAGkL075GIer2fDflbjd1loUndFTpQWSnU-e4wD8vSx0,LJZDvCJ-N4sbBcR7nx_0sbFBaMupAbHdSMsRgc8P85Cc	在旧源只读事务开始前明确使用可重复读，避免默认隔离级别导致关联原单跨快照。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	旧源拉取在同一只读事务读取关联原单，防止跨次查询读到不同版本。
 layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q	MySQL 只读投影培育库成员，保留无符号来源编号。
 layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
