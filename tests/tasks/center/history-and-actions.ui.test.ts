@@ -436,7 +436,7 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   })
   const wrapper = await mountPage({ viewport: 'mobile' })
   const tabs = wrapper.findAll('[role="tab"]')
-  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单', '经济指标', '培育与申报', '走访与转办'])
+  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单', '经济指标', '培育与申报', '企业服务历史'])
   expect(wrapper.text()).toContain('legacy-import')
   const roster = tabs[2]!
   await roster.trigger('mousedown', { button: 0 })
@@ -483,8 +483,11 @@ it.each([
   ['core', 'enterprise', 'legacy-enterprise-pull', '拉取旧源企业资料'],
   ['economic-indicators', 'indicators', 'legacy-indicator-pull', '旧源年度指标同步'],
   ['cultivation', 'cultivation', 'cultivation-pull', '拉取培育与申报'],
-  ['enterprise-history', 'enterprise', 'enterprise-history-pull', '走访与转办同步'],
-])('%s 按模块分组发起拉取，受理后定位到该任务和关联日志', async (module, group, kind, label) => {
+  ['enterprise-history', 'demand', 'enterprise-demand-pull', '企业诉求同步'],
+  ['enterprise-history', 'training', 'training-assignment-pull', '专题培训同步'],
+  ['enterprise-history', 'service', 'service-team-pull', '服务团反馈同步'],
+  ['enterprise-history', 'enterprise', 'enterprise-history-pull', '走访与流转同步'],
+])('%s %s 按模块分组发起拉取，受理后定位到该任务和关联日志', async (module, group, kind, label) => {
   state.query = { tab: module, group }
   const task = unknownTask({ id: jobId('REC'), module, group, kind, label, items: [], progress: { done: 4, total: 12, unit: '条', stage: '读取' } })
   const calls = installFetch(({ url }) => {

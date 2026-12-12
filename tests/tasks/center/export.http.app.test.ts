@@ -15,7 +15,7 @@ import { readDevelopmentDiscovery } from '../../support/development-discovery.mj
 const dir = mkdtempSync(join(tmpdir(), 'task-export-121-'))
 const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-121' }
 const exportDir = join(dir, 'exports')
-const pullKinds = ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']
+const pullKinds = ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull', 'enterprise-demand-pull', 'training-assignment-pull', 'service-team-pull']
 let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pool: pg.Pool
@@ -130,7 +130,7 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
     'cultivation-pull', 'current-roster-export', 'difference-snapshot',
-    'enterprise-history-pull', 'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
+    'enterprise-demand-pull', 'enterprise-history-pull', 'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup', 'service-team-pull', 'training-assignment-pull',
   ])
   const retiredKinds = ['event-archive-candidates', 'event-annual-correspondence', 'reconcile', 'roster_task_history_cleanup']
   const { items } = await read('/api/scheduled-tasks')

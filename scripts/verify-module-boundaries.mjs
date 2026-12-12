@@ -148,6 +148,12 @@ const sourceReaders = new Map([
   ['enterprise_mentoring', [cultivationReader]],
   ['enterprise_mentoring_detail_ai', [cultivationReader]],
   ['visit_transfer', [historyReader]],
+  ['demand_type_dict', [historyReader]],
+  ['enterprise_demand', [historyReader]],
+  ['enterprise_special_task', [historyReader]],
+  ['enterprise_special_training', [historyReader]],
+  ['service_team_task', [historyReader]],
+  ['service_team_record', [historyReader]],
 ])
 
 for (const dir of layerDirs) {
