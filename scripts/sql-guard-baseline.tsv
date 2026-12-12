@@ -537,3 +537,4 @@ layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTk
 layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q	MySQL 只读投影培育库成员，保留无符号来源编号。
 layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
 layers/cultivation/server/source.ts	L5m49Lz4RH3bhKvM_8ptNkEuIlzAte8-wz7pLpB94F_k	MySQL 只读投影按申报关联的辅导原值。
+layers/cultivation/server/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
