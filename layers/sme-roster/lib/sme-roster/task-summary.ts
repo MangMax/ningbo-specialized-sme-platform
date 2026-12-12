@@ -1,6 +1,7 @@
 export type { TaskList, TaskSummary } from '../../../core/lib/task-center'
 
 declare module '../../../core/lib/task-center' {
+  interface TaskListExtensions { exportReady?: boolean }
   interface TaskSummaryItem {
     id: string; status: string; completeness: string; positions: { source: string; rdjb: string | null; page: number }[]
   }

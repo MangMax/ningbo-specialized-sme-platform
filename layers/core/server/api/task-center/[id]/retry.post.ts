@@ -1,3 +1,3 @@
-import { taskCenter } from '../../../../../../server/task-center'
+import { handlePostgresTaskCenter } from '../../../utils/task-center-postgres'
 defineRouteMeta({ openAPI: { tags: ['任务'], summary: '重试支持恢复的任务', description: '按任务类型校验重试权限和检查点。平台批次仅补查未完成项，最多执行 10 次。失败或取消的旧源同步须由登录管理员重开，重新读取旧源并保留已提交更新。浏览器会话须通过同源 CSRF 校验。', security: [{ bearerAuth: [] }, { adminSession: [] }], parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 202: { description: '受理重试，保留同任务ID' }, 401: { description: '需要管理员登录或有效 API 密钥' }, 403: { description: '缺少重试权限' }, 429: { description: '同类任务正在执行或排队' }, 409: { description: '不支持/运行中/无未完成项/次数用尽' }, 400: { description: '非法ID' }, 404: { description: '任务不存在' } } } })
-export default taskCenter.createRoute('retry')
+export default defineEventHandler(event => handlePostgresTaskCenter('retry', event))

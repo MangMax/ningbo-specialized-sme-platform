@@ -1,9 +1,9 @@
-import type { SQL } from 'drizzle-orm'
+import { and } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { createError, getQuery, getRouterParam, setHeader, setResponseStatus, type H3Event } from 'h3'
 import { requestLogContext } from '../../lib/logging'
 import { registerJobSpecs } from '../../../../server/utils/job-specs'
-import type { TaskCenterAction } from '../../../../server/task-center'
+import { jobSpecs } from './job-spec-registry'
 import { isJobId, JOB_STATES, type JobState } from '../../lib/job'
 import { getTaskFilterKinds, getTaskKind, getTaskTabs, resolveTaskFilters } from '../../lib/task-catalog'
 import type { TaskList, TaskSummary, TaskSummaryProjection } from '../../lib/task-center'
@@ -73,9 +73,9 @@ function positive(raw: unknown, fallback: number, max: number) {
   return typeof raw !== 'object' && Number.isInteger(Number(raw)) && Number(raw) > 0 ? Math.min(Number(raw), max) : fallback
 }
 
-export type PostgresTaskListOptions = (query: Record<string, unknown>) => { filter?: SQL; exportReady: boolean }
+type TaskCenterAction = 'list' | 'detail' | 'cancel' | 'retry'
 
-export async function handlePostgresTaskCenter(action: TaskCenterAction, event: H3Event, listOptions?: PostgresTaskListOptions) {
+export async function handlePostgresTaskCenter(action: TaskCenterAction, event: H3Event) {
   setHeader(event, 'cache-control', 'no-store')
   const principal = getEventAuthPrincipal(event)
   if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
@@ -97,7 +97,9 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
     const state = JOB_STATES.includes(q.state as JobState) ? q.state as JobState : undefined
     const page = positive(q.page, 1, 1_000_000)
     const pageSize = positive(q.pageSize, 25, 200)
-    const { filter, exportReady } = listOptions?.(q) ?? { exportReady: false }
+    const authorized = deploymentWritable && canWrite
+    const contributions = jobSpecs().flatMap(spec => spec.taskList ? [spec.taskList.options(q, authorized)] : [])
+    const filter = and(...contributions.map(entry => entry.filter))
     const kinds = tab.id === 'all' ? undefined : getTaskFilterKinds(tab.id, group?.id)
     const { data, rows } = await db.transaction(async tx => {
       const data = await listPostgresTaskCenter(tx, { page, pageSize, state, kinds, filter, sort: q.sort })
@@ -110,10 +112,8 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
       if (module) counts[module] = (counts[module] ?? 0) + Number(n)
     }
     return {
-      total: data.total, rows,
-      page, pageSize, counts,
-      exportReady: deploymentWritable && canWrite && exportReady,
-      authorized: deploymentWritable && canWrite,
+      ...contributions.reduce((fields, entry) => ({ ...fields, ...entry.fields }), {}),
+      total: data.total, rows, page, pageSize, counts, authorized,
     } satisfies TaskList
   }
 

@@ -21,4 +21,5 @@ export type TaskSummaryProjection = Partial<ProjectableTaskFields & TaskSummaryE
   [Key in Exclude<keyof TaskSummaryBase, keyof ProjectableTaskFields>]?: never
 }
 
-export interface TaskList { rows: TaskSummary[]; total: number; page: number; pageSize: number; counts: { all: number } & Record<string, number>; exportReady: boolean; authorized: boolean }
+export interface TaskListExtensions {}
+export interface TaskList extends TaskListExtensions { rows: TaskSummary[]; total: number; page: number; pageSize: number; counts: { all: number } & Record<string, number>; authorized: boolean }

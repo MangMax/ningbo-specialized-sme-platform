@@ -118,6 +118,7 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   expect(parameters).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: 'tab', in: 'query', schema: { type: 'string', default: 'all' } }),
     expect.objectContaining({ name: 'group', in: 'query', schema: { type: 'string' } }),
+    expect.objectContaining({ name: 'titleCode', in: 'query', schema: { type: 'string' } }),
   ]))
   const discovery = contract.paths['/api/jobs/kinds'].get.responses['200'].content['application/json'].schema
   expect(discovery.properties.kinds.items.properties).toMatchObject({

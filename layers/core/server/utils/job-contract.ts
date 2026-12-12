@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
+import type { TaskListExtensions } from '../../lib/task-center'
 import { getTaskKind } from '../../lib/task-catalog'
 import { getAppModules } from '../../../../lib/app-modules'
 import { isTerminalJobState, progressPercent, type JobProgress, type JobState, type JobSummaryDto } from '../../lib/job'
@@ -147,6 +148,10 @@ export interface JobSpec {
   paramsHint?: string
   /** Development OpenAPI contribution; order preserves the published parameter guide. */
   openAPIParams?: { description: string; order?: number }
+  taskList?: {
+    parameter: { name: string; description: string }
+    options(query: Record<string, unknown>, writable: boolean): { filter?: SQL; fields: TaskListExtensions }
+  }
   parse: (raw: Record<string, unknown>) => JobParseResult
   /** 提交时就能算出的**分母**(进度条的 total)。默认 1。 */
   total?: (params: Record<string, unknown>) => number
