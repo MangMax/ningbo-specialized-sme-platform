@@ -51,7 +51,7 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
       const pull = (rows: LegacyEnterpriseRow[]) => db.transaction(async tx => {
         const plan = await planLegacyEnterpriseDirectory(tx, rows)
         const changes = await updateLegacyEnterpriseDirectoryBatch(tx, rows, [...plan.matches], {
-          jobId: crypto.randomUUID(), adminId: 'synthetic-admin',
+          jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:synthetic-admin' },
         })
         return { ...changes, pending: plan.pending }
       })

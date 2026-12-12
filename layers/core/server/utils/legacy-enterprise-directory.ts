@@ -111,7 +111,7 @@ export async function updateLegacyEnterpriseDirectoryBatch(
   tx: Transaction,
   rows: LegacyEnterpriseRow[],
   batch: [number, LegacyEnterpriseRow[]][],
-  options: { jobId: string; adminId: string },
+  options: { jobId: string; actor: { type: 'user' | 'agent'; id: string } },
 ) {
   const ids = batch.map(([id]) => id)
   await lockReviewedEnterpriseBatch(tx, ids, [])
@@ -134,10 +134,10 @@ export async function updateLegacyEnterpriseDirectoryBatch(
   let fieldIssues = 0
   for (const { before, fields, issue } of entries) {
     let hasIssue = issue
-    const key = `legacy-enterprise-pull:${options.jobId}:${before.id}`
+    const key = `legacy-enterprise-pull:${options.jobId}:${before.id}:${before.revision}`
     const audit = {
       idempotencyKey: key, requestHash: createHash('sha256').update(JSON.stringify(fields)).digest('hex'),
-      actor: { type: 'user' as const, id: `admin:${options.adminId}` },
+      actor: options.actor,
       basis: '旧源只读同步：enterprise_zjtx_summary',
     }
     try {

@@ -75,6 +75,11 @@ export default defineAppModule({
   jobKinds: [
     { kind: 'render-pages', label: 'PDF 转图', group: ocr, spec: 'renderPagesSpec' },
     { kind: 'ocr', label: 'OCR 识别', group: ocr, spec: 'ocrSpec' },
-    { kind: LEGACY_ENTERPRISE_PULL_KIND, label: '旧源企业同步', pullDescription: '按统一社会信用代码匹配在库企业，更新名称、区县、街道、行业与注册地址。保留经营地址、别名、入库来源和称号决定。', group: { id: 'enterprise', label: '企业基础库' }, spec: 'legacyEnterprisePullSpec' },
+    {
+      kind: LEGACY_ENTERPRISE_PULL_KIND, label: '旧源企业同步',
+      pullDescription: '按统一社会信用代码匹配在库企业，更新名称、区县、街道、行业与注册地址。保留经营地址、别名、入库来源和称号决定。',
+      group: { id: 'enterprise', label: '企业基础库' }, spec: 'legacyEnterprisePullSpec',
+      schedule: { cron: '15 3 * * *', frequency: '每天 03:15（服务器时间）' },
+    },
   ],
 })

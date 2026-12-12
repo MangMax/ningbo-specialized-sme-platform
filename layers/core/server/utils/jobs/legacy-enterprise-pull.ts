@@ -1,6 +1,5 @@
-import { createError } from 'h3'
-import { inArray } from 'drizzle-orm'
-import { z } from 'zod'
+import { and, eq, inArray, max } from 'drizzle-orm'
+import { legacyPullActor, legacyPullAuthorization, legacyPullParameters, retryLegacyPull } from './legacy-pull'
 import { job } from '../../../../../db/postgresql/job-tables'
 import { LEGACY_ENTERPRISE_PULL_KIND, type LegacyEnterprisePullResult } from '../../../lib/legacy-enterprise-pull'
 import type { TaskSummaryProjection } from '../../../lib/task-center'
@@ -8,7 +7,6 @@ import type { JobSpec } from '../job-contract'
 import { planLegacyEnterpriseDirectory, updateLegacyEnterpriseDirectoryBatch } from '../legacy-enterprise-directory'
 import { legacyEnterpriseSourceConfigured, readLegacyEnterpriseSource } from './legacy-enterprise-source'
 
-const parameters = z.strictObject({ clientRequestId: z.uuid() })
 const sourceReadError = '无法读取受控旧源，请核对连接配置后重新拉取。'
 const cancelled = Symbol('legacy-enterprise-pull-cancelled')
 // A renamed enterprise can hold two name advisory locks. Bound them per transaction.
@@ -17,44 +15,38 @@ const enterpriseBatchSize = 250
 export const legacyEnterprisePullSpec: JobSpec = {
   kind: LEGACY_ENTERPRISE_PULL_KIND,
   status: 'ready',
-  summary: '由登录管理员从受控只读旧源同步已核准企业基本资料。',
+  summary: '由登录管理员或定时服务从受控只读旧源同步已核准企业基本资料。',
   paramsHint: '{ clientRequestId: UUID }',
   maxPending: 1,
   deduplicateRequest: true,
   total: () => 0,
   parse(raw) {
-    const parsed = parameters.safeParse(raw)
+    const parsed = legacyPullParameters.safeParse(raw)
     return parsed.success ? { ok: true, params: parsed.data } : { ok: false, message: '请提供本次拉取的请求标识。' }
   },
   postgres: {
-    authorizeSubmission(initiator) {
-      if (initiator.type !== 'admin' || initiator.via !== 'session') {
-        throw createError({ statusCode: 403, message: '请从任务中心登录后发起旧源同步。' })
-      }
-    },
-    async validateSubmission() {
-      if (!legacyEnterpriseSourceConfigured()) throw createError({ statusCode: 409, message: '此部署尚未配置受控旧源。' })
-    },
+    ...legacyPullAuthorization(legacyEnterpriseSourceConfigured),
     async run(ctx) {
-      const principal = ctx.executionPrincipal
-      if (principal.type !== 'job_worker' || principal.initiatedBy.type !== 'admin' || principal.initiatedBy.via !== 'session') {
-        return { result: null, error: '缺少登录管理员的同步授权。' }
-      }
-      const adminId = principal.initiatedBy.id
-      if (await ctx.cancelled()) return { result: null, cancelled: true }
+      const actor = legacyPullActor(ctx.executionPrincipal, LEGACY_ENTERPRISE_PULL_KIND)
+      let result = (ctx.previousCheckpoint?.result ?? null) as LegacyEnterprisePullResult | null
+      if (!actor) return { result, error: '缺少同步授权。' }
+      if (await ctx.cancelled()) return { result, cancelled: true }
       let rows
       try {
         if (!legacyEnterpriseSourceConfigured()) throw new Error('Source is not configured')
         rows = await readLegacyEnterpriseSource(ctx.signal)
       } catch {
-        if (await ctx.cancelled()) return { result: null, cancelled: true }
-        return { result: null, error: sourceReadError }
+        if (await ctx.cancelled()) return { result, cancelled: true }
+        return { result, error: sourceReadError }
       }
-      await ctx.progress(0, rows.length)
+      if (!result) await ctx.progress(0, rows.length)
       const checkCancelled = async () => {
         if (await ctx.cancelled()) throw cancelled
       }
-      let result: LegacyEnterprisePullResult | null = null
+      // A new source read can reorder or change already committed rows. Revalidate
+      // every match, accumulate only actual writes and recount current field issues.
+      const checkpoint = ctx.previousCheckpoint?.progress
+      let fieldIssues = 0
       try {
         const plan = await ctx.db.transaction(tx => planLegacyEnterpriseDirectory(tx, rows), {
           isolationLevel: 'repeatable read', accessMode: 'read only',
@@ -65,15 +57,20 @@ export const legacyEnterprisePullSpec: JobSpec = {
           await checkCancelled()
           const batch = entries.slice(start, start + enterpriseBatchSize)
           const nextDone = done + batch.reduce((sum, [, group]) => sum + group.length, 0)
-          const previous = result
+          const previous: LegacyEnterprisePullResult | null = result
           result = await ctx.db.transaction(async tx => {
             const counts = batch.length
-              ? await updateLegacyEnterpriseDirectoryBatch(tx, rows, batch, { jobId: ctx.jobId, adminId })
+              ? await updateLegacyEnterpriseDirectoryBatch(tx, rows, batch, { jobId: ctx.jobId, actor })
               : { updated: 0, fieldIssues: 0 }
             await checkCancelled()
+            fieldIssues += counts.fieldIssues
+            // Rechecking unchanged batches must not roll progress back on another interruption.
+            if (previous && previous === ctx.previousCheckpoint?.result && !counts.updated && checkpoint?.total === rows.length
+              && (nextDone < checkpoint.done || (nextDone === checkpoint.done
+                && previous.pending === plan.pending && previous.fieldIssues === fieldIssues))) return previous
             const receipt: LegacyEnterprisePullResult = {
               updated: (previous?.updated ?? 0) + counts.updated,
-              fieldIssues: (previous?.fieldIssues ?? 0) + counts.fieldIssues,
+              fieldIssues,
               pending: plan.pending,
               committedAt: new Date().toISOString(),
             }
@@ -90,18 +87,25 @@ export const legacyEnterprisePullSpec: JobSpec = {
       }
     },
     taskCenter: {
+      retry: retryLegacyPull,
       async summaries(db, ids, _detail, access) {
         const summaries = new Map<string, TaskSummaryProjection>()
         if (!access.authorized) return summaries
-        const rows = await db.select({ id: job.id, state: job.state, result: job.result, error: job.error })
+        const [success] = await db.select({ at: max(job.finishedAt) }).from(job)
+          .where(and(eq(job.kind, LEGACY_ENTERPRISE_PULL_KIND), eq(job.state, 'done')))
+        const rows = await db.select({ id: job.id, initiator: job.initiatedByType, reopenedBy: job.lastReopenedById, state: job.state, result: job.result, error: job.error })
           .from(job).where(inArray(job.id, ids))
         for (const row of rows) {
           const sourceReadFailed = row.state === 'failed' && row.error === sourceReadError
           const sourceTotalUnknown = !row.result && (row.state === 'queued' || sourceReadFailed)
+          const retry = access.writable && legacyEnterpriseSourceConfigured() && (row.state === 'failed' || row.state === 'cancelled')
           summaries.set(row.id, {
+            legacyPull: { scheduled: row.initiator === 'service', reopened: !!row.reopenedBy, lastSuccessAt: success?.at ?? null },
+            capabilities: { cancel: false, retry, retryItemIds: [], reason: retry
+              ? '重试会重新读取旧源，保留已提交的更新，只写入有变化的资料。' : '请确认已配置受控旧源。' },
             progress: { unit: '条源记录', ...(sourceTotalUnknown && { total: null }) },
             ...(row.result && { legacyEnterprisePull: JSON.parse(row.result) as LegacyEnterprisePullResult }),
-            ...(sourceReadFailed && { error: sourceReadError }),
+            ...(row.state === 'failed' && { error: sourceReadFailed ? sourceReadError : '同步中断，请核对后重试。' }),
           })
         }
         return summaries
