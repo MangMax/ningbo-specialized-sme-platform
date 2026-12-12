@@ -15,6 +15,8 @@ import { leadListFileServerCategory } from '../layers/lead-lists/server/utils/fi
 
 import { indicatorWorkbookFileCategory } from '../layers/economic-indicators/server/utils/indicator-workbook-file-category'
 
+import * as historySpecs from '../layers/enterprise-history/server/utils/history-pull'
+
 export function installApplicationServer(): void {
   installAppModules(appManifests)
   configurePostgresFileCategories([libraryFileServerCategory, rosterFileServerCategory, leadListFileServerCategory, indicatorWorkbookFileCategory])
@@ -23,6 +25,7 @@ export function installApplicationServer(): void {
     ['core', coreSpecs],
     ['sme-roster', rosterSpecs],
     ['lead-lists', leadListSpecs],
+    ['enterprise-history', historySpecs],
   ]))
   registerJobSpecs()
 }

@@ -534,3 +534,5 @@ upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhy
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	旧源拉取在同一只读事务读取关联原单，防止跨次查询读到不同版本。
+layers/enterprise-history/server/utils/history-pull.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
+layers/enterprise-history/server/utils/history-pull.ts	L7-REXZjRYQgVgoBDOUd9ca3wOF5bevDKZL38PGwd5o4	同一只读快照独立读取转办，原单和走访编号转文本以保留无符号大整数。

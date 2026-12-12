@@ -21,6 +21,7 @@ export const APPLICATION_LOG_ROUTES: ReadonlySet<string> = new Set([
   "/api/economic-indicators/provenance",
   "/api/economic-indicators/values",
   "/api/economic-indicators/workbook",
+  "/api/enterprise-history",
   "/api/enterprises/:id",
   "/api/export",
   "/api/file-library",

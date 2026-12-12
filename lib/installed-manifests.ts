@@ -5,4 +5,6 @@ import { leadListsManifest } from '../layers/lead-lists/public'
 
 import { economicIndicatorsManifest } from '../layers/economic-indicators/public'
 
-export const appManifests = [core, roster, leadListsManifest, economicIndicatorsManifest] as const
+import { enterpriseHistoryManifest } from '../layers/enterprise-history/public'
+
+export const appManifests = [core, roster, leadListsManifest, economicIndicatorsManifest, enterpriseHistoryManifest] as const

@@ -158,7 +158,7 @@ describe('任务种类注册表', () => {
   it('启动登记完整任务目录，可重复调用且保留已登记的 spec', () => {
     registerJobSpecs()
     const kinds = jobSpecs()
-    expect(kinds.map((s) => s.kind)).toEqual(['current-roster-export', 'difference-snapshot', 'lead-lists-version-export', 'legacy-enterprise-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup'])
+    expect(kinds.map((s) => s.kind)).toEqual(['current-roster-export', 'difference-snapshot', 'enterprise-history-pull', 'lead-lists-version-export', 'legacy-enterprise-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup'])
     for (const k of ['render-pages', 'ocr']) {
       expect(getJobSpec(k)!.status).toBe('ready')
       expect(getJobSpec(k)!.postgres?.run).toBeTypeOf('function')
