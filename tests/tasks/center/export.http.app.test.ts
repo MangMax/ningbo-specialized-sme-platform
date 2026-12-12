@@ -121,7 +121,7 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
     'cultivation-pull', 'current-roster-export', 'difference-snapshot',
-    'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
+    'enterprise-history-pull', 'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
   ])
   const retiredKinds = ['event-archive-candidates', 'event-annual-correspondence', 'reconcile', 'roster_task_history_cleanup']
   const { items } = await read('/api/scheduled-tasks')
@@ -146,6 +146,17 @@ it('requires a browser administrator and configured source before accepting an o
   const admin = await signInFixtureAdmin(baseUrl)
   expect((await submit(admin.headers)).status).toBe(409)
   expect((await read('/api/task-center?tab=core&group=enterprise')).total).toBe(before)
+})
+
+it('keeps historical visits and transfer pulls restricted to administrator sessions', async () => {
+  const path = '/api/enterprise-history?enterpriseId=1'
+  expect((await request(path)).status).toBe(401)
+  expect((await request(path, { headers })).status).toBe(403)
+  const admin = await signInFixtureAdmin(baseUrl)
+  expect((await request('/api/enterprise-history?enterpriseId=0', { headers: admin.headers })).status).toBe(400)
+  const body = JSON.stringify({ kind: 'enterprise-history-pull', params: { clientRequestId: crypto.randomUUID() } })
+  expect((await request('/api/jobs', { method: 'POST', headers, body })).status).toBe(403)
+  expect((await request('/api/jobs', { method: 'POST', headers: admin.headers, body })).status).toBe(409)
 })
 
 it('discovers a real export in both tabs and downloads the named workbook through its safe summary', async () => {

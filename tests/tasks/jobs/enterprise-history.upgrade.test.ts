@@ -1,0 +1,53 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { expect, it } from 'vitest'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { registerHistory } from '../../../layers/enterprise-history/server/utils/register-history'
+
+it('新装和存量升级均保留独立转办，重拉更新原单且不生成办理任务', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'enterprise-history-'))
+  const fixture = await postgresRuntimeFixture({ dir })
+  const { pool, close } = postgresFixturePool({ connectionString: fixture.url })
+  const db = drizzle(pool)
+  try {
+    const columns = () => fixture.psql(['-At', '-c', `
+      SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
+      WHERE table_schema='business' AND table_name IN ('enterprise_visit','enterprise_transfer')
+      ORDER BY table_name, ordinal_position`]).trim().split('\n')
+    const fresh = columns()
+    expect(fresh).toHaveLength(18)
+    const creditCode = '91330200000000000E'
+    await pool.query("INSERT INTO business.enterprise(name,name_norm,uscc_norm) VALUES ('甲','甲',$1)", [creditCode])
+    await pool.query('DROP TABLE business.enterprise_visit, business.enterprise_transfer')
+    const upgrade = () => fixture.psql(['-f', 'upgrade/pg/2026-12-enterprise-history/apply.sql'])
+    upgrade()
+    expect(columns()).toEqual(fresh)
+    const ticket = {
+      sourceId: '18446744073709551615', creditCode, sourceVisitId: '42', transferNo: 'T1',
+      reviewStatus: '待审核', transferNote: null, reviewComment: null, submittedAt: null, reviewedAt: null,
+    }
+    const visit = {
+      sourceId: '42', creditCode, declareYear: 2026, visitDate: null, visitType: null,
+      saveStatus: 0, enterpriseAppealRecord: null, appealResolutionSuggestion: null,
+    }
+    const pull = (visits: typeof visit[]) => db.transaction(tx =>
+      registerHistory(tx, { visits, transfers: [ticket] }, async () => false))
+    expect(await pull([])).toMatchObject({ transfers: 1, missing: 1 })
+    upgrade()
+    expect((await pool.query('SELECT source_id, review_status, visit_link_status FROM business.enterprise_transfer')).rows)
+      .toEqual([{ source_id: ticket.sourceId, review_status: '待审核', visit_link_status: 'missing' }])
+    ticket.reviewStatus = '退回'
+    await pull([visit])
+    await pull([visit])
+    expect((await pool.query('SELECT source_id, review_status, visit_link_status FROM business.enterprise_transfer')).rows)
+      .toEqual([{ source_id: ticket.sourceId, review_status: '退回', visit_link_status: 'linked' }])
+    expect((await pool.query('SELECT source_id FROM business.enterprise_visit')).rows).toEqual([{ source_id: 42 }])
+    expect((await pool.query('SELECT count(*) FROM business.job')).rows[0].count).toBe('0')
+  } finally {
+    await close()
+    fixture.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 30_000)

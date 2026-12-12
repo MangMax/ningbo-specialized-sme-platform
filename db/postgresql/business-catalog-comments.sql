@@ -739,3 +739,8 @@ SELECT to_regclass('business.auth_user') IS NOT NULL AS has_auth_tables \gset
 \if :has_auth_tables
 \ir auth-catalog-comments.sql
 \endif
+
+SELECT to_regclass('business.enterprise_visit') IS NOT NULL AS has_enterprise_history \gset
+\if :has_enterprise_history
+\ir enterprise-history-comments.sql
+\endif
