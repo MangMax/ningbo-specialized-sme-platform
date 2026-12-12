@@ -1,5 +1,5 @@
-name: Install PostgreSQL 19 for temporary test clusters
-description: Use signed PGDG packages or the verified package set from this run
+name: Unpack PostgreSQL 19 for temporary test clusters
+description: Verify and unpack the PGDG packages from this run without system installation
 inputs:
   checksum:
     description: SHA-256 provided directly by the preparation job
@@ -14,17 +14,4 @@ runs:
     - shell: bash
       env:
         CHECKSUM: ${{ inputs.checksum }}
-        ARCHIVE: ${{ runner.temp }}/pg19.tar
-      run: |
-        set -euo pipefail
-        echo "$CHECKSUM  $ARCHIVE" | sha256sum --check
-        packages=$(mktemp -d)
-        tar -xf "$ARCHIVE" -C "$packages"
-        if test -f /etc/postgresql-common/createcluster.conf; then
-          echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
-        fi
-        sudo apt-get install -y --no-install-recommends "$packages"/*.deb
-        bin=/usr/lib/postgresql/19/bin
-        "$bin/postgres" --version
-        echo "ROSTER_TEST_POSTGRES_BIN=$bin" >> "$GITHUB_ENV"
-        echo "TEST_ROSTER_COMPARISON_PG_BIN=$bin" >> "$GITHUB_ENV"
+      run: bash .github/actions/setup-postgres-tests/unpack.sh

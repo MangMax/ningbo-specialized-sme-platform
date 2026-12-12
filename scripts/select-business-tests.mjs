@@ -46,10 +46,11 @@ export function selectBusinessTests(paths, event = 'pull_request') {
     }
   }
   const upgrade = full || selectUpgrade(paths)
-  const all = matrices(upgrade, rows)
+  const all = matrices(upgrade, rows, full)
+  const selectedGroup = group => full || businesses.has(group.business)
   const selected = {
-    native: all.native.filter(group => full || businesses.has(group.business)),
-    app: all.app.filter(group => full || businesses.has(group.business)),
+    native: all.native.filter(selectedGroup),
+    app: all.app.filter(selectedGroup),
   }
   const watcher = full || rows.some(row => row.project === 'deep' && paths.includes(row.file))
   if (watcher) selected.app.push(watcherGroup)
@@ -66,7 +67,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, 'deployment=' + result.deployment + '\n')
     for (const lane of ['native', 'app']) {
-      appendFileSync(process.env.GITHUB_OUTPUT, `${lane}=${JSON.stringify({ include: result[lane] })}\n${lane}_count=${result[lane].length}\n`)
+      appendFileSync(process.env.GITHUB_OUTPUT, `${lane}=${JSON.stringify({ include: result[lane].map(({ group }) => ({ group })) })}\n${lane}_count=${result[lane].length}\n`)
     }
   }
   if (process.env.GITHUB_STEP_SUMMARY) {

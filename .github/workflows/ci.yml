@@ -82,8 +82,8 @@ jobs:
           path: test-build.tar.gz
           retention-days: 1
 
-  postgres:
-    name: 准备 PostgreSQL 19 测试依赖
+  discovery:
+    name: 准备 PostgreSQL 19 并校验开发服务接口契约
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -94,6 +94,11 @@ jobs:
           persist-credentials: false
       - id: prepare
         run: bash .github/actions/setup-postgres-tests/prepare.sh
+      - run: bash .github/actions/setup-postgres-tests/unpack.sh
+        env:
+          CHECKSUM: ${{ steps.prepare.outputs.sha256 }}
+      - uses: ./.github/actions/setup-project
+      - run: node tests/support/development-discovery.mjs development-discovery.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pg19-packages
@@ -101,21 +106,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
-
-  discovery:
-    needs: postgres
-    name: 校验开发服务接口契约
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-project
-      - uses: ./.github/actions/setup-postgres-tests
-        with:
-          checksum: ${{ needs.postgres.outputs.checksum }}
-      - run: node tests/support/development-discovery.mjs development-discovery.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: development-discovery
@@ -123,7 +113,7 @@ jobs:
           retention-days: 1
 
   native:
-    needs: [coverage, postgres]
+    needs: [coverage, discovery]
     if: needs.coverage.outputs.native_count != '0'
     name: ${{ matrix.group }}
     runs-on: ubuntu-24.04
@@ -139,13 +129,13 @@ jobs:
       - uses: ./.github/actions/setup-project
       - uses: ./.github/actions/setup-postgres-tests
         with:
-          checksum: ${{ needs.postgres.outputs.checksum }}
+          checksum: ${{ needs.discovery.outputs.checksum }}
       - uses: ./.github/actions/run-business-tests
         with:
           group: ${{ matrix.group }}
 
   app:
-    needs: [build, coverage, discovery, postgres]
+    needs: [build, coverage, discovery]
     if: needs.coverage.outputs.app_count != '0'
     name: ${{ matrix.group }}
     runs-on: ubuntu-24.04
@@ -161,7 +151,7 @@ jobs:
       - uses: ./.github/actions/setup-project
       - uses: ./.github/actions/setup-postgres-tests
         with:
-          checksum: ${{ needs.postgres.outputs.checksum }}
+          checksum: ${{ needs.discovery.outputs.checksum }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-build
@@ -196,12 +186,11 @@ jobs:
   check:
     name: CI 总门禁
     if: always()
-    needs: [coverage, compile, build, postgres, discovery, native, app, deployment]
+    needs: [coverage, compile, build, discovery, native, app, deployment]
     runs-on: ubuntu-latest
     steps:
       - name: Require every check
         env:
-          PG_RESULT: ${{ needs.postgres.result }}
           DEPLOYMENT: ${{ needs.coverage.outputs.deployment }}
           DEPLOYMENT_RESULT: ${{ needs.deployment.result }}
           COMPILE_RESULT: ${{ needs.compile.result }}
@@ -213,7 +202,6 @@ jobs:
           NATIVE_COUNT: ${{ needs.coverage.outputs.native_count }}
           APP_COUNT: ${{ needs.coverage.outputs.app_count }}
         run: |
-          test "$PG_RESULT" = success
           if [ "$DEPLOYMENT" = false ]; then test "$DEPLOYMENT_RESULT" = skipped; else test "$DEPLOYMENT_RESULT" = success; fi
           test "$DISCOVERY_RESULT" = success
           test "$COMPILE_RESULT" = success

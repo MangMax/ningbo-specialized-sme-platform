@@ -146,6 +146,35 @@ function walk(dir) {
   })
 }
 
+// Keep scope selection independent of the CI runner layout.
+function suiteFor(business, project, directory) {
+  if (project === 'app') {
+    if (business === '名录 · 资格与认定读取') {
+      if (directory === 'roster/recognition-read') return '名录 · 认定读取'
+      if (directory === 'roster/little-giant') return '名录 · 小巨人'
+      return '名录 · 当前资格'
+    }
+    if (business === '文件 · 存储、OCR识别、解析与预览') {
+      return directory === 'files/ocr' ? '文件 · OCR识别' : '文件 · 存储、解析与预览'
+    }
+  } else if (business === '名录 · 导入与证据') {
+    return directory === 'roster/official-evidence' ? '名录 · 正式证据' : '名录 · 导入与事件更正'
+  }
+  return business
+}
+
+// Only combine suites when all owners are already required.
+const combined = {
+  app: {
+    '平台 · 申报办理与采集回放': ['平台 · 申报与办理', '平台 · 采集与查询回放'],
+  },
+  native: {
+    '平台 · 申报办理与认定目录': ['平台 · 申报与办理', '平台 · 认定目录'],
+    '平台 · 采集回放与归档': ['平台 · 采集与查询回放', '平台 · 归档与引用迁移'],
+    '名录 · 工作簿与导出任务': ['名录 · 工作簿导出', '名录 · 导出任务执行'],
+  },
+}
+
 export function inventory() {
   const byDirectory = new Map()
   for (const [owner, dirs] of Object.entries(owners)) {
@@ -155,34 +184,42 @@ export function inventory() {
     }
   }
   return walk('tests').filter(file => file.endsWith('.test.ts')).sort().map(file => {
-    const business = byDirectory.get(file.split('/').slice(1, 3).join('/'))
+    const directory = file.split('/').slice(1, 3).join('/')
+    const business = byDirectory.get(directory)
     if (!business) throw new Error('Missing business owner: ' + file)
     const project = file === watcher ? 'deep'
       : file.endsWith('.app.test.ts') ? 'app'
       : file.endsWith('.upgrade.test.ts') ? 'upgrade' : 'runtime'
-    return { file, project, business, group: project + ' · ' + business }
+    const suite = suiteFor(business, project, directory)
+    return { file, project, business, suite, group: project + ' · ' + suite }
   })
 }
 
-export function matrices(includeUpgrade = true, rows = inventory()) {
+export function matrices(includeUpgrade = true, rows = inventory(), full = true) {
   const groups = { native: new Map(), app: new Map() }
-  for (const { business, project } of rows) {
+  for (const { business, project, suite } of rows) {
     if (project === 'deep' || (!includeUpgrade && project === 'upgrade')) continue
     const lane = project === 'app' ? 'app' : 'native'
-    const upgrade = project === 'upgrade' || groups[lane].get(business)?.upgrade === true
+    const batch = full && Object.entries(combined[lane]).find(([, members]) => members.includes(suite))
+    const name = batch ? batch[0] : suite
+    const upgrade = project === 'upgrade' || groups[lane].get(name)?.upgrade === true
     const label = lane === 'app' ? '应用进程' : upgrade ? '逻辑及升级' : '逻辑'
-    groups[lane].set(business, { group: label + ' · ' + business, business, project: lane, upgrade })
+    groups[lane].set(name, { group: label + ' · ' + name, suite: name, business: batch ? name : business, project: lane, upgrade })
   }
   return { native: [...groups.native.values()], app: [...groups.app.values()] }
 }
 
 export function filesForGroup(name, rows = inventory()) {
   if (name === watcherGroup.group) return rows.filter(row => row.project === 'deep')
-  const { native, app } = matrices(true, rows)
-  const group = [...native, ...app, ...matrices(false, rows).native].find(row => row.group === name)
-  if (!group) throw new Error('Unknown test group: ' + name)
-  const projects = group.project === 'app' ? ['app'] : group.upgrade ? ['runtime', 'upgrade'] : ['runtime']
-  return rows.filter(row => row.business === group.business && projects.includes(row.project))
+  for (const full of [true, false]) {
+    const { native, app } = matrices(true, rows, full)
+    const group = [...native, ...app, ...matrices(false, rows, full).native].find(row => row.group === name)
+    if (!group) continue
+    const suites = combined[group.project][group.suite] ?? [group.suite]
+    const projects = group.project === 'app' ? ['app'] : group.upgrade ? ['runtime', 'upgrade'] : ['runtime']
+    return rows.filter(row => suites.includes(row.suite) && projects.includes(row.project))
+  }
+  throw new Error('Unknown test group: ' + name)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -6,15 +6,19 @@ it('selects the owning business for a test without running unrelated groups', ()
   const result = selectBusinessTests(['tests/logging/core/foundation.test.ts'])
   expect(result.full).toBe(false)
   expect(result.native).toMatchObject([{ business: '日志 · 审计' }])
-  expect(result.app.map(row => row.business)).toEqual(['日志 · 审计'])
+  expect(result.app.map(row => row.suite)).toEqual(['日志 · 审计'])
   expect(result.upgrade).toBe(false)
 })
 
-it('keeps platform qualification facts in the existing qualification business group', () => {
+it('keeps qualification coverage across the three process suites even for a single owner edit', () => {
   const result = selectBusinessTests(['tests/roster/platform-qualification/facts.test.ts'])
   expect(result.full).toBe(false)
   expect(result.native).toMatchObject([{ business: '名录 · 资格与认定读取' }])
-  expect(result.app.map(row => row.business)).toEqual(['名录 · 资格与认定读取'])
+  expect(result.app.map(row => row.group).sort()).toEqual([
+    '应用进程 · 名录 · 当前资格', '应用进程 · 名录 · 认定读取', '应用进程 · 名录 · 小巨人',
+  ].sort())
+  const files = result.app.flatMap(row => filesForGroup(row.group).map(test => test.file))
+  expect(files.sort()).toEqual(inventory().filter(row => row.business === '名录 · 资格与认定读取' && row.project === 'app').map(row => row.file))
 })
 
 it.each([
@@ -53,8 +57,8 @@ it('leaves documentation-only PR test matrices empty and unions separate busines
   expect(docs.native).toEqual([])
   expect(docs.app).toEqual([])
   const mixed = selectBusinessTests(['tests/logging/core/foundation.test.ts', 'tests/roster/ledger/filters.test.ts'])
-  expect(mixed.app.filter(row => row.business === '日志 · 审计')).toHaveLength(1)
-  expect(mixed.app.some(row => row.business === '名录 · 企业台账与年度流程')).toBe(true)
+  expect(mixed.app.filter(row => row.suite === '日志 · 审计')).toHaveLength(1)
+  expect(mixed.app.some(row => row.suite === '名录 · 企业台账与年度流程')).toBe(true)
 })
 
 it.each(['README-tools.ts', 'docs/helper.ts', 'docs/adr/decision.md'])('treats %s conservatively', path => {
@@ -78,4 +82,30 @@ it('selects container acceptance for deployment inputs and full release runs', (
   expect(selectBusinessTests(['docs/agents/testing.md']).deployment).toBe(false)
   expect(selectBusinessTests(['tests/roster/imports/import-discovery.test.ts']).deployment).toBe(false)
   expect(selectBusinessTests([], 'workflow_dispatch').deployment).toBe(true)
+})
+
+it('balances related process suites without omitting tests from a shared business', () => {
+  const ocr = selectBusinessTests(['tests/files/ocr/publication.app.test.ts'])
+  expect(ocr.app).toHaveLength(2)
+  const evidence = selectBusinessTests(['tests/roster/imports/postgresql-receipt-compaction.upgrade.test.ts'])
+  expect(evidence.native).toHaveLength(2)
+  expect(evidence.app).toHaveLength(1)
+  expect(evidence.native.flatMap(row => filesForGroup(row.group).map(file => file.file)))
+    .toContain('tests/roster/imports/postgresql-receipt-compaction.upgrade.test.ts')
+})
+
+it('only combines light platform jobs during full runs and excludes upgrades on ordinary edits', () => {
+  const declarations = selectBusinessTests(['tests/platform/declarations/declare-kind.http.app.test.ts'])
+  const queries = selectBusinessTests(['tests/platform/queries/query-coverage.http.app.test.ts'])
+  expect(declarations.app).not.toEqual(queries.app)
+  expect(queries.app).toHaveLength(1)
+  expect(queries.native.flatMap(row => filesForGroup(row.group)).some(row => row.project === 'upgrade')).toBe(false)
+  const paths = queries.app.flatMap(row => filesForGroup(row.group).map(file => file.file))
+  expect(paths).toContain('tests/platform/queries/query-coverage.http.app.test.ts')
+  expect(paths).not.toContain('tests/platform/declarations/declare-kind.http.app.test.ts')
+  const full = selectBusinessTests([], 'push')
+  const combined = full.app.find(row => row.suite === '平台 · 申报办理与采集回放')!
+  const all = filesForGroup(combined.group).map(row => row.file)
+  expect(all).toContain('tests/platform/queries/query-coverage.http.app.test.ts')
+  expect(all).toContain('tests/platform/declarations/declare-kind.http.app.test.ts')
 })
