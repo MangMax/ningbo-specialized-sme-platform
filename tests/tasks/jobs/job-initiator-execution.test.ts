@@ -479,11 +479,13 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
     const [first, duplicate] = await Promise.all([dispatch(), dispatch()])
     expect(first).toEqual(duplicate)
     const id = first.jobId!
+    const lastRun = async () => (await readScheduledJobs(at)).items.find(item => item.id === kind)?.lastRun
     await expect.poll(() => read(id), { timeout: 5000 }).toMatchObject({
       state: 'failed', progress: { done: 250, total: 251 }, legacyEnterprisePull: { updated: 250 },
       legacyPull: { scheduled: true, lastSuccessAt: null }, capabilities: { retry: true },
     })
     const retry = spec.postgres!.taskCenter!.retry!
+    expect.soft(await lastRun()).toMatchObject({ id, status: 'failed', reopened: false })
     const failed = (await read(id))!
     expect((await read(id, 'api_key'))?.capabilities.retry).toBe(false)
     await expect(retry(db, failed, {}, { id: adminA.id, via: 'api_key' })).rejects.toMatchObject({ statusCode: 403 })
@@ -495,6 +497,7 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
       legacyPull: { reopened: true, lastSuccessAt: null },
     })
     await pool.query('ALTER TABLE business.enterprise DROP CONSTRAINT synthetic_failure')
+    expect.soft(await lastRun()).toMatchObject({ id, status: 'failed', reopened: true })
     await retry(db, (await read(id))!, {}, admin)
     await expect.poll(() => read(id), { timeout: 5000 }).toMatchObject({
       state: 'done', progress: { done: 251, total: 251 }, legacyEnterprisePull: { updated: 251 },
@@ -508,6 +511,14 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
     const audit = await applicationLogs().list({ taskId: id, source: 'task', operation: 'job.retry' })
     expect(audit.rows).toHaveLength(2)
     for (const row of audit.rows) expect(row.actor).toEqual({ type: 'admin', ...admin })
+    const starts = await applicationLogs().list({ taskId: id, operation: 'task.started' })
+    const retries = starts.rows.filter(row => row.actor?.type === 'job_worker')
+    expect(retries).toHaveLength(2)
+    for (const row of retries) expect.soft(row.actor).toEqual({
+      type: 'job_worker', id: 'worker:legacy-enterprise-pull', via: 'job_runner',
+      initiatedByType: 'service', initiatedById: 'scheduler:legacy-enterprise-pull', reopenedById: adminB.id,
+    })
+    expect(await lastRun()).toMatchObject({ id, status: 'done', reopened: true })
   } finally {
     reader.mockRestore()
     vi.stubEnv('NUXT_DB_READONLY', '0')

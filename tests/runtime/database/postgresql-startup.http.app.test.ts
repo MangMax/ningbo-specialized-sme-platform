@@ -231,7 +231,7 @@ it.skipIf(!bin)('checks PostgreSQL-only runtime readiness, read-only tasks, comm
         await mcp.close()
       }
       expect((await get('/api/jobs/kinds')).kinds).toEqual(expect.arrayContaining([
-        expect.objectContaining({ kind: 'render-pages', status: 'todo', note: '当前任务中心只读' }),
+        expect.objectContaining({ kind: 'render-pages', status: 'ready', canSubmit: false, submissionReason: '当前任务中心只读' }),
       ]))
       expect((await get('/api/roster/exports/current/capabilities')).exports).toEqual(expect.arrayContaining([
         expect.objectContaining({ ready: false }),

@@ -198,7 +198,11 @@ it('enforces #952 REST authz, SSE revocation, real artifact bytes, schedule name
   }
 
   // 3. rest_readonly can read, cannot write (403)
-  expect((await fetch(`${rwBase}/api/jobs/kinds`, { headers: readHeaders })).status).toBe(200)
+  const discovery = await fetch(`${rwBase}/api/jobs/kinds`, { headers: readHeaders })
+  expect(discovery.status).toBe(200)
+  expect((await discovery.json()).kinds).toContainEqual(expect.objectContaining({
+    kind: 'roster_export_cleanup', status: 'ready', canSubmit: false, submissionReason: expect.stringContaining('jobs:write'),
+  }))
   expect((await fetch(`${rwBase}/api/scheduled-tasks`, { headers: readHeaders })).status).toBe(200)
   expect((await fetch(`${rwBase}/api/jobs`, {
     method: 'POST',

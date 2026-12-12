@@ -15,6 +15,7 @@ import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/s
 const dir = mkdtempSync(join(tmpdir(), 'task-export-121-'))
 const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-121' }
 const exportDir = join(dir, 'exports')
+const pullKinds = ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pool: pg.Pool
 let baseUrl: string, stop: () => Promise<void>
@@ -118,7 +119,10 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
     expect.objectContaining({ name: 'tab', in: 'query', schema: { type: 'string', default: 'all' } }),
     expect.objectContaining({ name: 'group', in: 'query', schema: { type: 'string' } }),
   ]))
-  expect(contract.paths['/api/jobs/kinds'].get.responses['200']).toBeDefined()
+  const discovery = contract.paths['/api/jobs/kinds'].get.responses['200'].content['application/json'].schema
+  expect(discovery.properties.kinds.items.properties).toMatchObject({
+    canSubmit: { type: 'boolean' }, submissionReason: { type: 'string', nullable: true },
+  })
   expect((await request('/api/jobs/kinds')).status).toBe(401)
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
@@ -138,15 +142,27 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
 }, 120000)
 
 it('requires a browser administrator and configured source before accepting an old-source pull', async () => {
-  const body = JSON.stringify({ kind: 'legacy-enterprise-pull', params: { clientRequestId: crypto.randomUUID() } })
   const before = (await read('/api/task-center?tab=core&group=enterprise')).total
-  const submit = (headers?: Record<string, string>) => request('/api/jobs', {
-    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
-  })
-  expect((await submit()).status).toBe(401)
-  expect((await submit(headers)).status).toBe(403)
   const admin = await signInFixtureAdmin(baseUrl)
-  expect((await submit(admin.headers)).status).toBe(409)
+  const browser = await (await request('/api/jobs/kinds', { headers: admin.headers })).json()
+  const api = await read('/api/jobs/kinds')
+  for (const kind of pullKinds) {
+    const body = JSON.stringify({ kind, params: { clientRequestId: crypto.randomUUID() } })
+    const submit = (headers?: Record<string, string>) => request('/api/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
+    })
+    expect((await submit()).status).toBe(401)
+    expect((await submit(headers)).status).toBe(403)
+    expect((await submit(admin.headers)).status).toBe(409)
+    expect.soft(browser.kinds).toContainEqual(expect.objectContaining({
+      kind, status: 'ready', canSubmit: false, submissionReason: '此部署尚未配置受控旧源。',
+    }))
+    expect.soft(api.kinds).toContainEqual(expect.objectContaining({
+      kind, status: 'ready', canSubmit: false, submissionReason: '请从任务中心登录后发起此任务。',
+    }))
+  }
+  expect(api.kinds).toContainEqual(expect.objectContaining({ kind: 'render-pages', canSubmit: true, submissionReason: null }))
+  expect(api.kinds).toContainEqual(expect.objectContaining({ kind: 'difference-snapshot', canSubmit: false, submissionReason: expect.stringContaining('difference-snapshots') }))
   expect((await read('/api/task-center?tab=core&group=enterprise')).total).toBe(before)
 })
 
@@ -360,7 +376,9 @@ it('shows an unknown source total in both list and detail when a pull cannot rea
     expect(response.status).toBe(200)
     return response.json()
   }
-  for (const kind of ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']) {
+  const { kinds } = await get('/api/jobs/kinds')
+  for (const kind of pullKinds) {
+    expect(kinds).toContainEqual(expect.objectContaining({ kind, status: 'ready', canSubmit: true, submissionReason: null }))
     const response = await request('/api/jobs', {
       method: 'POST', headers: admin.headers,
       body: JSON.stringify({ kind, params: { clientRequestId: crypto.randomUUID() } }),

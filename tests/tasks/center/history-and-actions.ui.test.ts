@@ -452,6 +452,28 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   expect(wrapper.text()).toContain('专精特新“小巨人”导出')
 })
 
+it('读取拉取权限失败时禁止提交，重试后显示当前内容不可提交的原因', async () => {
+  const { default: PullButton } = await import('#core/app/components/tasks/LegacyEnterprisePullButton.vue')
+  const jobs = [{ label: '企业资料', kind: 'pull', group: { id: 'enterprise', label: '企业' }, spec: 'pull' }]
+  const raw = vi.fn()
+  const discover = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+    kinds: [{ kind: 'pull', status: 'ready', canSubmit: false, submissionReason: '此部署尚未配置受控旧源。' }],
+  })
+  vi.stubGlobal('$fetch', Object.assign(discover, { raw }))
+  const wrapper = mount(PullButton, { props: { jobs }, attachTo: document.body })
+  mounted.push(wrapper)
+  await wrapper.get('[data-testid="legacy-pull-trigger"]').trigger('click')
+  await flushPromises()
+  const submit = document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!
+  expect(submit.disabled).toBe(true)
+  document.querySelector<HTMLButtonElement>('[data-testid="table-failure-state"] button')!.click()
+  await flushPromises()
+  expect(document.body.textContent).toContain('此部署尚未配置受控旧源。')
+  expect(submit.disabled).toBe(true)
+  submit.click()
+  expect(raw).not.toHaveBeenCalled()
+})
+
 it('切换拉取内容时分别重试未确认的请求，受理后返回对应任务', async () => {
   const { default: PullButton } = await import('#core/app/components/tasks/LegacyEnterprisePullButton.vue')
   const jobs = ['企业资料', '年度指标'].map((label, index) => ({
@@ -461,7 +483,9 @@ it('切换拉取内容时分别重试未确认的请求，受理后返回对应�
     .mockRejectedValueOnce(new Error('响应丢失'))
     .mockRejectedValueOnce({ response: { status: 401 } })
     .mockResolvedValueOnce({ status: 202, _data: { jobId: jobId('MW') } })
-  vi.stubGlobal('$fetch', { raw })
+  vi.stubGlobal('$fetch', Object.assign(async () => ({
+    kinds: jobs.map(({ kind }) => ({ kind, canSubmit: true, submissionReason: null })),
+  }), { raw }))
   const wrapper = mount(PullButton, { props: { jobs }, attachTo: document.body })
   mounted.push(wrapper)
   await wrapper.get('[data-testid="legacy-pull-trigger"]').trigger('click')
