@@ -97,3 +97,16 @@ export const enterpriseProfileAudit = businessSchema.table('enterprise_profile_a
   aliasCreated: bigint('alias_created', { mode: 'number' }).notNull().default(0),
   createdAt: text('created_at').notNull(),
 })
+
+export const enterpriseFormerName = businessSchema.table('enterprise_former_name', {
+  aliasId: bigint('alias_id', { mode: 'number' }).primaryKey(),
+  uscc: text('uscc'),
+  renamedYear: bigint('renamed_year', { mode: 'number' }),
+})
+
+export const enterpriseKernelCompletion = businessSchema.table('enterprise_kernel_completion', {
+  id: bigint('id', { mode: 'number' }).primaryKey(),
+  version: bigint('version', { mode: 'number' }).notNull(),
+  regionSha256: text('region_sha256'),
+  industrySha256: text('industry_sha256'),
+})

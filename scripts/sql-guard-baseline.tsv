@@ -560,3 +560,4 @@ db/postgresql/cultivation-comments.sql	Fsiyp4FcsL0MSMePCRpZ8M4k4L07Ac2EjeIGQ3KYJ
 layers/core/server/utils/enterprise-identity-postgres.ts	T4Am9wQ8Ku1f7Av1f1FeICDgastDXeFj0d7UT_cNGwnA	Drizzle 无递归 CTE 构造器。按已锁定且未归并的企业反查整批历史主体及其统代。
 layers/core/server/utils/legacy-enterprise-directory.ts	TsmpmAifPBJ2l0-FPSXpLHFIEhgvO9FEAGZVCbBjyMWE	同一主体可有多个历史统代，用 PostgreSQL ANY 数组参数复核批内统代，避免按旧码数展开绑定参数。
 layers/core/server/utils/legacy-enterprise-directory.ts	TzTDSHmAFJLfMTspeFpozfpTYfq5ywDjQEB8UZaC2aDE	Drizzle 无 PostgreSQL 正则和排序规则构造器。保留批外全角、小写、空白等历史写法参与同码冲突复核。
+scripts/check-postgresql.mjs	PInbaSUY7VC6Lbz2eBZtOT4JiMisOz3g4Kkn6npEPVSQ	部署预检仅通过 Drizzle 的 $client.end() 关闭自建日志连接池，读取全部使用 Drizzle 只读事务。
