@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { extractFetchErrorStatus } from '#core/lib/auth-redirect'
 import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { useResizeObserver } from '@vueuse/core'
 import TableColumnMenu from '#core/app/components/TableColumnMenu.vue'
@@ -54,12 +55,12 @@ async function load() {
 watch(target, load, { immediate: true })
 const exporting = ref(false)
 const daily = ref(false)
-const exportFailed = ref(false)
+const exportFailure = ref('')
 let exportRequest: AbortController | undefined
 function invalidateExport() {
   exportRequest?.abort()
   exportRequest = undefined
-  exportFailed.value = false
+  exportFailure.value = ''
   exporting.value = false
 }
 watch([target, displayed, () => visible.value.join(',')], invalidateExport, { flush: 'sync' })
@@ -75,15 +76,19 @@ async function download(isDaily: boolean) {
   try {
     const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0, signal: controller.signal })
     if (controller.signal.aborted) return
-    exportFailed.value = false
+    exportFailure.value = ''
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
     link.download = (isDaily ? '日常统计-' : '企业综合查询-') + query.year + '.xlsx'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch {
-    if (!controller.signal.aborted) exportFailed.value = true
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      exportFailure.value = isDaily && extractFetchErrorStatus(error) === 422
+        ? '部分内容超长或含不支持的字符，无法完整写入 Excel。请核对数据后重新导出。'
+        : '查询结果和列顺序已保留。'
+    }
   } finally {
     if (exportRequest === controller) {
       exporting.value = false
@@ -214,8 +219,8 @@ function clearFilters() {
         <TableActiveSorts v-model="sorts" :labels="sortLabels(conditions.year)" />
       </template>
       <template #status>
-        <TableFailureState v-if="exportFailed" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
-          description="查询结果和列顺序已保留。" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download(daily)" />
+        <TableFailureState v-if="exportFailure" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
+          :description="exportFailure" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download(daily)" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
       </template>

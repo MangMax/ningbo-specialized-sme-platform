@@ -223,6 +223,8 @@ it('downloads one daily row per match, separating adopted values, latest observa
   const first = (await app.candidate('统计甲')).enterprise
   const second = (await app.candidate('统计乙', [])).enterprise
   const excluded = (await app.candidate('统计丙', [])).enterprise
+  const historicalCode = '91330200000000000e'
+  await app.runtimeQuery('UPDATE business.enterprise SET uscc_norm=$2 WHERE id=$1', [first.id, historicalCode])
   await app.runtimeQuery("INSERT INTO business.enterprise_address VALUES ($1,'registered','登记地址'),($1,'operating','经营地址')", [first.id])
   await report(first.id, 'revenue', { amount: '12', unit: '万元' })
   await report(second.id, 'revenue', { amount: '20', unit: '万元' })
@@ -236,7 +238,7 @@ it('downloads one daily row per match, separating adopted values, latest observa
       ($3,4,$4,'revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元','7'),
       ($3,4,$4,'revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元',NULL),
       ($5,5,$6,'revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元','999')`,
-  [first.id, first.usccNorm, second.id, second.usccNorm, excluded.id, excluded.usccNorm])
+  [first.id, historicalCode.toUpperCase(), second.id, second.usccNorm, excluded.id, excluded.usccNorm])
   await app.runtimeQuery('INSERT INTO business.cultivation_application VALUES (1,$1,2024),(2,$1,2025),(3,$2,2024),(4,$2,2025)', [first.id, second.id])
   await app.runtimeQuery(`INSERT INTO business.mentoring_session (source_id, application_id, round_number, issue_description)
     VALUES (1,1,1,'旧申报'),(2,2,3,'旧轮次'),(3,2,3,'=原文'),(4,3,1,'不得回填')`, [])
@@ -259,7 +261,7 @@ it('downloads one daily row per match, separating adopted values, latest observa
     return [2, 3].map(row => sheet.getCell(row, index).value)
   }
   expect(column('注册地址')).toEqual([null, '登记地址'])
-  expect(column('统一社会信用代码')).toEqual([second.usccNorm, first.usccNorm])
+  expect(column('统一社会信用代码')).toEqual([second.usccNorm, historicalCode])
   expect(column('本地采用 · 2024年营业收入（含口径）')).toEqual(['20 万元（年度实绩）', '12 万元（年度实绩）'])
   expect(column('旧源观察 · 2024年营业收入（万元，年度实绩）')).toEqual([null, 0])
   expect(column('旧源观察 · 2024年营业收入区间（万元，年度实绩）')).toEqual([null, '[0,10)'])
@@ -270,4 +272,32 @@ it('downloads one daily row per match, separating adopted values, latest observa
   expect(column('存在问题（第3轮）')).toEqual([null, '=原文'])
   params.set('columns', 'name')
   expect((await download()).status).toBe(400)
+})
+
+it('refuses a daily workbook that would silently alter mentoring text', async () => {
+  const { enterprise } = await app.candidate('原文校验', [])
+  await app.runtimeQuery('INSERT INTO business.cultivation_application VALUES (77,$1,2026)', [enterprise.id])
+  const download = () => app.request(endpoint + '-export?' + new URLSearchParams({
+    year: '2026', basis: scope.basis, report: 'daily',
+    filter: JSON.stringify({ mode: 'all', rules: [{ field: 'name', op: 'contains', value: '原文校验' }] }),
+  }))
+  const setText = (text: string) => app.runtimeQuery(`INSERT INTO business.mentoring_session
+    (source_id, application_id, round_number, issue_description) VALUES (77,77,1,$1)
+    ON CONFLICT (source_id) DO UPDATE SET issue_description = excluded.issue_description`, [text])
+  for (const invalid of ['改造项1\u000b2', 'abc\u0001def', '长'.repeat(32_768)]) {
+    await setText(invalid)
+    const rejected = await download()
+    expect(rejected.status).toBe(422)
+    expect(rejected.headers.has('content-disposition')).toBe(false)
+    expect(await rejected.text()).not.toContain(invalid.slice(0, 3))
+  }
+  const original = '保留\n\t' + '长'.repeat(32_763)
+  await setText(original)
+  const response = await download()
+  expect(response.status).toBe(200)
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(await response.arrayBuffer())
+  const sheet = book.getWorksheet('日常统计')!
+  const headers = sheet.getRow(1).values as string[]
+  expect(sheet.getCell(2, headers.indexOf('存在问题（第1轮）')).value).toBe(original)
 })

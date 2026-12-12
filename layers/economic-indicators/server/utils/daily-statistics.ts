@@ -1,4 +1,6 @@
 import { Writable } from 'node:stream'
+import { createError } from 'h3'
+import { legacyEnterpriseUscc } from '../../../core/server/public'
 import { Stream } from 'documonster/excel'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
@@ -81,7 +83,7 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
     const directory = await profiles(tx, ids)
     const qualifications = await readPostgresEffectiveQualificationsBatch(tx, ids, asOf)
     const applications = await readLatestCultivation(tx, ids)
-    const codes = new Map(rows.map(row => [row.id, row.uscc]))
+    const codes = new Map(rows.map(row => [row.id, legacyEnterpriseUscc(row.uscc).code]))
     const observations = new Map<number, Map<string, string | null>>()
     for (const entry of await latestObservations(tx, ids)) {
       if (!entry.sourceUscc || entry.sourceUscc !== codes.get(entry.enterpriseId)) continue
@@ -102,7 +104,14 @@ export async function dailyStatistics(tx: PostgresQualificationTransaction, quer
         ...observationFields.map(field => observationCell(source?.get(field.locator), field.interval)),
         application?.declareYear, ...mentoring(application),
       ]
-      if (cells.some(value => typeof value === 'string' && value.length > 32767)) throw new Error('日常统计单元格超出 Excel 长度限制')
+      // The writer silently discards characters forbidden in XML 1.0. Reject
+      // the report before sending headers rather than publishing changed text.
+      const invalid = cells.findIndex(value => typeof value === 'string'
+        && (value.length > 32767 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(value)))
+      if (invalid >= 0) throw createError({
+        statusCode: 422,
+        message: '“' + headers[invalid] + '”含超长文本或不支持的字符，无法完整写入 Excel。',
+      })
       const record = sheet.addRow(cells.map(value => value ?? null))
       Stream.commitRow(record)
     }

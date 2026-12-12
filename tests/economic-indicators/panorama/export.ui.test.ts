@@ -57,7 +57,7 @@ it('retries the daily report with the displayed filters and sort, without pagina
   vi.stubGlobal('$fetch', async (path: string, options: { query: object }) => {
     if (!path.endsWith('panorama-export')) return { total: 0, rows: [] }
     requests.push(options.query)
-    throw Error('unavailable')
+    throw Object.assign(Error('unavailable'), { statusCode: 422 })
   })
   const page = mount(Page)
   try {
@@ -66,6 +66,7 @@ it('retries the daily report with the displayed filters and sort, without pagina
     await flushPromises()
     await page.findAll('button').find(b => b.text() === '导出日常统计')!.trigger('click')
     await flushPromises()
+    expect(page.text()).toContain('无法完整写入 Excel')
     await page.get('[data-testid="table-retry"]').trigger('click')
     await flushPromises()
     const query = { report: 'daily', year: 2025, basis: '年度实绩', filter: JSON.stringify(filter), sort: 'uscc:desc' }

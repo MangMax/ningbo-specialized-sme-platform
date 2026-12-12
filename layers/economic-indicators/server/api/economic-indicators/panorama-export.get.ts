@@ -18,7 +18,10 @@ defineRouteMeta({ openAPI: { tags: ['经济指标'], summary: '按综合查询�
     { in: 'query', name: 'sort', description: '按优先级逗号分隔 field:asc 或 field:desc', schema: { type: 'string' } },
     { in: 'query', name: 'report', description: '日常统计传 daily，省略时须提供 columns', schema: { type: 'string', enum: ['daily'] } },
     { in: 'query', name: 'columns', description: '按显示顺序逗号分隔的字段名', schema: { type: 'string' } },
-  ], responses: { 200: { description: '企业综合查询 Excel 工作簿' } } } })
+  ], responses: {
+    200: { description: '企业综合查询 Excel 工作簿' },
+    422: { description: '日常统计包含超长文本或不支持的字符，未生成文件。' },
+  } } })
 
 const dailyParams = panoramaInput.extend({ report: z.literal('daily') })
 const params = panoramaInput.extend({
