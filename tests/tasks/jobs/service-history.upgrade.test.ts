@@ -17,6 +17,7 @@ it('服务历史新装与升级等价，按原单重拉并隔离跨企业反馈'
     const fresh = columns()
     await pool.query(`DROP TABLE business.visit_transfer_event,business.visit_transfer_order,business.enterprise_demand,
       business.training_task,business.training_assignment,business.service_team_task,business.service_team_round`)
+    pg.psql(['-f', 'upgrade/pg/2026-11-catalog-comments/apply.sql'])
     for (let i = 0; i < 2; i++) pg.psql(['-f', 'upgrade/pg/2026-12-enterprise-service/apply.sql'])
     expect(columns()).toBe(fresh)
     const creditCode = '91330200000000000E', other = '91330200000000003P'
