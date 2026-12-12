@@ -24,7 +24,7 @@ export type JobExecutionPrincipal =
       type: 'job_worker'
       id: string
       via: 'job_runner'
-      initiatedBy: { type: 'admin'; id: string; via: JobAdminVia } | { type: 'unknown' }
+      initiatedBy: JobInitiator | { type: 'unknown' }
       reopenedBy?: { type: 'admin'; id: string; via: JobAdminVia }
     }
   | {

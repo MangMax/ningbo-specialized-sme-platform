@@ -119,10 +119,8 @@ function validateRegeneration(titleCode: unknown, prior: JobRow | null | undefin
 }
 
 const postgresExport: PostgresJobSpec = {
+  submissionBlock: () => postgresExportDirectory() ? null : { statusCode: 503, message: '需要配置 NUXT_ROSTER_EXPORT_DIR' },
   async validateSubmission(tx, params) {
-    if (!postgresExportDirectory()) {
-      throw Object.assign(new Error('需要配置 NUXT_ROSTER_EXPORT_DIR'), { statusCode: 503 })
-    }
     if (params.regenerateOf) validateRegeneration(params.titleCode, (await getJob(tx, String(params.regenerateOf)))?.row)
   },
   allowBrowserCancel: true,

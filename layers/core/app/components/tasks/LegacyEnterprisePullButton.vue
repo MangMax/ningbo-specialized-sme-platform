@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import type { AppJobKind } from '../../../lib/core/module-registry'
 import ModalDialog from '../ModalDialog.vue'
+import TableFailureState from '../TableFailureState.vue'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Button, type ButtonVariants } from '../ui/button'
 import { isJobId } from '../../../lib/job'
@@ -30,10 +31,33 @@ const submitting = ref(false)
 const failure = ref('')
 const requests = new Map<string, string>()
 
+type Submission = { kind: string; canSubmit: boolean; submissionReason: string | null }
+const kinds = ref<Submission[]>([])
+const checking = ref(false)
+const checkFailed = ref(false)
+const capability = computed(() => kinds.value.find(job => job.kind === selected.value.kind))
+const canSubmit = computed(() => !props.disabled && !checking.value && !checkFailed.value
+  && capability.value?.canSubmit === true)
+
+async function checkSubmission() {
+  if (checking.value) return
+  checking.value = true
+  try {
+    const result = await $fetch<{ kinds: Submission[] }>('/api/jobs/kinds', { retry: 0 })
+    kinds.value = result.kinds
+    checkFailed.value = false
+  } catch {
+    checkFailed.value = true
+  } finally {
+    checking.value = false
+  }
+}
+
 function openConfirm() {
   if (submitting.value) return
   failure.value = ''
   open.value = true
+  void checkSubmission()
 }
 
 function closeConfirm() {
@@ -43,7 +67,7 @@ function closeConfirm() {
 }
 
 async function pull() {
-  if (submitting.value) return
+  if (submitting.value || !canSubmit.value) return
   submitting.value = true
   failure.value = ''
   const { kind, label } = selected.value
@@ -63,9 +87,10 @@ async function pull() {
     const status = (error as { response?: { status?: number } }).response?.status
     if (status === 401) {
       failure.value = '登录已失效，请重新登录后再提交。'
-    } else if (status === 409) {
+    } else if (status === 403 || status === 409) {
       requests.delete(kind)
-      failure.value = '此部署尚未配置受控旧源，请联系管理员核对只读旧源连接后再试。'
+      failure.value = '本次拉取未获受理，请核对权限和旧源配置后重试。'
+      await checkSubmission()
     } else if (status === 429) {
       requests.delete(kind)
       failure.value = '已有同类任务正在排队或运行，请等待当前任务结束后再发起。'
@@ -113,7 +138,18 @@ async function pull() {
         <p>{{ selected.pullDescription }}</p>
         <p class="text-muted-foreground">中途失败或取消时，已提交的批次仍会保留。</p>
 
-        <Alert v-if="failure" variant="destructive" role="alert" data-testid="legacy-pull-error">
+        <TableFailureState
+          v-if="checkFailed"
+          title="无法确认能否拉取"
+          description="请重新加载后再提交。"
+          :pending="checking"
+          @retry="checkSubmission"
+        />
+        <p v-else-if="checking" role="status">正在检查能否拉取…</p>
+        <p v-else-if="!capability?.canSubmit" role="status" class="text-warning">
+          {{ capability?.submissionReason ?? '当前部署暂不支持此拉取任务。' }}
+        </p>
+        <Alert v-else-if="failure" variant="destructive" role="alert" data-testid="legacy-pull-error">
           <AlertTitle>拉取提交遇到问题</AlertTitle>
           <AlertDescription>{{ failure }}</AlertDescription>
         </Alert>
@@ -125,7 +161,7 @@ async function pull() {
         </Button>
         <Button
           type="button"
-          :disabled="submitting"
+          :disabled="submitting || !canSubmit"
           data-testid="legacy-pull-confirm-submit"
           @click="pull"
         >

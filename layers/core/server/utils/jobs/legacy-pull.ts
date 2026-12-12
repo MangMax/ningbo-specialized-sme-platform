@@ -12,10 +12,9 @@ export const legacyPullParameters = z.strictObject({
 
 export function legacyPullAuthorization(sourceConfigured: () => boolean) {
   return {
-    scheduleEnabled: sourceConfigured,
     requiresAdminSession: true,
-    async validateSubmission() {
-      if (!sourceConfigured()) throw createError({ statusCode: 409, message: '此部署尚未配置受控旧源。' })
+    submissionBlock() {
+      return sourceConfigured() ? null : { statusCode: 409, message: '此部署尚未配置受控旧源。' }
     },
   }
 }
@@ -40,7 +39,8 @@ export const retryLegacyPull: Retry = async (db, task, context, reopenedBy) => {
     if (!current || current.row.kind !== task.kind || current.row.finishedAt !== task.finishedAt
       || (current.row.state !== 'failed' && current.row.state !== 'cancelled')) throw createError({ statusCode: 409 })
     const { row, claimToken } = current
-    await postgresJobHandler(row.kind)?.validateSubmission?.(tx, row.params)
+    const block = postgresJobHandler(row.kind)?.submissionBlock?.()
+    if (block) throw createError(block)
     if (await countActivePostgresJobs(tx, row.kind)) throw createError({ statusCode: 429 })
     const reopened = await reopenJob(tx, row.id, row.kind, { state: current.row.state, claimToken }, row.params, undefined, reopenedBy)
     if (!reopened) throw createError({ statusCode: 409 })
