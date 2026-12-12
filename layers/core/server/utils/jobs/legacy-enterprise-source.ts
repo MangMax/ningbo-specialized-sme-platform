@@ -16,7 +16,9 @@ export function legacyEnterpriseSourceConfigured() {
       || (process.env.LEGACY_ENTERPRISE_MYSQL_HOST && process.env.LEGACY_ENTERPRISE_MYSQL_CA_FILE)))
 }
 
-export async function readLegacyEnterpriseSource(signal: AbortSignal): Promise<LegacyEnterpriseRow[]> {
+type SourceQuery = <T>(sql: string) => Promise<T[]>
+
+export async function withLegacyEnterpriseSource<R>(signal: AbortSignal, read: (query: SourceQuery) => Promise<R>) {
   const socketPath = process.env.LEGACY_ENTERPRISE_MYSQL_SOCKET
   const caFile = process.env.LEGACY_ENTERPRISE_MYSQL_CA_FILE
   const ssl = socketPath || !caFile ? undefined : {
@@ -34,6 +36,9 @@ export async function readLegacyEnterpriseSource(signal: AbortSignal): Promise<L
     password: process.env.LEGACY_ENTERPRISE_MYSQL_PASSWORD,
     database: 'nb_zjtx',
     charset: 'utf8mb4',
+    dateStrings: true,
+    supportBigNumbers: true,
+    bigNumberStrings: true,
     connectTimeout: 5000,
     multipleStatements: false,
   })
@@ -41,15 +46,20 @@ export async function readLegacyEnterpriseSource(signal: AbortSignal): Promise<L
   signal.addEventListener('abort', abort, { once: true })
   try {
     signal.throwIfAborted()
-    // This projection is limited to the identity key and the approved directory fields from the frozen catalog.
-    const [rows] = await connection.query<(LegacyEnterpriseRow & RowDataPacket)[]>({
-      sql: `SELECT /*+ MAX_EXECUTION_TIME(25000) */ credit_code, enterprise_name, county,
-        region, industry_code, registered_place FROM enterprise_zjtx_summary ORDER BY id`,
-      timeout: 30_000,
+    await connection.query('START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT')
+    return await read(async <T>(sql: string) => {
+      signal.throwIfAborted()
+      const [rows] = await connection.query<(T & RowDataPacket)[]>({ sql, timeout: 30_000 })
+      return rows
     })
-    return rows
   } finally {
     signal.removeEventListener('abort', abort)
     connection.destroy()
   }
+}
+
+export function readLegacyEnterpriseSource(signal: AbortSignal) {
+  return withLegacyEnterpriseSource(signal, query =>
+    query<LegacyEnterpriseRow>(`SELECT /*+ MAX_EXECUTION_TIME(25000) */ credit_code, enterprise_name, county,
+      region, industry_code, registered_place FROM enterprise_zjtx_summary ORDER BY id`))
 }

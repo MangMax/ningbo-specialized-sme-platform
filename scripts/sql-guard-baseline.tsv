@@ -531,5 +531,6 @@ upgrade/pg/2026-12-admin-auth/apply.sql	Fk1hcZhiqB9WVJPF3oOT5nTpiie4ocaEUbrfCDbW
 upgrade/pg/2026-12-job-initiator/apply.sql	FdnURyMOYfqoOfghGowsMWen9Qr1GYwQCetQtUuQaNN0	已获批的 #952 存量 PG19 升级脚本，幂等为 business.job 新增 5 个发起/重试归属列与 2 项 CHECK 约束。
 layers/core/lib/logging/postgres-storage.ts	TQFa5lCGk63PayLpbo7kFec-oUn63MYiEm9GNPOz45nY	Drizzle 无从 text JSON 提取路径的构造器，按已有日志记录的操作人精确筛选。
 upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhyTf1G_kj2v2nHAIwbQI	存量 PostgreSQL 账号管理资格和凭据保护迁移。
-layers/core/server/utils/jobs/legacy-enterprise-source.ts	Crj_qMPsrg6pmgaxO4oPqzAntkjJdr7oX7p5F3y2pR_s	经配置的旧源 MySQL 只读拉取，使用驱动连接及查询超时。
-layers/core/server/utils/jobs/legacy-enterprise-source.ts	LvHnWJqCi6UMw2tB5DJzLkJukTk7rrFPYzgRn9-PkjEY	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
+layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
+layers/core/server/utils/jobs/legacy-enterprise-source.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
+layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	旧源拉取在同一只读事务读取关联原单，防止跨次查询读到不同版本。
