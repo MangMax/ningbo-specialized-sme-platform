@@ -452,6 +452,38 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   expect(wrapper.text()).toContain('专精特新“小巨人”导出')
 })
 
+it('切换拉取内容时分别重试未确认的请求，受理后返回对应任务', async () => {
+  const { default: PullButton } = await import('#core/app/components/tasks/LegacyEnterprisePullButton.vue')
+  const jobs = ['企业资料', '年度指标'].map((label, index) => ({
+    label, kind: 'pull-' + index, group: { id: 'enterprise', label: '企业' }, spec: 'pull', pullDescription: label,
+  }))
+  const raw = vi.fn().mockRejectedValueOnce(new Error('响应丢失'))
+    .mockRejectedValueOnce(new Error('响应丢失'))
+    .mockResolvedValueOnce({ status: 202, _data: { jobId: jobId('MW') } })
+  vi.stubGlobal('$fetch', { raw })
+  const wrapper = mount(PullButton, { props: { jobs }, attachTo: document.body })
+  mounted.push(wrapper)
+  await wrapper.get('[data-testid="legacy-pull-trigger"]').trigger('click')
+  await flushPromises()
+  const submit = document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!
+  submit.click()
+  await flushPromises()
+  expect(submit.textContent).toContain('重试提交')
+  const { Select } = await import('#core/app/components/ui/select')
+  for (const kind of ['pull-1', 'pull-0']) {
+    wrapper.getComponent(Select).vm.$emit('update:modelValue', kind)
+    await flushPromises()
+    submit.click()
+    await flushPromises()
+  }
+  const [first, other, replay] = raw.mock.calls.map(([, options]) => options.body)
+  expect(first.kind).toBe('pull-0')
+  expect(other.kind).toBe('pull-1')
+  expect(other.params.clientRequestId).not.toBe(first.params.clientRequestId)
+  expect(replay).toEqual(first)
+  expect(wrapper.emitted('accepted')).toEqual([[jobId('MW'), '企业资料']])
+})
+
 describe('同源任务页面操作', () => {
   it('列表兼容 authorized=false 不阻断详情已开放的重新生成能力', async () => {
     const calls = installFetch(({ url, method }) => {
