@@ -63,6 +63,11 @@ it('classifies public health, unmatched API paths, and #948/#951/#952/#953 passt
 
 it('maps #950 REST routes to exact surface, action permissions, session-only, CSRF, and deferred branches', () => {
   expect(matchRestRouteAuthPolicy('HEAD', '/api/file-library')).toEqual(matchRestRouteAuthPolicy('GET', '/api/file-library'))
+  expect(matchRestRouteAuthPolicy('GET', '/api/cultivation/enterprises/1')).toEqual({
+    kind: 'protected',
+    requirement: { surface: 'rest', permission: 'business:read' },
+    csrf: false,
+  })
   expect(matchRestRouteAuthPolicy('GET', '/api/core/enterprises')).toEqual({
     kind: 'protected',
     requirement: { surface: 'rest', permission: 'business:read' },
