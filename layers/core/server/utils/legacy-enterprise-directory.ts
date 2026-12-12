@@ -11,7 +11,7 @@ import type { LegacyEnterpriseRow } from './jobs/legacy-enterprise-source'
 
 type Transaction = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 
-export async function planLegacyEnterpriseDirectory(db: NodePgDatabase, rows: LegacyEnterpriseRow[]) {
+export async function legacyEnterpriseOwners(db: NodePgDatabase) {
   const identities = await db.select({ id: enterprise.id, uscc: enterprise.usccNorm }).from(enterprise)
     .where(isNotNull(enterprise.usccNorm)).orderBy(asc(enterprise.id))
   const merged = new Set((await db.select({ id: enterpriseMerge.fromEnterpriseId }).from(enterpriseMerge)).map(row => row.id))
@@ -26,11 +26,16 @@ export async function planLegacyEnterpriseDirectory(db: NodePgDatabase, rows: Le
     owners.set(identity.code, candidates)
   }
 
+  return owners
+}
+
+export async function planLegacyEnterpriseDirectory<T extends { credit_code: string | null }>(db: NodePgDatabase, rows: T[]) {
+  const owners = await legacyEnterpriseOwners(db)
   const source = Map.groupBy(rows, row => {
     const identity = legacyEnterpriseUscc(row.credit_code)
     return identity.verdict === 'ok' ? identity.code : null
   })
-  const matches = new Map<number, LegacyEnterpriseRow[]>()
+  const matches = new Map<number, T[]>()
   let pending = 0
   for (const [code, group] of source) {
     const candidates = code === null ? undefined : owners.get(code)
