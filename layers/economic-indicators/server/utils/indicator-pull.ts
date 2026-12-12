@@ -60,13 +60,7 @@ export const legacyIndicatorPullSpec: JobSpec = {
         done += batch.reduce((n, [, group]) => n + group.length, 0)
         const receipt = await ctx.db.transaction(async tx => {
           await lockReviewedEnterpriseBatch(tx, ids, [])
-          const current = (await planLegacyEnterpriseDirectory(tx, batch.flatMap(([, group]) => group))).matches
-          for (const [id, group] of batch) {
-            const matched = current.get(id)
-            if (matched?.length !== group.length || group.some((row, i) => row !== matched[i])) {
-              throw new Error('同步期间企业身份已变更，请重新拉取。')
-            }
-          }
+          if (!await plan.recheck(tx, batch, 'batch')) throw new Error('同步期间企业身份已变更，请重新拉取。')
           const removed = await tx.select({ id: enterpriseDirectory.enterpriseId }).from(enterpriseDirectory)
             .where(and(inArray(enterpriseDirectory.enterpriseId, ids), isNotNull(enterpriseDirectory.removedReason)))
           const active = batch.filter(([id]) => !removed.some(row => row.id === id))

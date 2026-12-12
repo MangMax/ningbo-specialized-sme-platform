@@ -61,7 +61,7 @@ export const legacyEnterprisePullSpec: JobSpec = {
           const previous: LegacyEnterprisePullResult | null = result
           result = await ctx.db.transaction(async tx => {
             const counts = batch.length
-              ? await updateLegacyEnterpriseDirectoryBatch(tx, rows, batch, { jobId: ctx.jobId, actor })
+              ? await updateLegacyEnterpriseDirectoryBatch(tx, plan, batch, { jobId: ctx.jobId, actor })
               : { updated: 0, fieldIssues: 0 }
             await checkCancelled()
             fieldIssues += counts.fieldIssues

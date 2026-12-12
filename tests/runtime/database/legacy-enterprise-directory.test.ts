@@ -6,7 +6,10 @@ import { expect, it } from 'vitest'
 import { readPostgresEnterpriseDetails } from '../../../layers/core/server/utils/enterprise-directory-postgres'
 import { planLegacyEnterpriseDirectory, updateLegacyEnterpriseDirectoryBatch } from '../../../layers/core/server/utils/legacy-enterprise-directory'
 import type { LegacyEnterpriseRow } from '../../../layers/core/server/utils/jobs/legacy-enterprise-source'
+import { useIsolatedPostgresCases } from '../../support/isolated-postgres-cases'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+
+const openDatabase = useIsolatedPostgresCases()
 
 function sourceRow(credit_code: string | null, fields: Partial<LegacyEnterpriseRow> = {}): LegacyEnterpriseRow {
   return { credit_code, enterprise_name: null, registered_place: '源地址一号', county: null, region: null, industry_code: null, ...fields }
@@ -50,7 +53,7 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
       ]
       const pull = (rows: LegacyEnterpriseRow[]) => db.transaction(async tx => {
         const plan = await planLegacyEnterpriseDirectory(tx, rows)
-        const changes = await updateLegacyEnterpriseDirectoryBatch(tx, rows, [...plan.matches], {
+        const changes = await updateLegacyEnterpriseDirectoryBatch(tx, plan, [...plan.matches], {
           jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:synthetic-admin' },
         })
         return { ...changes, pending: plan.pending }
@@ -110,3 +113,37 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('syncs unique credit-code match
     rmSync(dir, { recursive: true, force: true })
   }
 }, 30_000)
+
+it('rechecks the locked owner, including incoming mergers and historical spellings outside the planned batch', async () => {
+  const db = openDatabase()
+  const pool = db.$client
+  await pool.query(`
+    INSERT INTO enterprise (name, name_norm, uscc_norm) VALUES
+      ('保留', '保留', NULL),
+      ('旧一', '旧一', '９１３３０２０００００００００００ｅ'),
+      ('旧二', '旧二', '91330200000000000E'),
+      ('其他', '其他', '91330200000000003P');
+    INSERT INTO enterprise_merge VALUES (2, 3, '首次归并', '2026-01-01');
+    INSERT INTO enterprise_merge VALUES (3, 1, '再次归并', '2026-01-02');
+  `)
+  const first = sourceRow('91330200000000000e', { enterprise_name: '保留' })
+  const second = sourceRow('91330200000000003P', { enterprise_name: '保留', registered_place: '不同地址' })
+  const rows = [first, second]
+  const plan = await planLegacyEnterpriseDirectory(db, rows)
+  expect(plan.matches.get(1)).toEqual([first])
+  const apply = () => db.transaction(tx => updateLegacyEnterpriseDirectoryBatch(tx, plan, [[1, [first]]], {
+    jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:fixture' },
+  }))
+
+  await pool.query("UPDATE enterprise SET uscc_norm = '９1330200000000000e' WHERE id = 4")
+  await expect(apply()).rejects.toThrow('Legacy enterprise identity changed')
+  await pool.query("UPDATE enterprise SET uscc_norm = '91330200000000003P' WHERE id = 4")
+  await pool.query("INSERT INTO enterprise_merge VALUES (4, 1, '新增归并', '2026-01-03')")
+  await expect(apply()).rejects.toThrow('Legacy enterprise identity changed')
+  expect(await readPostgresEnterpriseDetails(db, 1)).toMatchObject({ registeredAddress: null })
+  const retry = await planLegacyEnterpriseDirectory(db, rows)
+  expect(retry.matches.get(1)).toEqual([first, second])
+  expect(await db.transaction(tx => updateLegacyEnterpriseDirectoryBatch(tx, retry, [...retry.matches], {
+    jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:fixture' },
+  }))).toEqual({ updated: 0, fieldIssues: 1 })
+})

@@ -47,7 +47,7 @@ it('keeps corrected publication cycles and platform evidence through a rename an
   for (const updated of [1, 0]) {
     const result = await db.transaction(async tx => {
       const plan = await planLegacyEnterpriseDirectory(tx, rows)
-      return updateLegacyEnterpriseDirectoryBatch(tx, rows, [...plan.matches], { jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:fixture' } })
+      return updateLegacyEnterpriseDirectoryBatch(tx, plan, [...plan.matches], { jobId: crypto.randomUUID(), actor: { type: 'user', id: 'admin:fixture' } })
     })
     expect(result.updated).toBe(updated)
     const detail = (await read())!

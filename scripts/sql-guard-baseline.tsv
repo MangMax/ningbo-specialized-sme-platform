@@ -555,3 +555,6 @@ db/postgresql/enterprise-history-schema.sql	FNMefE1HDBgoJTfOD7npdZF_efAiiAnqzovn
 upgrade/pg/2026-12-enterprise-history/apply.sql	FmZx8Kk9R_LY8Vms1U6nJ4_iBojtT4huHI7OykTvk7Q8	在存量 PG19 事务中安装企业走访与转办表及注释。
 db/postgresql/indicator-source-comments.sql	FJjHxfYAfbKpApcosN7_8RDmjMwPfGfue92cwlrNp5DM	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。
 db/postgresql/cultivation-comments.sql	Fsiyp4FcsL0MSMePCRpZ8M4k4L07Ac2EjeIGQ3KYJ51c	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。
+layers/core/server/utils/enterprise-identity-postgres.ts	T4Am9wQ8Ku1f7Av1f1FeICDgastDXeFj0d7UT_cNGwnA	Drizzle 无递归 CTE 构造器。按已锁定且未归并的企业反查整批历史主体及其统代。
+layers/core/server/utils/legacy-enterprise-directory.ts	TsmpmAifPBJ2l0-FPSXpLHFIEhgvO9FEAGZVCbBjyMWE	同一主体可有多个历史统代，用 PostgreSQL ANY 数组参数复核批内统代，避免按旧码数展开绑定参数。
+layers/core/server/utils/legacy-enterprise-directory.ts	TzTDSHmAFJLfMTspeFpozfpTYfq5ywDjQEB8UZaC2aDE	Drizzle 无 PostgreSQL 正则和排序规则构造器。保留批外全角、小写、空白等历史写法参与同码冲突复核。
