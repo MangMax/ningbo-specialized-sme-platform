@@ -1,4 +1,4 @@
-export { legacyEnterpriseSourceConfigured, withLegacyEnterpriseSource } from './utils/jobs/legacy-enterprise-source'
+export { legacyEnterpriseSourceConfigured, withLegacyEnterpriseSource } from './utils/jobs/legacy-mysql'
 export { legacyEnterpriseOwners, planLegacyEnterpriseDirectory } from './utils/legacy-enterprise-directory'
 export { legacyEnterpriseUscc } from '../lib/enterprise-uscc'
 export { enterpriseFieldsSchema, EnterpriseKernelError, enterpriseProfileVersion, type EnterpriseProfile, type EnterpriseSource, type ReviewedSubject } from './utils/enterprise-contract'

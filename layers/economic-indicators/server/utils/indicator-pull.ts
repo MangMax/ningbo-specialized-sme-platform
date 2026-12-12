@@ -4,15 +4,15 @@ import { job } from '../../../../db/postgresql/job-tables'
 import type { TaskSummaryProjection } from '../../../core/lib/task-center'
 import {
   legacyEnterpriseSourceConfigured, legacyEnterpriseUscc, legacyPullActor, legacyPullAuthorization, legacyPullParameters,
-  lockReviewedEnterpriseBatch, planLegacyEnterpriseDirectory, retryLegacyPull, withLegacyEnterpriseSource, type JobSpec,
+  lockReviewedEnterpriseBatch, planLegacyEnterpriseDirectory, retryLegacyPull, type JobSpec,
 } from '../../../core/server/public'
-import { appendObservations, indicatorOwners, indicatorSourceColumns, type IndicatorSourceRow } from './source-observations'
+import { readIndicatorSource } from './indicator-source'
+import { appendObservations, indicatorOwners } from './source-observations'
 
 type PullResult = { observations: number; pending: number; removed: number }
 
 const kind = 'legacy-indicator-pull'
 const sourceReadError = '无法读取受控旧源的年度指标，请核对连接与字段后重试。'
-const projection = indicatorSourceColumns.map(column => '`' + column + '`').join(', ')
 const batchSize = 250
 
 export const legacyIndicatorPullSpec: JobSpec = {
@@ -32,8 +32,7 @@ export const legacyIndicatorPullSpec: JobSpec = {
       if (await ctx.cancelled()) return { result, cancelled: true }
       let rows
       try {
-        rows = await withLegacyEnterpriseSource(ctx.signal, query => query<IndicatorSourceRow>(
-          `SELECT /*+ MAX_EXECUTION_TIME(25000) */ id, credit_code, ${projection} FROM enterprise_zjtx_summary ORDER BY id`))
+        rows = await readIndicatorSource(ctx.signal)
       } catch {
         if (await ctx.cancelled()) return { result, cancelled: true }
         return { result, error: sourceReadError }

@@ -9,10 +9,7 @@ import { legacyIndicatorPullSpec } from '../../../layers/economic-indicators/ser
 import { annualObservations, indicatorSourceColumns } from '../../../layers/economic-indicators/server/utils/source-observations'
 
 const read = vi.hoisted(() => vi.fn())
-vi.mock('../../../layers/core/server/utils/jobs/legacy-enterprise-source', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../layers/core/server/utils/jobs/legacy-enterprise-source')>(),
-  withLegacyEnterpriseSource: read,
-}))
+vi.mock('../../../layers/economic-indicators/server/utils/indicator-source', () => ({ readIndicatorSource: read }))
 
 it('keeps committed observation counts on retry through source outage, cancellation and a new scan', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'annual-retry-'))

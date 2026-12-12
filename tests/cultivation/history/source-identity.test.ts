@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { matchCultivation } from '../../../layers/cultivation/server/source'
+import { matchCultivation } from '../../../layers/cultivation/server/match'
 
 it('matches multiple memberships without inventing applications and never assigns orphan details by name or round', () => {
   const owners = new Map([

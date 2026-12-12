@@ -1,6 +1,7 @@
 import { getTableColumns, inArray, sql } from 'drizzle-orm'
 import { legacyEnterpriseOwners, legacyEnterpriseUscc, type PostgresJobTransaction } from '../../core/server/public'
-import { matchCultivation, type CultivationSource } from './source'
+import { matchCultivation } from './match'
+import type { CultivationSource } from './source'
 import { application, membership, session } from './tables'
 
 function unresolved<T extends string | number>(source: { sourceId: T }[], accepted: { sourceId: T }[]) {

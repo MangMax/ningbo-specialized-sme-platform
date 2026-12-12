@@ -129,6 +129,27 @@ function checkTableReferences(reportViolation, layer, tables, action) {
   }
 }
 
+// Restrict transitional MySQL access to the four source readers. Provenance
+// strings are not queries. enterprise_visit is also a local PostgreSQL table.
+const mysqlConnector = resolve(layersDir, 'core/server/utils/jobs/legacy-mysql.ts')
+const directoryReader = resolve(layersDir, 'core/server/utils/jobs/legacy-enterprise-source.ts')
+const indicatorReader = resolve(layersDir, 'economic-indicators/server/utils/indicator-source.ts')
+const cultivationReader = resolve(layersDir, 'cultivation/server/source.ts')
+const historyReader = resolve(layersDir, 'enterprise-history/server/utils/history-source.ts')
+const pullHandlers = new Map([
+  [directoryReader, resolve(layersDir, 'core/server/utils/jobs/legacy-enterprise-pull.ts')],
+  [indicatorReader, resolve(layersDir, 'economic-indicators/server/utils/indicator-pull.ts')],
+  [cultivationReader, resolve(layersDir, 'cultivation/server/job.ts')],
+  [historyReader, resolve(layersDir, 'enterprise-history/server/utils/history-pull.ts')],
+])
+const sourceReaders = new Map([
+  ['enterprise_zjtx_summary', [directoryReader, indicatorReader]],
+  ['enterprise_cultivation_info', [cultivationReader]],
+  ['enterprise_mentoring', [cultivationReader]],
+  ['enterprise_mentoring_detail_ai', [cultivationReader]],
+  ['visit_transfer', [historyReader]],
+])
+
 for (const dir of layerDirs) {
   const layer = basename(dir)
   const reachable = new Set(files.filter(path => layerOf(path) === layer))
@@ -138,9 +159,18 @@ for (const dir of layerDirs) {
     const source = program.getSourceFile(path) ?? readSource(path)
     const checkTables = layerOf(path) === layer && layer !== 'core' && tableOwners.size > 0
 
+    const canUseConnector = pullHandlers.has(path) || path === mysqlConnector || path === resolve(layersDir, 'core/server/public.ts')
+
     function checkImport(specifier, node, reportViolation) {
+      if (/^mysql2(?:\/|$)/.test(specifier) && path !== mysqlConnector) {
+        reportViolation('only the old-source connector can import mysql2')
+      }
       const target = resolveImport(specifier, path)
       if (!target) return
+      const handler = pullHandlers.get(target)
+      if (handler && path !== handler && !(ts.isImportDeclaration(node) && node.importClause?.isTypeOnly)) {
+        reportViolation('only the corresponding pull job can import this source reader at runtime')
+      }
       const owner = layerOf(target)
       if (!owner && sourceExtension.test(target)) reachable.add(target)
       if (owner && owner !== layer && owner !== 'core') {
@@ -167,10 +197,18 @@ for (const dir of layerDirs) {
     walk(source, node => {
       const specifier = importSpecifier(node)
       const reportViolation = reason => report(source, node, reason)
+      if (!canUseConnector && ts.isIdentifier(node) && node.text === 'withLegacyEnterpriseSource') {
+        reportViolation('only a designated source reader can use the old-source connector')
+      }
       if (specifier && ts.isStringLiteralLike(specifier)) {
         checkImport(specifier.text, node, reportViolation)
-      } else if (checkTables) {
-        checkTableReferences(reportViolation, layer, tablesInSql(node, checker), (table, owner) => `reference table ${table} owned by ${owner} in SQL`)
+      } else {
+        const tables = tablesInSql(node, checker)
+        for (const table of tables) {
+          const readers = sourceReaders.get(table)
+          if (readers && !readers.includes(path)) reportViolation(`only a designated source reader can query ${table}`)
+        }
+        if (checkTables) checkTableReferences(reportViolation, layer, tables, (table, owner) => `reference table ${table} owned by ${owner} in SQL`)
       }
     })
   }

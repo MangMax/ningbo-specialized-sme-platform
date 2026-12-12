@@ -532,14 +532,14 @@ upgrade/pg/2026-12-job-initiator/apply.sql	FdnURyMOYfqoOfghGowsMWen9Qr1GYwQCetQt
 layers/core/lib/logging/postgres-storage.ts	TQFa5lCGk63PayLpbo7kFec-oUn63MYiEm9GNPOz45nY	Drizzle 无从 text JSON 提取路径的构造器，按已有日志记录的操作人精确筛选。
 upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhyTf1G_kj2v2nHAIwbQI	存量 PostgreSQL 账号管理资格和凭据保护迁移。
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
-layers/core/server/utils/jobs/legacy-enterprise-source.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
-layers/core/server/utils/jobs/legacy-enterprise-source.ts	CAGkL075GIer2fDflbjd1loUndFTpQWSnU-e4wD8vSx0,LJZDvCJ-N4sbBcR7nx_0sbFBaMupAbHdSMsRgc8P85Cc	Drizzle 0.45 无法正确组合 MySQL 一致快照与只读模式，在同一连接上先设可重复读以保证快照生效。
-layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	Drizzle 0.45 拼接 MySQL 一致快照和只读模式时缺少逗号，显式以两项特性启动事务。
+layers/core/server/utils/jobs/legacy-mysql.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
+layers/core/server/utils/jobs/legacy-mysql.ts	CAGkL075GIer2fDflbjd1loUndFTpQWSnU-e4wD8vSx0,LJZDvCJ-N4sbBcR7nx_0sbFBaMupAbHdSMsRgc8P85Cc	Drizzle 0.45 无法正确组合 MySQL 一致快照与只读模式，在同一连接上先设可重复读以保证快照生效。
+layers/core/server/utils/jobs/legacy-mysql.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	Drizzle 0.45 拼接 MySQL 一致快照和只读模式时缺少逗号，显式以两项特性启动事务。
 layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q	MySQL 只读投影培育库成员，保留无符号来源编号。
 layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
 layers/cultivation/server/source.ts	LzJfGZEaDLVhxNt5IJnV-SUfO21HXoWyjMPDMxqZvkuE	MySQL 只读投影按申报关联的辅导原值。
 db/postgresql/indicator-source.sql	FUSpYqgGZPuykKIZT2kfGowlK9PurLXOFwaY7TVR0ekk	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
-layers/economic-indicators/server/utils/indicator-pull.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
+layers/economic-indicators/server/utils/indicator-source.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
 upgrade/pg/2026-12-indicator-source/apply.sql	F5c704r5kWRJfm_MKp0VfnaROq96_IeLDkE1zcwcBMzs	在事务中为已有指标材料表增加可空来源行号。
 layers/cultivation/lib/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
 layers/cultivation/server/history.ts	TnscTz72vp4sRe02TZW7xsZYJAZYfS0zOYgokDlDaOSs	申报倒序时无年度记录排末，不参与最新年度。
@@ -547,8 +547,8 @@ layers/cultivation/server/history.ts	TwULr-bnnCiq9bn4XlL9XfyltVrbc0H-Pdpg1NhBXim
 layers/cultivation/server/sync.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	按来源主键更新，列名仅取自模块表声明并由 Drizzle 引用。
 db/postgresql/cultivation.sql	FhZ0CiCRcVq-8Mg8LSJvq4ByCX6Whr6oaOU4GfyyY4WU	培育成员、申报、辅导的建表约束与中文目录注释。
 upgrade/pg/2026-12-cultivation/apply.sql	FS7m1jt7H_e1p1B-I2mebWBtPE6bM5hddogp4PM39eZc	已有库单事务安装培育与申报模块，复用新装结构。
-layers/enterprise-history/server/utils/history-pull.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
-layers/enterprise-history/server/utils/history-pull.ts	L7-REXZjRYQgVgoBDOUd9ca3wOF5bevDKZL38PGwd5o4	同一只读快照独立读取转办，原单和走访编号转文本以保留无符号大整数。
+layers/enterprise-history/server/utils/history-source.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
+layers/enterprise-history/server/utils/history-source.ts	L7-REXZjRYQgVgoBDOUd9ca3wOF5bevDKZL38PGwd5o4	同一只读快照独立读取转办，原单和走访编号转文本以保留无符号大整数。
 db/postgresql/enterprise-history-comments.sql	FLhiC2GHWuvn3nQUxmGMK42JGGD6dyesIyFT0A4HkMj8	走访与转办原单的表和列注释，新装和存量升级共用。
 db/postgresql/enterprise-history-schema.sql	FNMefE1HDBgoJTfOD7npdZF_efAiiAnqzovnH0PEbNHw	经批准的企业走访和转办原单两表及企业查询索引。
 upgrade/pg/2026-12-enterprise-history/apply.sql	FmZx8Kk9R_LY8Vms1U6nJ4_iBojtT4huHI7OykTvk7Q8	在存量 PG19 事务中安装企业走访与转办表及注释。

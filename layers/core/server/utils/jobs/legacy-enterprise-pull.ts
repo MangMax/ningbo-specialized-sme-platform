@@ -5,7 +5,8 @@ import { LEGACY_ENTERPRISE_PULL_KIND, type LegacyEnterprisePullResult } from '..
 import type { TaskSummaryProjection } from '../../../lib/task-center'
 import type { JobSpec } from '../job-contract'
 import { planLegacyEnterpriseDirectory, updateLegacyEnterpriseDirectoryBatch } from '../legacy-enterprise-directory'
-import { legacyEnterpriseSourceConfigured, readLegacyEnterpriseSource } from './legacy-enterprise-source'
+import { legacyEnterpriseSourceConfigured } from './legacy-mysql'
+import { readLegacyEnterpriseSource } from './legacy-enterprise-source'
 
 const sourceReadError = '无法读取受控旧源，请核对连接配置后重新拉取。'
 const cancelled = Symbol('legacy-enterprise-pull-cancelled')
