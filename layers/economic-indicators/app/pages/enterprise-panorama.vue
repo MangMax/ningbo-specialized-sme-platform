@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { extractFetchErrorStatus } from '#core/lib/auth-redirect'
 import TableToolbar from '#core/app/components/TableToolbar.vue'
 import { useResizeObserver } from '@vueuse/core'
 import TableColumnMenu from '#core/app/components/TableColumnMenu.vue'
@@ -53,35 +54,41 @@ async function load() {
 }
 watch(target, load, { immediate: true })
 const exporting = ref(false)
-const exportFailed = ref(false)
+const daily = ref(false)
+const exportFailure = ref('')
 let exportRequest: AbortController | undefined
 function invalidateExport() {
   exportRequest?.abort()
   exportRequest = undefined
-  exportFailed.value = false
+  exportFailure.value = ''
   exporting.value = false
 }
 watch([target, displayed, () => visible.value.join(',')], invalidateExport, { flush: 'sync' })
 onBeforeUnmount(invalidateExport)
-async function download() {
+async function download(isDaily: boolean) {
   if (!displayed.value || loading.value || exporting.value) return
   const { page: _page, limit: _limit, ...filters } = displayed.value.query
-  const query = { ...filters, columns: visible.value.join(',') }
+  daily.value = isDaily
+  const query = { ...filters, ...(isDaily ? { report: 'daily' } : { columns: visible.value.join(',') }) }
   const controller = new AbortController()
   exportRequest = controller
   exporting.value = true
   try {
     const blob = await $fetch<Blob>('/api/economic-indicators/panorama-export', { query, responseType: 'blob', retry: 0, signal: controller.signal })
     if (controller.signal.aborted) return
-    exportFailed.value = false
+    exportFailure.value = ''
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = '企业综合查询-' + query.year + '.xlsx'
+    link.download = (isDaily ? '日常统计-' : '企业综合查询-') + query.year + '.xlsx'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch {
-    if (!controller.signal.aborted) exportFailed.value = true
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      exportFailure.value = isDaily && extractFetchErrorStatus(error) === 422
+        ? '部分内容超长或含不支持的字符，无法完整写入 Excel。请核对数据后重新导出。'
+        : '查询结果和列顺序已保留。'
+    }
   } finally {
     if (exportRequest === controller) {
       exporting.value = false
@@ -175,6 +182,11 @@ function pinStyle(field: string) {
   const offset = frozenOffsets.value[field]
   return offset === undefined ? undefined : { '--pin-left': offset + 'px' }
 }
+const exportingPrevious = computed(() => {
+  const previous = displayed.value?.query
+  const next = target.value
+  return previous && (['year', 'basis', 'district', 'filter', 'sort'] as const).some(key => previous[key] !== next[key])
+})
 const previousDescription = computed(() => {
   if (!displayed.value) return undefined
   const { query, result } = displayed.value
@@ -204,15 +216,16 @@ function clearFilters() {
             <TableColumnSettings :user="user" :order="order" :hidden="hidden" :labels="labels" :required-fields="['name']" @configure="configure" @select-user="selectUser" @reset="reset" />
           </template>
           <template #actions>
-            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download"><FileDown aria-hidden="true" />{{ exporting ? '正在导出…' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(false)"><FileDown aria-hidden="true" />{{ exporting && !daily ? '正在导出…' : exportingPrevious ? '导出上次成功结果' : '导出全部结果' }}</Button>
+            <Button size="sm" variant="outline" :disabled="!displayed || loading || exporting" @click="download(true)"><FileDown aria-hidden="true" />{{ exporting && daily ? '正在导出…' : exportingPrevious ? '导出上次日常统计' : '导出日常统计' }}</Button>
           </template>
         </TableToolbar>
         <ActiveFilterBar :items="chips" @edit="editor?.edit(Number($event.slice(5)))" @remove="removeChip" @clear="clearFilters" />
         <TableActiveSorts v-model="sorts" :labels="sortLabels(conditions.year)" />
       </template>
       <template #status>
-        <TableFailureState v-if="exportFailed" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
-          description="查询结果和列顺序已保留。" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download" />
+        <TableFailureState v-if="exportFailure" :title="exporting ? '正在重新导出工作簿' : '工作簿导出失败'" compact
+          :description="exportFailure" retry-label="重新导出" pending-label="正在导出…" :pending="exporting" @retry="download(daily)" />
         <TableLoadingStatus kind="economic-indicators" :loading="loading" label="正在查询企业…" />
         <TableFailureState v-if="error" title="综合查询失败" :compact="!!displayed" :description="previousDescription" @retry="load" />
       </template>

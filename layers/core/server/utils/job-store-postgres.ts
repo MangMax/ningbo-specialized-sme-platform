@@ -199,10 +199,11 @@ export async function setPostgresJobProgress(
 }
 
 export async function setPostgresJobResult(
-  db: Executor, id: string, expected: PostgresJobExpectation<ActiveState>, result: unknown,
+  db: Executor, id: string, expected: PostgresJobExpectation<ActiveState>, result: unknown, progress?: JobProgress,
 ) {
-  const { rowCount } = await db.update(job).set({ result: encodeResult(result) })
-    .where(and(compareJob(id, expected), inArray(job.state, activeStates)))
+  const { rowCount } = await db.update(job).set({
+    result: encodeResult(result), progress: progress && JSON.stringify(normalizeProgress(progress)),
+  }).where(and(compareJob(id, expected), inArray(job.state, activeStates), progress && not(job.cancelRequested)))
   return rowCount === 1
 }
 

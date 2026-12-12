@@ -272,3 +272,40 @@ test('checks references to another business table declared in the shared schema'
   expect(result.stderr).not.toContain('core/service.ts')
   expect(result.stderr).not.toContain('cannot import table stored_file')
 })
+
+test('keeps old MySQL reads out of local queries, scheduled handlers and exports', () => {
+  const result = verify({
+    'layers/core/server/utils/jobs/legacy-mysql.ts': "import type { RowDataPacket } from 'mysql2/promise'",
+    'layers/core/server/utils/jobs/legacy-enterprise-source.ts': "query('SELECT id FROM enterprise_zjtx_summary')",
+    'layers/economic-indicators/server/utils/indicator-source.ts': 'query(`SELECT ${columns} FROM enterprise_zjtx_summary`)',
+    'layers/cultivation/server/source.ts': "query('SELECT id FROM enterprise_cultivation_info')",
+    'layers/enterprise-history/server/utils/history-source.ts': "query('SELECT id FROM visit_transfer')",
+    'layers/enterprise-history/server/history.ts': "query('SELECT id FROM business.enterprise_visit')",
+    'layers/core/server/audit.ts': "const material = 'enterprise_zjtx_summary'",
+    'layers/core/server/details.ts': "query('SELECT id FROM nb_zjtx.enterprise_zjtx_summary')",
+    'layers/economic-indicators/server/export.ts': "query('SELECT x FROM x JOIN `enterprise_zjtx_summary` s ON x.id=s.id')",
+    'layers/cultivation/server/job.ts': "query('SELECT * FROM enterprise_mentoring_detail_ai')",
+    'layers/cultivation/server/history.ts': "import { readCultivationSource } from './source'",
+    'layers/enterprise-history/server/direct.ts': "import { withLegacyEnterpriseSource as query } from '../../core/server/public'",
+    'layers/enterprise-history/server/report.ts': "const db = import('mysql2/promise')",
+  })
+  expect(result.status).toBe(1)
+  for (const file of ['details.ts', 'export.ts', 'job.ts', 'report.ts', 'cultivation/server/history.ts', 'direct.ts']) expect(result.stderr).toContain(file + ':')
+  expect(result.stderr).not.toMatch(/-source\.ts:|\/source\.ts:|enterprise-history\/server\/history\.ts:|legacy-mysql\.ts:|audit\.ts:/)
+})
+
+test('business server readers are available only to server callers via server/public', () => {
+  const result = verify({
+    'layers/billing/server/public.ts': 'export { read } from "./query"',
+    'layers/billing/server/query.ts': 'export function read() {}',
+    'layers/billing/public.ts': 'export { read } from "./server/public"',
+    'layers/advice/server/export.ts': 'import { read } from "../../billing/server/public"',
+    'layers/advice/server/internal.ts': 'import { read } from "../../billing/server/query"',
+    'layers/advice/app/view.ts': 'import { read } from "../../billing/server/public"',
+  })
+  expect(result.status).toBe(1)
+  expect(result.stderr).not.toContain('advice/server/export.ts')
+  expect(result.stderr).toContain('advice/server/internal.ts')
+  expect(result.stderr).toContain('advice/app/view.ts')
+  expect(result.stderr).toContain('billing/public.ts')
+})

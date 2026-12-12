@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { nativeAppAdapter } from '../../support/native-app'
 import { createRosterImportClient, type RosterImportRequest, type SupplementAnnouncementRequest } from '../../../layers/sme-roster/lib/roster-import-client'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'nominal-membership-'))
 const token = 'isolated-nominal-membership'

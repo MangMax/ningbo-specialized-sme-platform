@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import ExcelJS from 'exceljs'
-import pg from 'pg'
+import type pg from 'pg'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { newJobId } from '../../../layers/core/lib/job'
 import { AUTH_API_KEY_PRESETS } from '../../../layers/core/server/utils/auth-contract'
@@ -11,12 +11,13 @@ import { defaultKeyHasher } from '@better-auth/api-key'
 import { hashPassword } from 'better-auth/crypto'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, spawnCompiledApp, stopOwnedChild, waitForHttp } from '../../support/owned-process.mjs'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 const ROOT = resolve(import.meta.dirname, '../../..')
 const dir = mkdtempSync(join(tmpdir(), 'job-authz-lifecycle-'))
 const exportDir = join(dir, 'exports')
 
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let pool: pg.Pool
 let rwBase = ''
@@ -93,7 +94,8 @@ let leadVersionId = 0
 
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   await registerFixtureAdmin(pool, restAutoKey)
   await insertApiKey('key-rest-read-952', restReadKey, 'rest_readonly')
   await insertApiKey('key-mcp-only-952', mcpKey, 'mcp_ingestion')
@@ -162,7 +164,7 @@ afterAll(async () => {
   try {
     await Promise.all([stopRw?.(), stopRo?.()])
   } finally {
-    await pool?.end()
+    await fixturePool?.close()
     postgres?.close()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -198,7 +200,11 @@ it('enforces #952 REST authz, SSE revocation, real artifact bytes, schedule name
   }
 
   // 3. rest_readonly can read, cannot write (403)
-  expect((await fetch(`${rwBase}/api/jobs/kinds`, { headers: readHeaders })).status).toBe(200)
+  const discovery = await fetch(`${rwBase}/api/jobs/kinds`, { headers: readHeaders })
+  expect(discovery.status).toBe(200)
+  expect((await discovery.json()).kinds).toContainEqual(expect.objectContaining({
+    kind: 'roster_export_cleanup', status: 'ready', canSubmit: false, submissionReason: expect.stringContaining('jobs:write'),
+  }))
   expect((await fetch(`${rwBase}/api/scheduled-tasks`, { headers: readHeaders })).status).toBe(200)
   expect((await fetch(`${rwBase}/api/jobs`, {
     method: 'POST',

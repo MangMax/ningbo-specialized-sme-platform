@@ -1,6 +1,6 @@
 import { fixtureKeyActor, issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
 import { createHash } from 'node:crypto'

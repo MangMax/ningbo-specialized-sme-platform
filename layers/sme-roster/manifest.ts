@@ -11,6 +11,7 @@ export default defineAppModule({
   fileCategories: rosterFileCategory,
   id: 'sme-roster',
   name: '优质中小企业',
+  enterpriseLinks: [{ label: '称号与资格依据', to: id => `/enterprises/${id}?from=library` }],
   description: '查询企业称号、历年认定记录与有效资格。',
   clientPages: [
     { page: 'roster', paths: ['/current-enterprises', '/enterprises'] },
@@ -126,7 +127,10 @@ export default defineAppModule({
   ],
   jobKinds: [
     { kind: 'difference-snapshot', label: '平台业务采集入库', group: platform, spec: 'differenceSnapshotSpec' },
-    { kind: 'platform-query-batch', label: '平台批量查询', group: platform, spec: 'batchSpec' },
+    {
+      kind: 'platform-query-batch', label: '平台批量查询', group: platform, spec: 'batchSpec',
+      retry: { label: '重试未完成项', notice: '局部重试已受理；仅补查未完成项，已完成结果保留。' },
+    },
     { kind: 'current-roster-export', label: '当前名录导出', group: rosterExport, spec: 'currentRosterExportSpec', progressPhase: 'workbook' },
     { kind: 'roster_export_cleanup', label: '清理过期名录导出文件', group: rosterExport, spec: 'rosterExportCleanupSpec', schedule: { cron: '0 * * * *', frequency: '每小时整点' } },
   ],

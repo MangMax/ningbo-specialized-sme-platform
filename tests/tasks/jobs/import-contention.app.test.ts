@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { expect, it, vi } from 'vitest'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { closeApplicationLogging } from '../../../layers/core/lib/logging'
@@ -11,10 +11,11 @@ import { startJobs, stopJobs } from '../../../layers/core/server/utils/postgres-
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
 import type { RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
 import { registerFixtureAdmin } from '../../support/admin-auth'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 it('persists job completion while another connection waits to import and retains both results', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'job-import-contention-'))
+  let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
   let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
   let pool: pg.Pool | undefined
   let blocker: pg.PoolClient | undefined
@@ -28,7 +29,8 @@ it('persists job completion while another connection waits to import and retains
     postgres = await postgresRuntimeFixture({ dir })
     for (const [key, value] of Object.entries(postgres.env)) vi.stubEnv(key, value)
     vi.stubEnv('NUXT_DB_READONLY', '0')
-    pool = new pg.Pool({ connectionString: postgres.url })
+    fixturePool = postgresFixturePool({ connectionString: postgres.url })
+    pool = fixturePool.pool
     const db = usePostgresDirectoryDb()
     await registerFixtureAdmin(pool, 'fixture-import-contention-token')
     expect(await runPostgresMixedImport('preflight', request, dir)).toMatchObject({ status: 'preflight' })
@@ -68,7 +70,7 @@ it('persists job completion while another connection waits to import and retains
     await stopJobs()
     await closeApplicationLogging()
     await closePostgresDirectoryDb()
-    await pool?.end()
+    await fixturePool?.close()
     vi.unstubAllEnvs()
     postgres?.close()
     rmSync(dir, { recursive: true, force: true })

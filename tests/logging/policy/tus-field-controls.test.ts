@@ -16,9 +16,7 @@ it('TUS catalog contains exactly implemented HTTP and TUS closed fields with ful
   for (const level of LOG_LEVELS) expect(defaults.tus[level]).toEqual(Object.fromEntries(fields.map(f => [f, true])))
   expectTypeOf<'fieldCapture' extends keyof LogInput ? true : false>().toEqualTypeOf<false>()
   expectTypeOf<NonNullable<FieldCapturedLogEvent['tus']>['uploadId']>().toEqualTypeOf<string | undefined>()
-  // @ts-expect-error Strict producer input still requires uploadId, output is not producer input.
-  const invalidInput: LogInput = { source: 'file', operation: 'file.upload', outcome: 'success', tus: { phase: 'completed' } }
-  expect(invalidInput.tus!.uploadId).toBeUndefined()
+  expectTypeOf<Pick<NonNullable<LogInput['tus']>, 'uploadId'>>().toEqualTypeOf<{ uploadId: string }>()
 })
 for (const level of LOG_LEVELS) {
   for (const field of fields) it(`TUS ${level} disables only ${field} without mutating validated input`, () => {

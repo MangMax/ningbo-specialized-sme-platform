@@ -1,6 +1,3 @@
-import { captureDiscovery, readDiscoveryArtifact } from '../../../support/development-discovery.mjs'
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { normalizeUscc } from '../../../../layers/sme-roster/lib/domain'
 import { CURRENT_RULE_VERSION } from '../../../../layers/sme-roster/lib/roster/current-qualification-model'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -170,24 +167,4 @@ export function expectCounts(wb: ExcelJS.Workbook, job: any, counts: {eligible:n
   expect(job.result.ruleVersion).toBe(CURRENT_RULE_VERSION)
   expect(job.result.dataVersion).toMatch(/^sha256:/)
   expect(notes['范围']).toContain('未实时采集，不证明全市完整')
-}
-
-// Capture real development discovery separately from compiled business requests.
-let discoveryPromise: Promise<any> | undefined
-export function readDevelopmentDiscovery() {
-  return discoveryPromise ??= process.env.TEST_DISCOVERY_ARTIFACT
-    ? Promise.resolve(readDiscoveryArtifact(process.env.TEST_DISCOVERY_ARTIFACT))
-    : captureDevelopmentDiscovery()
-}
-async function captureDevelopmentDiscovery() {
-  // Single-worker files share only immutable discovery JSON for this runner.
-  // Process start time prevents reuse after a PID is recycled.
-  const owner = execFileSync('ps', ['-p', String(process.ppid), '-o', 'lstart='], { encoding: 'utf8' })
-  const key = createHash('sha256').update(process.cwd() + execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() + process.ppid + owner).digest('hex')
-  const cache = join(tmpdir(), `native-discovery-${key}.json`)
-  if (existsSync(cache)) return JSON.parse(readFileSync(cache, 'utf8'))
-  const spec = (await captureDiscovery()).spec
-  const pending = cache + `.${process.pid}`
-  writeFileSync(pending, JSON.stringify(spec)); renameSync(pending, cache)
-  return spec
 }

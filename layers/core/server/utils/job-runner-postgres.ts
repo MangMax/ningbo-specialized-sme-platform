@@ -37,12 +37,13 @@ type TrackSubmissions<T> = (remember: (jobs: readonly QueuedJob[]) => void) => P
 export interface PostgresJobContext {
   readonly db: NodePgDatabase
   readonly jobId: string
+  readonly previousCheckpoint?: { result: unknown; progress: JobRow['progress'] }
   readonly filesDir: string
   readonly signal: AbortSignal
   readonly logContext: Readonly<LogContext>
   readonly executionPrincipal: Readonly<JobExecutionPrincipal>
   progress(done: number, total: number): Promise<void>
-  checkpoint(result: unknown, transaction?: NodePgDatabase): Promise<void>
+  checkpoint(result: unknown, transaction?: NodePgDatabase, progress?: { done: number; total: number }): Promise<void>
   cancelled(): Promise<boolean>
   trackSubmissions<T>(run: TrackSubmissions<T>): Promise<T>
 }
@@ -53,8 +54,11 @@ export interface TaskSummaryAccess {
 }
 
 export interface PostgresJobSpec {
+  /** Static admission checks only. Never read credentials or reserve queue capacity during discovery. */
+  submissionBlock?(): { statusCode: number; message: string } | null
   allowBrowserCancel?: boolean
   parse?: (raw: Record<string, unknown>) => JobParseResult
+  requiresAdminSession?: boolean
   validateSubmission?(tx: PostgresJobTransaction, params: Record<string, unknown>): Promise<void>
   projectResult?(db: NodePgDatabase, job: JobDto): Promise<unknown>
   taskCenter?: {
@@ -68,6 +72,10 @@ export interface PostgresJobSpec {
 export function postgresJobHandler(kind: string) {
   const spec = getJobSpec(kind)
   return spec?.status === 'ready' ? spec.postgres : undefined
+}
+
+export function jobSessionBlock(handler: PostgresJobSpec, via: JobAdminVia) {
+  return handler.requiresAdminSession && via !== 'session' ? '请从任务中心登录后发起此任务。' : null
 }
 
 function admissionError(statusCode: number, message: string) {
@@ -85,6 +93,8 @@ export async function stageJob(tx: PostgresJobTransaction, input: SubmitPostgres
   if (initiator.type !== 'service' && typeof params.clientRequestId === 'string' && params.clientRequestId.trim().startsWith('schedule:')) {
     throw admissionError(400, 'clientRequestId 不能以 schedule: 开头')
   }
+  const denied = initiator.type === 'admin' && jobSessionBlock(handler, initiator.via)
+  if (denied) throw admissionError(403, denied)
   if (spec.deduplicateRequest || spec.maxPending) await lockPostgresJobAdmission(tx, input.kind)
   let requestKey: string | undefined
   if (spec.deduplicateRequest) {
@@ -98,6 +108,8 @@ export async function stageJob(tx: PostgresJobTransaction, input: SubmitPostgres
       return { row: existing.row, inserted: false }
     }
   }
+  const block = handler.submissionBlock?.()
+  if (block) throw admissionError(block.statusCode, block.message)
   await handler.validateSubmission?.(tx, params)
   if (spec.maxPending && await countActivePostgresJobs(tx, input.kind) >= spec.maxPending) {
     throw admissionError(429, '导出执行/排队容量已满，请稍后重试')
@@ -131,56 +143,37 @@ async function verifyJobExecutionAuthorization(
   connection: Pick<NodePgDatabase, 'select'>,
   row: JobRow,
 ): Promise<ExecutionAuthorizationResult> {
-  if (row.lastReopenedById && isAdminVia(row.lastReopenedVia)) {
-    if (!await isActiveAdmin(connection, row.lastReopenedById)) {
-      return { ok: false, errorCode: 'initiator_revoked', message: '任务授权管理员账号已停用或无权限，已阻止执行' }
+  let initiatedBy: JobInitiator | { type: 'unknown' }
+  if (row.initiatedByType === 'service') {
+    const scheduled = jobSchedules(getAppModules()).some(entry => entry.kind === row.kind)
+    if (!scheduled || row.initiatedVia !== 'nitro_schedule' || row.initiatedById !== `scheduler:${row.kind}`) {
+      return { ok: false, errorCode: 'initiator_invalid', message: '定时服务任务身份校验失败，已阻止执行' }
     }
-    const initiatedBy = row.initiatedByType === 'admin' && row.initiatedById && isAdminVia(row.initiatedVia)
-      ? { type: 'admin' as const, id: row.initiatedById, via: row.initiatedVia }
-      : { type: 'unknown' as const }
-    const principal: JobExecutionPrincipal = {
-      type: 'job_worker',
-      id: `worker:${row.kind}`,
-      via: 'job_runner',
-      initiatedBy,
-      reopenedBy: { type: 'admin', id: row.lastReopenedById, via: row.lastReopenedVia },
-    }
-    return { ok: true, principal: Object.freeze(principal) }
+    initiatedBy = { type: 'service', id: row.initiatedById, via: row.initiatedVia }
+  } else if (row.initiatedByType === 'admin' && row.initiatedById && isAdminVia(row.initiatedVia)) {
+    initiatedBy = { type: 'admin', id: row.initiatedById, via: row.initiatedVia }
+  } else if (row.initiatedByType === null && row.initiatedById === null && row.initiatedVia === null) {
+    initiatedBy = { type: 'unknown' }
+  } else {
+    return { ok: false, errorCode: 'initiator_invalid', message: '任务发起身份不合法，已阻止执行' }
   }
 
-  if (row.initiatedByType === null && row.initiatedById === null && row.initiatedVia === null) {
+  const reopenedBy = row.lastReopenedById && isAdminVia(row.lastReopenedVia)
+    ? { type: 'admin' as const, id: row.lastReopenedById, via: row.lastReopenedVia }
+    : undefined
+  const authorizer = reopenedBy ?? initiatedBy
+  if (authorizer.type === 'service') return { ok: true, principal: Object.freeze(authorizer) }
+  if (authorizer.type === 'unknown') {
     return { ok: false, errorCode: 'initiator_unknown', message: '任务缺少有效发起身份，已拒绝执行（请由管理员显式重试授权）' }
   }
-
-  if (row.initiatedByType === 'admin' && row.initiatedById && isAdminVia(row.initiatedVia)) {
-    if (!await isActiveAdmin(connection, row.initiatedById)) {
-      return { ok: false, errorCode: 'initiator_revoked', message: '任务发起管理员账号已停用或无权限，已阻止执行' }
-    }
-    const principal: JobExecutionPrincipal = {
-      type: 'job_worker',
-      id: `worker:${row.kind}`,
-      via: 'job_runner',
-      initiatedBy: { type: 'admin', id: row.initiatedById, via: row.initiatedVia },
-    }
-    return { ok: true, principal: Object.freeze(principal) }
+  if (!await isActiveAdmin(connection, authorizer.id)) {
+    return { ok: false, errorCode: 'initiator_revoked', message: '任务授权管理员账号已停用或无权限，已阻止执行' }
   }
-
-  if (row.initiatedByType === 'service') {
-    const isScheduledKind = jobSchedules(getAppModules()).some(entry => entry.kind === row.kind)
-    if (isScheduledKind && row.initiatedVia === 'nitro_schedule' && row.initiatedById === `scheduler:${row.kind}`) {
-      return {
-        ok: true,
-        principal: Object.freeze({
-          type: 'service',
-          id: row.initiatedById,
-          via: 'nitro_schedule',
-        }),
-      }
-    }
-    return { ok: false, errorCode: 'initiator_invalid', message: '定时服务任务身份校验失败，已阻止执行' }
+  const principal: JobExecutionPrincipal = {
+    type: 'job_worker', id: `worker:${row.kind}`, via: 'job_runner',
+    initiatedBy, ...(reopenedBy && { reopenedBy }),
   }
-
-  return { ok: false, errorCode: 'initiator_invalid', message: '任务发起身份不合法，已阻止执行' }
+  return { ok: true, principal: Object.freeze(principal) }
 }
 
 const pollIntervalMs = 500
@@ -223,6 +216,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
     const ctx: PostgresJobContext = {
       db: connection, jobId: id, filesDir, signal, logContext,
       executionPrincipal,
+      ...(job.row.result != null && { previousCheckpoint: { result: job.row.result, progress: job.row.progress } }),
       trackSubmissions: run => trackSubmission(run, logContext),
       async progress(done, total) {
         if (!await setPostgresJobProgress(connection, id, expected, { done, total })) throw new Error('任务领取已失效')
@@ -232,8 +226,8 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
             counts: done === 0 && total === 0 ? { done, total } : makeProgress(done, total) }, logContext)
         }
       },
-      async checkpoint(result, transaction = connection) {
-        if (!await setPostgresJobResult(transaction, id, expected, result)) throw new Error('任务领取已失效')
+      async checkpoint(result, transaction = connection, progress) {
+        if (!await setPostgresJobResult(transaction, id, expected, result, progress)) throw new Error('任务领取已失效')
       },
       async cancelled() { return signal.aborted || postgresJobCancellationRequested(connection, id, claimToken) },
     }

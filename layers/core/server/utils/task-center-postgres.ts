@@ -1,23 +1,25 @@
-import type { SQL } from 'drizzle-orm'
+import { and } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { createError, getQuery, getRouterParam, setHeader, setResponseStatus, type H3Event } from 'h3'
 import { requestLogContext } from '../../lib/logging'
 import { registerJobSpecs } from '../../../../server/utils/job-specs'
-import type { TaskCenterAction } from '../../../../server/task-center'
+import { jobSpecs } from './job-spec-registry'
 import { isJobId, JOB_STATES, type JobState } from '../../lib/job'
 import { getTaskFilterKinds, getTaskKind, getTaskTabs, resolveTaskFilters } from '../../lib/task-catalog'
 import type { TaskList, TaskSummary, TaskSummaryProjection } from '../../lib/task-center'
 import { authorizePrincipal, getEventAuthPrincipal } from './auth-principal'
-import { jobReopenerFromAdmin } from './job-contract'
+import { jobReopenerFromAdmin, type JobAdminVia } from './job-contract'
 import { postgresJobHandler } from './job-runner-postgres'
 import { cancelPostgresJob, getPostgresTaskCenterRow, listPostgresTaskCenter, type PostgresTaskCenterRow } from './job-store-postgres'
 import { jobsEnabled, requireJobsWritable, useJobsDb } from './postgres-jobs'
 import { taskSummaryBase, taskSummaryCapabilities, taskSummaryError } from './task-summary'
 
+type TaskAccess = { canRead: boolean; canWrite: boolean; deploymentWritable: boolean; via: JobAdminVia }
+
 async function projectSummaries(
   db: NodePgDatabase,
   rows: PostgresTaskCenterRow[],
-  access: { canRead: boolean; canWrite: boolean; deploymentWritable: boolean },
+  access: TaskAccess,
   detail = false,
 ): Promise<TaskSummary[]> {
   const projections = new Map<string, TaskSummaryProjection>()
@@ -35,7 +37,9 @@ async function projectSummaries(
   return rows.map(row => {
     const base = taskSummaryBase(row)
     const fields = projections.get(row.id)
-    const retry = fields?.capabilities
+    const retry = access.via !== 'session' && postgresJobHandler(row.kind)?.requiresAdminSession
+      ? { retry: false, retryItemIds: [], reason: '请从任务中心登录后重试。' }
+      : fields?.capabilities
     return {
       ...fields,
       ...base,
@@ -56,14 +60,12 @@ async function projectSummaries(
 export async function readPostgresTaskCenterEntry(
   db: NodePgDatabase,
   id: string,
-  authorizedFor: (kind: string) => boolean,
-  writable = true,
+  access: TaskAccess,
 ) {
   return db.transaction(async tx => {
     const current = await getPostgresTaskCenterRow(tx, id)
     if (!current) return null
-    const canAct = authorizedFor(current.kind)
-    return (await projectSummaries(tx, [current], { canRead: canAct, canWrite: canAct, deploymentWritable: writable }, true))[0]!
+    return (await projectSummaries(tx, [current], access, true))[0]!
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
 }
 
@@ -71,9 +73,9 @@ function positive(raw: unknown, fallback: number, max: number) {
   return typeof raw !== 'object' && Number.isInteger(Number(raw)) && Number(raw) > 0 ? Math.min(Number(raw), max) : fallback
 }
 
-export type PostgresTaskListOptions = (query: Record<string, unknown>) => { filter?: SQL; exportReady: boolean }
+type TaskCenterAction = 'list' | 'detail' | 'cancel' | 'retry'
 
-export async function handlePostgresTaskCenter(action: TaskCenterAction, event: H3Event, listOptions?: PostgresTaskListOptions) {
+export async function handlePostgresTaskCenter(action: TaskCenterAction, event: H3Event) {
   setHeader(event, 'cache-control', 'no-store')
   const principal = getEventAuthPrincipal(event)
   if (!principal) throw createError({ statusCode: 401, message: '需要管理员登录或有效 API 密钥' })
@@ -82,7 +84,7 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
   const deploymentWritable = jobsEnabled()
   const canRead = authorizePrincipal(principal, { surface: 'rest', permission: 'jobs:read' }).ok
   const canWrite = authorizePrincipal(principal, { surface: 'rest', permission: 'jobs:write' }).ok
-  const access = { canRead, canWrite, deploymentWritable }
+  const access = { canRead, canWrite, deploymentWritable, via: principal.via }
   if (action === 'cancel' || action === 'retry') {
     if (!canWrite) throw createError({ statusCode: 403, message: '当前凭证缺少任务写权限' })
     requireJobsWritable()
@@ -95,7 +97,9 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
     const state = JOB_STATES.includes(q.state as JobState) ? q.state as JobState : undefined
     const page = positive(q.page, 1, 1_000_000)
     const pageSize = positive(q.pageSize, 25, 200)
-    const { filter, exportReady } = listOptions?.(q) ?? { exportReady: false }
+    const authorized = deploymentWritable && canWrite
+    const contributions = jobSpecs().flatMap(spec => spec.taskList ? [spec.taskList.options(q, authorized)] : [])
+    const filter = and(...contributions.map(entry => entry.filter))
     const kinds = tab.id === 'all' ? undefined : getTaskFilterKinds(tab.id, group?.id)
     const { data, rows } = await db.transaction(async tx => {
       const data = await listPostgresTaskCenter(tx, { page, pageSize, state, kinds, filter, sort: q.sort })
@@ -108,10 +112,8 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
       if (module) counts[module] = (counts[module] ?? 0) + Number(n)
     }
     return {
-      total: data.total, rows,
-      page, pageSize, counts,
-      exportReady: deploymentWritable && canWrite && exportReady,
-      authorized: deploymentWritable && canWrite,
+      ...contributions.reduce((fields, entry) => ({ ...fields, ...entry.fields }), {}),
+      total: data.total, rows, page, pageSize, counts, authorized,
     } satisfies TaskList
   }
 
@@ -119,17 +121,16 @@ export async function handlePostgresTaskCenter(action: TaskCenterAction, event: 
   if (!isJobId(id)) throw createError({ statusCode: 400, message: 'Invalid task ID' })
   if (action === 'detail') {
     if (!canRead) throw createError({ statusCode: 403, message: '当前凭证缺少任务读权限' })
-    const task = await db.transaction(async tx => {
-      const current = await getPostgresTaskCenterRow(tx, id)
-      return current ? (await projectSummaries(tx, [current], access, true))[0]! : null
-    }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
+    const task = await readPostgresTaskCenterEntry(db, id, access)
     if (!task) throw createError({ statusCode: 404, message: '任务不存在' })
     return task
   }
   const row = await getPostgresTaskCenterRow(db, id)
   if (!row) throw createError({ statusCode: 404, message: '任务不存在' })
   if (action === 'retry') {
-    const retry = postgresJobHandler(row.kind)?.taskCenter?.retry
+    const handler = postgresJobHandler(row.kind)
+    if (handler?.requiresAdminSession && principal.via !== 'session') throw createError({ statusCode: 403 })
+    const retry = handler?.taskCenter?.retry
     const [task] = await projectSummaries(db, [row], access)
     if (!retry || !task?.capabilities.retry) throw createError({ statusCode: 409, message: '此任务当前不支持安全重试' })
     try {

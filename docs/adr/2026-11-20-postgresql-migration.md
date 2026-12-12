@@ -39,7 +39,7 @@ PGHOST=/path/to/isolated/socket PGDATABASE=roster PGUSER=fixture \
 
 先物化 `business` 和 `runtime_logs`。服务使用 `NUXT_POSTGRES_DIRECTORY_URL` 连接业务库。日志使用独立连接池，可用 `NUXT_POSTGRES_LOG_URL` 指定同库日志角色。设置 `NUXT_DB_READONLY=1` 后，业务读取仍可用，应用停用任务领取和业务写入。
 
-Compose 从 `ROSTER_ENV_FILE` 读取连接配置。隔离环境可用 `postgres-local` profile 启动数据库并从 `ROSTER_POSTGRES_ENV_FILE` 读取初始化凭据，应用使用服务名 `postgres` 连接。容器内的 `pg_dump` 和 `pg_restore` 来自 PostgreSQL 19 官方镜像。
+[Compose 发布前检查、空卷初始化和重启验收](../agents/postgresql-deployment.md)使用独立命令。Compose 从 `ROSTER_ENV_FILE` 读取连接配置。隔离环境可用 `postgres-local` profile 启动数据库并从 `ROSTER_POSTGRES_ENV_FILE` 读取初始化凭据，应用使用服务名 `postgres` 连接。容器内的 `pg_dump` 和 `pg_restore` 来自 PostgreSQL 19 官方镜像。
 
 名录工作簿的生成、下载、任务历史和过期清理共用 `NUXT_ROSTER_EXPORT_DIR`。Compose 通过 `ROSTER_EXPORT_DIR` 配置，默认使用持久卷上的 `/state/data/roster.db.exports`。已有部署升级时，将它配置为当前工作簿目录。换目录时，在恢复任务执行前迁移产物文件，并为所有实例配置同一路径。
 

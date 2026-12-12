@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { nativeAppAdapter } from '../../support/native-app'
 import { fixtureSessionActor } from '../../support/admin-auth'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { enterprise as enterpriseTable } from '../../../db/postgresql/enterprise-tables'
 import { record as recordTable, recordEvent } from '../../../db/postgresql/ledger-tables'
@@ -97,6 +97,8 @@ it('discovers strict actual toolkit schemas and runs assert confirm replace with
  await run(await request([{action:'withdraw',id:b.receipt.ids[0],revision:1}],'withdraw'))
  const history=decode(await client.callTool({name:'list_title_cycle_disposition_history',arguments:{enterpriseIds:[enterprise.id]}}))
  expect(history.rows.map((r:any)=>[r.revision,r.status])).toEqual([[1,'pending'],[2,'confirmed'],[3,'replaced'],[1,'pending'],[2,'withdrawn']])
+ const file = await app.request('/api/files/' + fact.source.fileId + '/maintenance')
+ expect((await file.json()).file.referenceCount).toBe(2)
  expect((await http('commit',a.envelope)).body).toEqual(a.receipt)
  expect((await http('commit',a.envelope,token)).status).toBe(409)
  expect((await http('preflight',{...r,basis:'changed'})).status).toBe(409)

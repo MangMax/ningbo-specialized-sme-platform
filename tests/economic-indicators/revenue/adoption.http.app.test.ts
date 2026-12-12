@@ -1,9 +1,14 @@
+import ExcelJS from 'exceljs'
+import { planLegacyEnterpriseDirectory } from '../../../layers/core/server/public'
+import { eq } from 'drizzle-orm'
+import { LEGACY_147_FIELD_CATALOG } from '../../../tools/legacy-baseline/field-catalog'
+import { appendObservations, indicatorSourceColumns } from '../../../layers/economic-indicators/server/utils/source-observations'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { indicatorValue } from '../../../db/postgresql/indicator-tables'
-import { enterprise } from '../../../db/postgresql/enterprise-tables'
+import { enterprise, enterpriseMerge } from '../../../db/postgresql/enterprise-tables'
 import { nativeAppAdapter } from '../../support/native-app'
 
 const dir = mkdtempSync(join(tmpdir(), 'indicator-http-'))
@@ -181,4 +186,123 @@ it('requires a metric for value ordering at every priority and keeps incompatibl
   const list = async (suffix: string) => (await app.request(base + 'values?metric=revenue&basis=' + encodeURIComponent(basis) + suffix)).json()
   expect(await list('&sort=amount:desc')).toMatchObject({ rows: [{ year: 2001 }, { year: 2000 }, { year: 2002, unit: '人' }] })
   expect(await list('&min=1.01')).toMatchObject({ total: 1, rows: [{ year: 2001 }] })
+})
+
+it('reads annual source observations independently of local materials, decisions and other enterprises', async () => {
+  const [owner, other] = await app.db.insert(enterprise).values([
+    { name: '年度甲', nameNorm: '年度甲' }, { name: '年度乙', nameNorm: '年度乙' },
+  ]).returning()
+  const enterpriseId = owner!.id
+  const scope = { enterpriseId, metric: 'revenue', year: 2025, basis: '年度实绩' }
+  const local = await post('values', { ...scope, originalValue: '8', unit: '万元', amount: '8', material: '审计报告', locator: 'B2' })
+  const chosen = await post('adoptions', { valueId: local.id, predecessorId: null, actor: '复核', reason: '按审计原件' })
+  const read = async (year: number, id = enterpriseId) => (await app.request(base + 'provenance?' +
+    new URLSearchParams({ ...scope, enterpriseId: String(id), year: String(year) }))).json()
+  const approved = LEGACY_147_FIELD_CATALOG.filter(field =>
+    field.targetModule === 'economic-indicators' && field.disposition === 'target_module')
+  expect(indicatorSourceColumns.toSorted()).toEqual(approved.map(field => field.sourceColumn).sort())
+  const row = {
+    ...Object.fromEntries(approved.map(field => [field.sourceColumn, null])),
+    id: 82, credit_code: '91330200000000000E', revenue_scale_last2year: '0.00', rd_staff_count_lastyear: 12,
+    revenue_scale_thisyear: '9007199254740992.01', business_income_thisyear: '7500万-1亿',
+    mainbusinessincome_thisyear: '17.00', main_income_thisyear: '18.00', 'R&D_percentage_thisyear': '3.45',
+    revenue_scale_nextyear: '9.00', mainbusinessincome_next2year: '10.00',
+  }
+  const pull = () => app.db.transaction(tx => appendObservations(tx, [[enterpriseId, [row]]]))
+  expect(await pull()).toBe(9)
+  expect(await pull()).toBe(0)
+  expect((await read(2023)).observations).toMatchObject([{ amount: '0.00', unit: '万元' }])
+  expect((await read(2024)).observations).toMatchObject([{ amount: '12', unit: '人' }])
+  // A prior pull labelled this observation as actual before the conflicting definitions were identified.
+  await app.db.update(indicatorValue).set({ basis: '年度实绩' }).where(eq(indicatorValue.locator, 'revenue_scale_thisyear'))
+  expect((await read(2025)).observations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sourceRowId: 82, material: 'enterprise_zjtx_summary', locator: 'revenue_scale_thisyear', basis: '口径待核', amount: '9007199254740992.01' }),
+    expect.objectContaining({ interval: true, amount: null, originalValue: '7500万-1亿' }),
+    expect.objectContaining({ metric: 'mainRevenue', locator: 'main_income_thisyear', amount: '18.00' }),
+    expect.objectContaining({ metric: 'mainRevenue', locator: 'mainbusinessincome_thisyear', amount: '17.00' }),
+    expect.objectContaining({ metric: 'rdRatio', amount: '3.45', unit: '%' }),
+  ]))
+  expect((await read(2026)).observations).toMatchObject([{ basis: '口径待核', amount: '9.00' }])
+  expect((await read(2027)).observations).toMatchObject([{ basis: '口径待核', amount: '10.00' }])
+  expect(await read(2025, other!.id)).toEqual({ values: [], history: [] })
+  Object.assign(row, { revenue_scale_thisyear: '7.50', rd_staff_count_lastyear: null })
+  expect(await pull()).toBe(2)
+  expect((await read(2024)).observations).toMatchObject([{ amount: null, originalValue: null }])
+  const after = await read(2025)
+  expect(after.observations).toHaveLength(5)
+  expect(after.observations).toContainEqual(expect.objectContaining({ metric: 'revenue', basis: '口径待核', amount: '7.50' }))
+  const [source] = await app.db.select({ id: indicatorValue.id }).from(indicatorValue)
+    .where(eq(indicatorValue.locator, 'revenue_scale_thisyear'))
+  expect((await app.request(base + 'adoptions', { method: 'POST', body: JSON.stringify({
+    valueId: source!.id, predecessorId: chosen.id, actor: '复核', reason: '旧源仅供查阅',
+  }) })).status).toBe(404)
+  expect(after.values).toEqual([local])
+  expect(after.history).toEqual([chosen])
+})
+
+it('keeps merged codes historical and unresolved codes pending while only the unique current code feeds daily statistics', async () => {
+  const old = '91330200000000003P', current = '91330200000000000E', second = '91330200000000001H'
+  const [owner] = await app.db.insert(enterprise).values({ name: '归属甲', nameNorm: '归属甲', usccNorm: old }).returning()
+  const id = owner!.id
+  const scope = { enterpriseId: id, metric: 'revenue', year: 2025, basis: '年度实绩' }
+  const local = await post('values', { ...scope, originalValue: '8', amount: '8', unit: '万元', material: '审计报告', locator: 'B2' })
+  const chosen = await post('adoptions', { valueId: local.id, predecessorId: null, actor: '复核', reason: '按审计原件' })
+  const read = async (enterpriseId = id) => (await app.request(base + 'provenance?' +
+    new URLSearchParams({ ...scope, enterpriseId: String(enterpriseId), year: '2025' }))).json()
+  const daily = async () => {
+    const response = await app.request(base + 'panorama-export?' + new URLSearchParams({
+      year: '2025', basis: scope.basis, report: 'daily',
+      filter: JSON.stringify({ mode: 'all', rules: [{ field: 'name', op: 'contains', value: '归属' }] }),
+    }))
+    expect(response.status).toBe(200)
+    const book = new ExcelJS.Workbook()
+    await book.xlsx.load(await response.arrayBuffer())
+    const sheet = book.getWorksheet('日常统计')!
+    expect(sheet.getCell('AQ1').value).toBe('旧源观察 · 2025年营业收入（万元，口径待核）')
+    expect(sheet.getCell('N2').value).toBe('8 万元（年度实绩）')
+    return Array.from({ length: sheet.rowCount - 1 }, (_, i) => sheet.getCell('AQ' + (i + 2)).value)
+  }
+  const pull = async (sourceId: number, code: string, amount: string | null) => {
+    const row = { ...Object.fromEntries(indicatorSourceColumns.map(c => [c, null])),
+      id: sourceId, credit_code: code, revenue_scale_thisyear: amount }
+    const plan = await planLegacyEnterpriseDirectory(app.db, [row])
+    expect([...plan.matches.keys()]).toEqual([id])
+    await app.db.transaction(tx => appendObservations(tx, [...plan.matches]))
+  }
+  await pull(83, old, '888')
+  expect(await daily()).toEqual([888])
+  expect.soft((await read()).observations).toMatchObject([{ sourceUscc: old, attribution: 'current', amount: '888' }])
+  await app.db.update(enterprise).set({ usccNorm: current }).where(eq(enterprise.id, id))
+  expect.soft((await read()).observations).toMatchObject([{ sourceUscc: old, attribution: 'pending', amount: '888' }])
+  expect(await daily()).toEqual([null])
+  const [other, prior] = await app.db.insert(enterprise).values([
+    { name: '归属乙', nameNorm: '归属乙', usccNorm: old },
+    { name: '归属丙', nameNorm: '归属丙', usccNorm: second },
+  ]).returning()
+  expect.soft((await read()).observations).toMatchObject([{ attribution: 'pending' }])
+  expect((await read(other!.id)).observations).toBeUndefined()
+  expect(await daily()).toEqual([null, null, null])
+  await app.db.insert(enterpriseMerge).values([
+    { fromEnterpriseId: other!.id, intoEnterpriseId: prior!.id, basis: '旧档归并', recordedAt: '2026-01-01' },
+    { fromEnterpriseId: prior!.id, intoEnterpriseId: id, basis: '旧档归并', recordedAt: '2026-01-02' },
+  ])
+  await pull(83, old, '889')
+  await pull(84, second, '777')
+  expect.soft((await read()).observations).toMatchObject([
+    { sourceUscc: second, attribution: 'historical', amount: '777' },
+    { sourceUscc: old, attribution: 'historical', amount: '889' },
+  ])
+  expect(await daily()).toEqual([null])
+  await pull(85, current, '999')
+  expect(await daily()).toEqual([999])
+  const [duplicate] = await app.db.insert(enterprise).values({ name: '同码另企', nameNorm: '同码另企', usccNorm: current.toLowerCase() }).returning()
+  expect.soft((await read()).observations[0]).toMatchObject({ attribution: 'pending', amount: '999' })
+  expect.soft(await daily()).toEqual([null])
+  await app.db.update(enterprise).set({ usccNorm: null }).where(eq(enterprise.id, duplicate!.id))
+  await pull(85, current, null)
+  const after = await read()
+  expect.soft(after.observations[0]).toMatchObject({ attribution: 'current', sourceUscc: current, originalValue: null })
+  expect(after.values).toEqual([local])
+  expect(after.history).toEqual([chosen])
+  expect(await daily()).toEqual([null])
 })

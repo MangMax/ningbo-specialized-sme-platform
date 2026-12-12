@@ -249,7 +249,9 @@ it("single_table_pages_selected_status_and_preserves_filters", async () => {
   expect(view.findComponent(TablePagination).props('loading')).toBe(true)
   requests.at(-1)!.result.resolve(wire({ status: 'expired', page: 4, total: 5 })); await flushPromises()
   expect(view.findComponent(TablePagination).props()).toMatchObject({ page: 4, pageSize: 1, total: 5, loading: false })
-  view.findComponent(TablePagination).vm.$emit('update:page-size', 2); await flushPromises()
+  await view.get('input[aria-label="自定义每页条数"]').setValue('2')
+  await flushPromises()
+  expect(router.currentRoute.value.query.pageSize).toBe('2')
   expect(requests.at(-1)!.query).toMatchObject({ status: 'expired', district: '鄞州区', sort: 'name_desc', page: 1, pageSize: 2 })
 })
 

@@ -1,3 +1,4 @@
+import type { SourceMetric } from '../../layers/economic-indicators/lib/source-metrics'
 import { metrics } from '../../layers/economic-indicators/lib/metrics'
 import { bigint, boolean, integer, numeric, text, timestamp } from 'drizzle-orm/pg-core'
 import { businessSchema } from './business-schema'
@@ -12,6 +13,9 @@ const scopeColumns = () => ({
 export const indicatorValue = businessSchema.table('enterprise_indicator_value', {
   id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
   ...scopeColumns(),
+  metric: text('metric').$type<SourceMetric>().notNull(),
+  sourceRowId: integer('source_row_id'),
+  sourceUscc: text('source_uscc'),
   originalValue: text('original_value'),
   unit: text('unit').notNull(),
   amount: numeric('amount'),

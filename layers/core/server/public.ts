@@ -1,3 +1,6 @@
+export { legacyEnterpriseSourceConfigured, withLegacyEnterpriseSource } from './utils/jobs/legacy-mysql'
+export { legacyEnterpriseOwners, planLegacyEnterpriseDirectory } from './utils/legacy-enterprise-directory'
+export { legacyEnterpriseUscc } from '../lib/enterprise-uscc'
 export { enterpriseFieldsSchema, EnterpriseKernelError, enterpriseProfileVersion, type EnterpriseProfile, type EnterpriseSource, type ReviewedSubject } from './utils/enterprise-contract'
 export { canonicalEnterpriseId } from './utils/enterprise-identity-postgres'
 export type { LogContext } from '../lib/logging'
@@ -20,3 +23,5 @@ export {
 export { closeTaskCenterEvents } from './utils/task-center-events'
 export { stageJob, type PostgresJobContext, type PostgresJobSpec, type PostgresJobTransaction } from './utils/job-runner-postgres'
 export { getJob, reopenJob, type PostgresJobSnapshot } from './utils/job-store-postgres'
+export { legacyPullParameters, legacyPullAuthorization, legacyPullActor, retryLegacyPull } from './utils/jobs/legacy-pull'
+export { sourceRowChange } from './utils/jobs/source-row-change'

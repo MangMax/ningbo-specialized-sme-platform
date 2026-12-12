@@ -1,7 +1,10 @@
 import { landingSegments, matchesLandingPath } from '../../../lib/sme-roster/file-landing'
-import { count, eq, sql } from 'drizzle-orm'
+import { and, count, countDistinct, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { union } from 'drizzle-orm/pg-core'
 import { storedFile } from '../../../../../db/postgresql/file-tables'
 import { recordEvidence } from '../../../../../db/postgresql/ledger-tables'
+import { officialEvidenceRowRevision as revision } from '../../../../../db/postgresql/official-evidence-tables'
+import { titleCycleDispositionRevision as disposition } from '../../../../../db/postgresql/qualification-tables'
 import { rosterFileClassification } from '../../../../../db/postgresql/roster-file-tables'
 import { KIND_ORDER, PARSE_STATE_ORDER, SOURCE_ORDER, TITLE_ORDER } from '../../../lib/labels'
 import { categoryStateOf, type CategoryState, type FileKind, type FileSource, type ParseState } from '../../../lib/stored-file'
@@ -25,7 +28,7 @@ export interface RosterFileFields {
   titleCode: string | null
   categoryState: CategoryState
   parseState: ParseState
-  /** 有多少条 `record_evidence` 引用了这个文件(按 `source_file` 精确匹配 `rel_path`)。 */
+  /** 保护原件的业务引用数，包含正式历史。 */
   referenceCount: number
   /**
    * 文件里的**段**(票 17)。按 `compareParts` 排好序;没有段时是空数组
@@ -51,10 +54,22 @@ export const rosterFileServerCategory = {
     sortColumns: rosterFileSortColumns,
     orderBy: rosterFilePostgresOrder,
     async countReferences(db, ids) {
-      const rows = await db.select({ id: storedFile.id, count: count() }).from(storedFile)
-        .innerJoin(recordEvidence, sql`${recordEvidence.sourceFile} COLLATE "C" = ${storedFile.relPath}`)
-        .where(sql`${storedFile.id} = ANY(${sql.param(ids)}::bigint[])`).groupBy(storedFile.id)
-      return new Map(rows.map(row => [row.id, row.count]))
+      const selected = sql`${storedFile.id} = ANY(${sql.param(ids)}::bigint[])`
+      // 一条出处在同一原件上的当前坐标和历次修订只计一次。有文件 ID 时不按路径重新归属。
+      const evidence = union(
+        db.select({ id: storedFile.id, evidenceId: revision.evidenceId }).from(storedFile)
+          .innerJoin(revision, eq(revision.storedFileId, storedFile.id)).where(selected),
+        db.select({ id: storedFile.id, evidenceId: revision.evidenceId }).from(storedFile)
+          .innerJoin(revision, and(isNull(revision.storedFileId), eq(revision.path, storedFile.relPath))).where(selected),
+        db.select({ id: storedFile.id, evidenceId: recordEvidence.id }).from(storedFile)
+          .innerJoin(recordEvidence, sql`${recordEvidence.sourceFile} COLLATE "C" = ${storedFile.relPath}`).where(selected),
+      ).as('evidence')
+      const rows = await db.select({ id: evidence.id, total: count() }).from(evidence).groupBy(evidence.id)
+      const counts = new Map(rows.map(row => [row.id, row.total]))
+      const cycles = await db.select({ id: disposition.sourceFileId, total: countDistinct(disposition.id) })
+        .from(disposition).where(inArray(disposition.sourceFileId, ids)).groupBy(disposition.sourceFileId)
+      for (const { id, total } of cycles) counts.set(id, (counts.get(id) ?? 0) + total)
+      return counts
     },
   },
   snapshot: rosterFileSnapshot,

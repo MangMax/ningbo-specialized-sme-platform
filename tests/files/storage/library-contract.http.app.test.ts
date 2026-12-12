@@ -8,7 +8,7 @@ import { nativeAppAdapter } from '../../support/native-app'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { minimalPdf } from '../../support/minimal-pdf'
 import { startMiniOcrApi, type MiniOcrApi } from '../ocr/fixtures/provider-api'
-import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 
 const pgBin = process.env.TEST_FILE_LIBRARY_PG_BIN ?? process.env.ROSTER_TEST_POSTGRES_BIN
 const original = Buffer.from('原始附件\nfile library contract\n')

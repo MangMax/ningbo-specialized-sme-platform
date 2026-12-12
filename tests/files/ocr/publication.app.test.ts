@@ -252,13 +252,9 @@ async function childHost(extraEnv: Record<string, string> = {}) {
 
 it('SIGKILL after a paid-page checkpoint preserves raw across restart and resumes accepted IDs with no new POST', async () => {
   let polls = 0
-  const { file, pagePath } = await setup(2)
   let releaseSecond!: () => void
   const second = new Promise<void>(resolve => { releaseSecond = resolve })
-  await api!.close()
-  polls = 0
-  api = await startMiniOcrApi({ pages: ['paid original'], waitForPoll: () => ++polls === 1 ? Promise.resolve() : second })
-  vi.stubEnv('NUXT_OCR_BASE_URL', api.origin)
+  const { file, pagePath } = await setup(2, { waitForPoll: () => ++polls === 1 ? Promise.resolve() : second })
   const childStart = children.length
   const first = await childHost()
   const savedBase = base

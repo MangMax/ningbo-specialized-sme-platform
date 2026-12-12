@@ -36,8 +36,8 @@ db/postgresql/auth-catalog-comments.sql	FczT9mgJ9GdC6xZoLvzWa-4gjDu2NWJkjj_ftSlx
 db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立认证连接池在驱动层强制 default_transaction_read_only=off，以隔离只读业务部署与 Better Auth 会话/密钥写入。
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
-db/postgresql/bootstrap.sql	FkK6ht5a80VGaFyc8G1Gbr40HNBBSHcGXiqV996VGmOE	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	FS40OCAFybSfKBCidQEk1Xo9adWwkTHBcYYRxl8TD_Og	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/bootstrap.sql	FqVqY3nKF1cN8l6g8JRp4szNehgBi9lGBVQwNKZ6sxUc	Install the PostgreSQL schema and shared catalog comments.
+db/postgresql/business-catalog-comments.sql	FwbWZh8dHPyDyTemiRwb1AeJoYSVX2BjJghZbtQebsp4	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
 db/postgresql/economic-indicator-comments.sql	F8w0PER7vhSVsj5OA8AXAn4n3h1jaDHCqNUoDHOz9KFM	以 PostgreSQL 目录注释描述指标及采用历史，同一份文件供新建及升级复用。
@@ -50,6 +50,7 @@ db/postgresql/file-and-lead-list-schema.sql	FfXOu1vhToXSZT8QXs6czouoi8-tlfNbjLKv
 db/postgresql/file-audit-triggers.sql	FwH8QVt2mxUSfYEwbcyt0FR7gDtvIMgdDyqhsxEwFqSA	Enforce append-only file audit history after historical import.
 db/postgresql/job-integrity.sql	FnrxDae3sNmfpid4GWL4T3iKXby5VHYj5N19ajXyc6iw	Install shared job defaults, indexes and notifications after historical import.
 db/postgresql/job-schema.sql	FEUPMhKpnXlmuoO4Tqb4HRlmtnsE5b94MKDu0R6EMfJs	Define the shared job table with approved initiator/reopener attribution columns and CHECK constraints.
+db/postgresql/lead-list-comments.sql	Fea63JfNZksCOeoN6guzHjvwkc5IODdlNuyYbgKfBgjg	线索名单表与列的目录注释，供新库和名单升级共用。
 db/postgresql/official-evidence-tables.ts	TALU0iapPUQJjT1BnN4eZdOPgPJWm_w-6JRSZl1WWOWY	Return the exact PostgreSQL JSON scalar without decoding U+0000 into text.
 db/postgresql/platform-batch-segments.sql	FdsAnK_90YSFhqE48uo-PmaFYCoDqa3rQzzXlsDNSGNQ	Define the PostgreSQL segment table and its composite key, foreign key and check constraint. Drizzle query builders do not install DDL.
 db/postgresql/platform-capture-retention.sql	FVM_SUk2UAi2E_QU-EaJnBX1bvz-wllnTIZ61dDbqw40	Drizzle 无 PL/pgSQL 函数及触发器 DDL 构造器。保留函数在同一事务内处理差异依据及采集保留。
@@ -93,6 +94,7 @@ layers/core/server/utils/file-physical-postgres.ts	TxR9YA6RVcueoTEYJlMAgoqkpfiKH
 layers/core/server/utils/file-store-postgres.ts	T9aFAGnJFdTDLedsdQoGwjkG_TibHidjwuU-x6sZ2BH8	Drizzle 0.45.4 inArray 展开每个值，使用显式数组类型与一个绑定参数维持无界输入。
 layers/core/server/utils/file-store-postgres.ts	Tc8LKUDOTLyjn-vD3KOicalFaM0oaKWQWhzYoSeQ7lmo	Drizzle 0.45.4 无表达式 COLLATE 构造器，保留 C 字节序，匹配原查询排序或索引。
 layers/core/server/utils/file-store-postgres.ts	TuFfaPLzCcLOe5HZTc_53ISGOk8jnB_lGgV0nfrW-sJM	Drizzle 0.45.4 无 ASCII translate/COLLATE 表达式，避免 SQLite LIKE 折叠范围扩大。
+layers/core/server/utils/file-store-postgres.ts	TwaRuQ8FjpZjcO5LAH3ggN-7N6tUaD1_-0dLacOgmg1g	首次登记前没有文件行可锁。Drizzle 不提供事务级 advisory 锁，按绑定路径串行化上传落位与登记。
 layers/core/server/utils/job-runner-postgres.ts	TMpznVwwyLxOTRUlZ9prSiO-_R9fxMT73F0fwU8pDhPU	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
 layers/core/server/utils/job-runner-postgres.ts	TZSJDjn6RaJjV8OcZBMeczoes6UIRQUo07S0NzMlq5x4	Drizzle 0.45.4 的锁接口仅覆盖行锁，PostgreSQL advisory 锁用绑定参数保持现有事务或会话串行边界。
 layers/core/server/utils/job-store-postgres.ts	TQXpq6y8Xz_o_TismXn4v5O2_Bk7AdCTQGTC6PxpdyLs	Drizzle 0.45.4 无 CASE 表达式构造器，恢复阶段在单条写语句中区分身份缺失与重启中断错误。
@@ -490,7 +492,7 @@ upgrade/pg/2026-11-data-compaction/steps/support/split-platform-batch-results.sq
 upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparison.sql	Fwo6iTer8lZ4L310l-Z0GiJi_nxZIxzwXTKRgkBKlhT0	Offline PostgreSQL compaction DDL and audited one-time source materialization.
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
 upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyYvmvPcigBnEOeg	已有 PostgreSQL 库须在事务内引入同一份指标 DDL。
-upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
+upgrade/pg/2026-12-lead-list-sources/apply.sql	FeMr7hv2JE5N_344_DnoM13cgVrZwneqBilT0LVb4dXI	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
 db/postgresql/indicator-calculation.sql	FSGvUeJZq6QP7sF7ZMTOjsonHVvONXQ8JH4NAJbzCSjQ	计算指标通过外键保存当次采用的分子、分母。
 upgrade/pg/2026-12-indicator-calculation/apply.sql	F9cECMDy7Q-4m7RFdnRfrQG7qJXmrErtsZgo9A39wFOE	已有库在事务中应用计算指标的列及外键。
 layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.
@@ -531,3 +533,31 @@ upgrade/pg/2026-12-admin-auth/apply.sql	Fk1hcZhiqB9WVJPF3oOT5nTpiie4ocaEUbrfCDbW
 upgrade/pg/2026-12-job-initiator/apply.sql	FdnURyMOYfqoOfghGowsMWen9Qr1GYwQCetQtUuQaNN0	已获批的 #952 存量 PG19 升级脚本，幂等为 business.job 新增 5 个发起/重试归属列与 2 项 CHECK 约束。
 layers/core/lib/logging/postgres-storage.ts	TQFa5lCGk63PayLpbo7kFec-oUn63MYiEm9GNPOz45nY	Drizzle 无从 text JSON 提取路径的构造器，按已有日志记录的操作人精确筛选。
 upgrade/pg/2026-12-admin-account-management/apply.sql	Fiob7ZXamGXuhXYoJKXBTu9uhyTf1G_kj2v2nHAIwbQI	存量 PostgreSQL 账号管理资格和凭据保护迁移。
+layers/core/server/utils/jobs/legacy-enterprise-source.ts	LtxDfxoJ4YKXqORhYUahJ5q-BkHBusyjrFQinRcvi0eU	固定 SELECT 范围为旧源企业身份键及已核准的企业基本字段；不接受调用方 SQL。
+layers/core/server/utils/jobs/legacy-mysql.ts	Ck-usJVkh06nCmJuYNlNDUxofE80x2WbRQCN6pekyrh4	执行业务模块定义的旧源只读查询，保留取消信号和超时。
+layers/core/server/utils/jobs/legacy-mysql.ts	CAGkL075GIer2fDflbjd1loUndFTpQWSnU-e4wD8vSx0,LJZDvCJ-N4sbBcR7nx_0sbFBaMupAbHdSMsRgc8P85Cc	Drizzle 0.45 无法正确组合 MySQL 一致快照与只读模式，在同一连接上先设可重复读以保证快照生效。
+layers/core/server/utils/jobs/legacy-mysql.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	Drizzle 0.45 拼接 MySQL 一致快照和只读模式时缺少逗号，显式以两项特性启动事务。
+layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q	MySQL 只读投影培育库成员，保留无符号来源编号。
+layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
+layers/cultivation/server/source.ts	LzJfGZEaDLVhxNt5IJnV-SUfO21HXoWyjMPDMxqZvkuE	MySQL 只读投影按申报关联的辅导原值。
+db/postgresql/indicator-source.sql	FUSpYqgGZPuykKIZT2kfGowlK9PurLXOFwaY7TVR0ekk	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
+layers/economic-indicators/server/utils/indicator-source.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
+upgrade/pg/2026-12-indicator-source/apply.sql	F5c704r5kWRJfm_MKp0VfnaROq96_IeLDkE1zcwcBMzs	在事务中为已有指标材料表增加可空来源行号。
+layers/cultivation/server/public.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
+layers/cultivation/server/history.ts	TnscTz72vp4sRe02TZW7xsZYJAZYfS0zOYgokDlDaOSs	申报倒序时无年度记录排末，不参与最新年度。
+layers/cultivation/server/history.ts	TwULr-bnnCiq9bn4XlL9XfyltVrbc0H-Pdpg1NhBXim8	同轮辅导时间倒序，空时间排末。
+layers/core/server/utils/jobs/source-row-change.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	Drizzle 无 EXCLUDED 列引用接口，列名由表定义提供并通过标识符转义。
+layers/core/server/utils/jobs/source-row-change.ts	TiPEW-Fhr_Qe3UDcjIsMDdvVgDW3oHd8Jnu0NJxxW0jY	Drizzle 无 IS DISTINCT FROM 条件构造器，按来源字段判定含 NULL 的变化，避免原样重写。
+db/postgresql/cultivation.sql	FhZ0CiCRcVq-8Mg8LSJvq4ByCX6Whr6oaOU4GfyyY4WU	培育成员、申报、辅导的建表约束与中文目录注释。
+upgrade/pg/2026-12-cultivation/apply.sql	FS7m1jt7H_e1p1B-I2mebWBtPE6bM5hddogp4PM39eZc	已有库单事务安装培育与申报模块，复用新装结构。
+layers/enterprise-history/server/utils/history-source.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
+layers/enterprise-history/server/utils/history-source.ts	L7-REXZjRYQgVgoBDOUd9ca3wOF5bevDKZL38PGwd5o4	同一只读快照独立读取转办，原单和走访编号转文本以保留无符号大整数。
+db/postgresql/enterprise-history-comments.sql	FLhiC2GHWuvn3nQUxmGMK42JGGD6dyesIyFT0A4HkMj8	走访与转办原单的表和列注释，新装和存量升级共用。
+db/postgresql/enterprise-history-schema.sql	FNMefE1HDBgoJTfOD7npdZF_efAiiAnqzovnH0PEbNHw	经批准的企业走访和转办原单两表及企业查询索引。
+upgrade/pg/2026-12-enterprise-history/apply.sql	FmZx8Kk9R_LY8Vms1U6nJ4_iBojtT4huHI7OykTvk7Q8	在存量 PG19 事务中安装企业走访与转办表及注释。
+db/postgresql/indicator-source-comments.sql	FJjHxfYAfbKpApcosN7_8RDmjMwPfGfue92cwlrNp5DM	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。
+db/postgresql/cultivation-comments.sql	Fsiyp4FcsL0MSMePCRpZ8M4k4L07Ac2EjeIGQ3KYJ51c	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。
+layers/core/server/utils/enterprise-identity-postgres.ts	T4Am9wQ8Ku1f7Av1f1FeICDgastDXeFj0d7UT_cNGwnA	Drizzle 无递归 CTE 构造器。按已锁定且未归并的企业反查整批历史主体及其统代。
+layers/core/server/utils/legacy-enterprise-directory.ts	TsmpmAifPBJ2l0-FPSXpLHFIEhgvO9FEAGZVCbBjyMWE	同一主体可有多个历史统代，用 PostgreSQL ANY 数组参数复核批内统代，避免按旧码数展开绑定参数。
+layers/core/server/utils/legacy-enterprise-directory.ts	TzTDSHmAFJLfMTspeFpozfpTYfq5ywDjQEB8UZaC2aDE	Drizzle 无 PostgreSQL 正则和排序规则构造器。保留批外全角、小写、空白等历史写法参与同码冲突复核。
+scripts/check-postgresql.mjs	PInbaSUY7VC6Lbz2eBZtOT4JiMisOz3g4Kkn6npEPVSQ	部署预检仅通过 Drizzle 的 $client.end() 关闭自建日志连接池，读取全部使用 Drizzle 只读事务。

@@ -9,7 +9,7 @@ import { rosterFileServerCategory } from '../../../layers/sme-roster/server/modu
 import { createTus, TUS_PATH } from '../../../layers/core/server/utils/tus'
 import { libraryFileServerCategory } from '../../../layers/core/server/utils/library-file-category'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { lockOrRegisterPostgresFile } from '../../../layers/core/server/utils/file-store-postgres'
+import { linkUnregisteredUpload, lockOrRegisterPostgresFile } from '../../../layers/core/server/utils/file-store-postgres'
 import { storedFile as postgresFile } from '../../../db/postgresql/file-tables'
 import { rosterFileClassification as postgresClassification } from '../../../db/postgresql/roster-file-tables'
 import { businessSchema } from '../../../db/postgresql/business-schema'
@@ -93,6 +93,7 @@ async function uploadAndRegisterFixture(name: string, installed: readonly FileCa
   const registry = await import('../../../layers/core/server/utils/file-category-runtime')
   registry.configurePostgresFileCategories(installed)
   const tus = createTus({
+    linkIfUnregistered: linkUnregisteredUpload,
     filesDir, incomingDir: join(dir, name + '-incoming'), allowedOrigins: [],
     landing: metadata => registry.postgresFileCategoryRules.resolveUploadPlacement(metadata),
   })

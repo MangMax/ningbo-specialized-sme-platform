@@ -7,6 +7,8 @@ export const TASK_EXPORTS = [
 ] as const
 export type TaskExportTitle = typeof TASK_EXPORTS[number]['titleCode']
 
+export const availabilityLabels = { available: '可下载', expired: '已过期，请重新生成', missing: '文件缺失，请重新生成' }
+
 export function taskArtifactExpiry(task: TaskSummary): number {
   const artifact = task.export?.artifact
   if (artifact?.availability !== 'available') return Infinity

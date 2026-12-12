@@ -12,7 +12,7 @@ defineRouteMeta({
     tags: ['任务'],
     summary: '提交异步任务',
     description:
-      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果；使用 PostgreSQL 任务库的客户端还可订阅 `GET /api/task-center/events` 的变更通知。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。',
+      '受理后返回 202 与 jobId。用 `GET /api/jobs/{id}` 读取进度与结果，可订阅 `GET /api/task-center/events` 的变更通知。需要管理员会话或带 `jobs:write` 权限的 REST API 密钥。旧源拉取仅允许管理员会话。提交前可通过 `GET /api/jobs/kinds` 查询 canSubmit 和 submissionReason。',
     // 引用下面 `$global` 里声明的安全方案 —— 不写这一行,`components.securitySchemes`
     // 就是个没人引用的摆设(spec 里声明了却谁也没用)。
     security: [{ bearerAuth: [] }],
@@ -54,6 +54,9 @@ defineRouteMeta({
       },
       400: { description: '请求体不是对象 / 缺 kind / 未知 kind / params 不合法。' },
       401: { description: '管理员身份缺失或无效。' },
+      403: { description: '任务中心只读、缺少写权限或该任务要求管理员会话。' },
+      409: { description: '未配置受控旧源或请求标识冲突。' },
+      429: { description: '任务排队容量已满。' },
       501: { description: 'kind 已登记但尚未接入(消息里写明接在哪张票上)。' },
     },
     // `$global` 是 Nitro 的全局段(见 nitro 的 openapi 路由):在这里声明一次安全方案,

@@ -2,6 +2,8 @@ import { and, asc, desc, eq, inArray, ne, notExists, or, sql } from 'drizzle-orm
 import { unionAll } from 'drizzle-orm/pg-core'
 import { enterprise, enterpriseAddress, enterpriseAlias, enterpriseDirectory, enterpriseIndustry, enterpriseMerge, enterpriseProfileAudit, enterpriseRegion } from '../../../../db/postgresql/enterprise-tables'
 import { enterpriseSource, enterpriseSourceLink } from '../../../../db/postgresql/enterprise-source-tables'
+import { storedFile } from '../../../../db/postgresql/file-tables'
+import { activePostgresPhysicalIntent } from './file-store-postgres'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { normalizeEnterpriseName } from '../../lib/enterprise-name'
 import { normalizeReviewedUscc } from '../../lib/enterprise-uscc'
@@ -97,6 +99,10 @@ export async function lockReviewedEnterpriseBatch(
 
 export async function registerEnterpriseSource(tx: Transaction, input: EnterpriseSource, enterpriseIds: readonly number[]) {
   const { module, businessTable, versionKey, channel, listType, acquiredOn, series, fileId, sha256 } = input
+  if (fileId !== null) {
+    await tx.select({ id: storedFile.id }).from(storedFile).where(eq(storedFile.id, fileId)).for('key share')
+    if (await activePostgresPhysicalIntent(tx, fileId)) conflict('source_conflict', '原件正在隔离或恢复，不能登记企业来源')
+  }
   const [{ id: insertedId } = {}] = await tx.insert(enterpriseSource).values({
     module, businessTable, versionKey, channelCode: channel, listTypeCode: listType, acquiredOn, series, fileId, sha256,
   }).onConflictDoNothing({ target: [enterpriseSource.module, enterpriseSource.businessTable, enterpriseSource.versionKey] })
@@ -320,4 +326,40 @@ export function setEnterpriseRemoved(db: NodePgDatabase, id: number, revision: n
       .onConflictDoUpdate({ target: enterpriseDirectory.enterpriseId, set: membership })
     return (await readPostgresEnterpriseDetails(tx, id))!
   })
+}
+
+/** Update only the supplied source-owned fields on an already locked canonical enterprise. */
+export async function applyLegacyEnterpriseDetails(
+  tx: Transaction,
+  before: NonNullable<Awaited<ReturnType<typeof readPostgresEnterpriseDetails>>>,
+  fields: Codes & { name?: string; registeredAddress?: string | null },
+  audit: ReviewedAttachment['audit'],
+) {
+  const { name, registeredAddress, districtCode, townshipCode, industryCode } = fields
+  const next = {
+    districtCode: districtCode === undefined ? before.districtCode : districtCode,
+    townshipCode: townshipCode === undefined ? before.townshipCode : townshipCode,
+    industryCode: industryCode === undefined ? before.industryCode : industryCode,
+  }
+  const renamed = name !== undefined && name !== before.name
+  const addressChanged = registeredAddress !== undefined && registeredAddress !== before.registeredAddress
+  const codesChanged = next.districtCode !== before.districtCode || next.townshipCode !== before.townshipCode
+    || next.industryCode !== before.industryCode
+  if (!renamed && !addressChanged && !codesChanged) return false
+
+  if (renamed) {
+    const current = await enterpriseProfileState(tx, before.id)
+    await applyEnterpriseProfileChange(tx, current, { name }, { ...audit, previousName: before.name })
+  }
+  if (addressChanged && registeredAddress === null) {
+    await tx.delete(enterpriseAddress).where(and(eq(enterpriseAddress.enterpriseId, before.id), eq(enterpriseAddress.kind, 'registered')))
+  } else if (addressChanged && registeredAddress !== null) {
+    await tx.insert(enterpriseAddress).values({ enterpriseId: before.id, kind: 'registered', address: registeredAddress })
+      .onConflictDoUpdate({
+        target: [enterpriseAddress.enterpriseId, enterpriseAddress.kind],
+        set: { address: registeredAddress },
+      })
+  }
+  await saveCodes(tx, before.id, before.revision + 1, next)
+  return true
 }

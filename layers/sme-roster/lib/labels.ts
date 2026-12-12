@@ -171,25 +171,15 @@ export const PLATFORM_INTERFACES: Record<string, string> = {
 /** 平台接口展示顺序(即取值顺序)。 */
 export const PLATFORM_INTERFACE_ORDER: string[] = [...PLATFORM_INTERFACE_VALUES]
 
-/**
- * 平台查询状态(`platform_query.status`)→ 中文名。
- * **失败 ≠ 无记录** —— 四态必须彼此可区分,这正是这组文案存在的理由。
- */
+export const PLATFORM_QUERY_STATUS_VALUES = ['success', 'failed', 'no_record', 'not_queried', 'partial'] as const
+export type RetainedQueryStatus = typeof PLATFORM_QUERY_STATUS_VALUES[number]
 export const PLATFORM_QUERY_STATUSES: Record<string, string> = {
   partial: '部分结果',
   success: '查询成功',
   failed: '查询失败',
   no_record: '无记录',
   not_queried: '未查询',
-}
-
-/** 平台查询状态展示顺序(顺序即状态机顺序:未查 → 失败 → 无记录 → 成功)。 */
-export const PLATFORM_QUERY_STATUS_ORDER: string[] = [
-  'not_queried',
-  'failed',
-  'no_record',
-  'success',
-]
+} satisfies Record<RetainedQueryStatus, string>
 
 /** 关系匹配依据(`platform_relation.match_basis`)→ 中文名。 */
 export const RELATION_MATCH_BASES: Record<string, string> = {

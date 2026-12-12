@@ -42,7 +42,7 @@ export function platformBusinessFact(source: ProcessSource, fields: ProcessField
     matter, matterRaw: fields.declareKind, conclusion, statusRaw: fields.status,
     businessTime: sourceDate(fields.appliedAt), businessTimeKind: 'submission' as const,
     businessYear: fields.year,
-    periodReason: matter === 'update' ? 'update_does_not_renew' : fields.year == null ? 'period_unknown' : 'explicit_business_year',
+    periodReason: matter === 'update' ? 'update_does_not_renew' : fields.year == null || matter === 'unknown' ? 'period_unknown' : 'explicit_business_year',
   }
 }
 
@@ -71,6 +71,18 @@ export interface PlatformQualificationFact {
   reasons: string[]
 }
 export interface PlatformFactSubject { enterpriseId: number; uscc: string }
+
+export const qualificationSourceOrder = ['recognized_list', 'business_list', 'apply_list'] as const
+
+/** Business time and year govern visibility. A dated invalidation takes effect
+ * at that boundary regardless of the directory's current validity flag. */
+export function platformConclusionAt(fact: PlatformQualificationFact, at: string): PlatformQualificationFact['conclusion'] | 'future' {
+  if (fact.businessTime.value && fact.businessTime.value > at ||
+      fact.businessYear != null && fact.businessYear > Number(at.slice(0, 4))) return 'future'
+  if (!fact.invalidatedAt.value) return fact.conclusion
+  if (fact.invalidatedAt.value <= at) return 'invalid'
+  return fact.conclusion === 'invalid' ? 'passed' : fact.conclusion
+}
 
 export type PlatformQualificationFactsReader = (subjects: readonly PlatformFactSubject[]) => PlatformQualificationFact[]
 

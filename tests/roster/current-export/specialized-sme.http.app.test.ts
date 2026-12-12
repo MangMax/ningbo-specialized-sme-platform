@@ -1,4 +1,5 @@
 import { REST_ADMIN_SECURITY } from '../../../layers/core/server/utils/rest-auth-policy'
+import { normalizeUscc } from '../../../layers/sme-roster/lib/domain'
 import { CURRENT_RULE_VERSION } from '../../../layers/sme-roster/lib/roster/current-qualification-model'
 import { businessIdentity, expectedBusinessIdentity } from './fixtures/specialized-export'
 import { execFileSync } from 'node:child_process'
@@ -12,7 +13,8 @@ import { eq } from 'drizzle-orm'
 import * as s from '../fixtures/postgres-tables'
 
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { readDevelopmentDiscovery, specializedExportFixture, expectCounts, rows, route, year as y, type Event } from './fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
+import { specializedExportFixture, expectCounts, rows, route, year as y, type Event } from './fixtures/specialized-export'
 
 let developmentSpec: any
 vi.setConfig({ testTimeout: 60_000 })
@@ -161,8 +163,30 @@ it('本称号生成失败无半成品且可显式重新生成', async () => {
   expectCounts(next.wb,next.job,{eligible:1,pending:0,excluded:0})
 })
 
+async function seedBlockingExport() {
+  await f.db.transaction(async tx => {
+    const owners = await tx.insert(s.enterprise).values(Array.from({ length: 210 }, (_, index) => {
+      const name = '受控阻塞企业' + index
+      return { name, nameNorm: name, usccNorm: normalizeUscc('SYNTHETIC-118-' + name), district: '鄞州区', city: '宁波市' }
+    })).returning({ id: s.enterprise.id, name: s.enterprise.name })
+    const records = await tx.insert(s.record).values(owners.map(owner => ({
+      enterpriseId: owner.id, source: 'jxj' as const, titleCode: 'specialized_sme', nameRaw: owner.name,
+    }))).returning({ id: s.record.id, enterpriseId: s.record.enterpriseId })
+    const ownerByRecord = new Map(records.map(record => [record.id, record.enterpriseId]))
+    const events = await tx.insert(s.recordEvent).values(records.map(record => ({
+      recordId: record.id, eventType: 'award' as const, year: y, batchSeq: 1,
+    }))).returning({ id: s.recordEvent.id, recordId: s.recordEvent.recordId })
+    const evidence = await tx.insert(s.recordEvidence).values(events.map(event => ({
+      recordEventId: event.id, sourceFile: 'jxj/announcement/synthetic-118.xlsx',
+      attachment: '专精特新中小企业名单', listNo: ownerByRecord.get(event.recordId)!,
+    }))).returning({ listNo: s.recordEvidence.listNo })
+    expect(owners).toHaveLength(210)
+    expect(new Set(evidence.map(row => row.listNo))).toEqual(new Set(owners.map(owner => owner.id)))
+  })
+}
+
 it('阻塞真实执行进程仍先返回202并共用队列取消', async () => {
-  for (let index=0; index<210; index++) await f.candidate('受控阻塞企业' + index)
+  await seedBlockingExport()
   const response = await f.submit('118-blocked'); expect(response.status).toBe(202)
   const activeId = (await f.json(response)).jobId, ids = [activeId]
   let pid: number|undefined

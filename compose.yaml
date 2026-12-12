@@ -14,13 +14,39 @@ services:
         source: postgres-data
         target: /var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "roster"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER:-postgres}\" -d roster"]
       interval: 5s
       timeout: 3s
       retries: 12
 
+  setup:
+    profiles: [install]
+    image: spztx-roster-db:${CONFIG_SHA:?Set CONFIG_SHA to the deployment configuration commit SHA}
+    build:
+      context: .
+      target: database-tools
+    env_file:
+      - ${ROSTER_ENV_FILE:-/dev/null}
+    environment:
+      PGHOST: postgres
+      PGDATABASE: roster
+      PGUSER: postgres
+
+  preflight:
+    image: &app-image spztx-roster:${CONFIG_SHA:?Set CONFIG_SHA to the deployment configuration commit SHA}
+    command: ["node", "preflight.cjs"]
+    env_file:
+      - ${ROSTER_ENV_FILE:-/dev/null}
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
   app:
-    image: spztx-roster:${CONFIG_SHA:?Set CONFIG_SHA to the deployment configuration commit SHA}
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
+    image: *app-image
     build:
       context: .
       dockerfile: Dockerfile

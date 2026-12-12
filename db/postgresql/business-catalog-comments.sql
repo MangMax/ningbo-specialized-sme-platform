@@ -177,38 +177,7 @@ COMMENT ON COLUMN business.file_physical_intent.recover_hash IS '恢复请求哈
 COMMENT ON COLUMN business.file_physical_intent.recover_receipt IS '恢复执行回执。';
 COMMENT ON COLUMN business.file_physical_intent.created_at IS '意图创建时间。';
 
-COMMENT ON TABLE business.lead_list_version IS '线索名单版本：按系列、来源、类型和获取日期识别的一期名单。';
-COMMENT ON COLUMN business.lead_list_version.id IS '版本 ID。';
-COMMENT ON COLUMN business.lead_list_version.series IS '所属系列。';
-COMMENT ON COLUMN business.lead_list_version.channel_code IS '来源渠道代码。';
-COMMENT ON COLUMN business.lead_list_version.list_type_code IS '名单类型代码。';
-COMMENT ON COLUMN business.lead_list_version.acquired_on IS '名单获取日期。';
-COMMENT ON TABLE business.lead_list_version_source IS '同一期名单分批收到的原件。';
-COMMENT ON COLUMN business.lead_list_version_source.id IS '原件登记 ID。';
-COMMENT ON COLUMN business.lead_list_version_source.version_id IS '所属版本 ID。';
-COMMENT ON COLUMN business.lead_list_version_source.source_label IS '区县或提交单位标识。';
-COMMENT ON COLUMN business.lead_list_version_source.acquired_on IS '该原件实收日期。';
-COMMENT ON COLUMN business.lead_list_version_source.request_hash IS '原件与原始行的规范化请求哈希。';
-COMMENT ON COLUMN business.lead_list_version_source.created_at IS '原件登记时间。';
-COMMENT ON COLUMN business.lead_list_version_source.file_id IS '名单原文件 ID。';
-COMMENT ON COLUMN business.lead_list_version_source.file_sha256 IS '原文件内容 SHA-256。';
-COMMENT ON COLUMN business.lead_list_version.request_hash IS '首批建版请求哈希。';
-COMMENT ON COLUMN business.lead_list_version.created_at IS '创建时间。';
-
-COMMENT ON TABLE business.lead_list_row IS '线索名单行：原文件中的企业行与核对关联。';
-COMMENT ON COLUMN business.lead_list_row.id IS '行 ID。';
-COMMENT ON COLUMN business.lead_list_row.version_id IS '所属线索名单版本 ID。';
-COMMENT ON COLUMN business.lead_list_row.source_id IS '行所属原件登记 ID。';
-COMMENT ON COLUMN business.lead_list_row.row_number IS '原文件中的行号，与原件登记 ID 共同唯一。';
-COMMENT ON COLUMN business.lead_list_row.name IS '名单中的企业名称原文。';
-COMMENT ON COLUMN business.lead_list_row.uscc IS '名单中的统一社会信用代码原文。';
-COMMENT ON COLUMN business.lead_list_row.district IS '名单中的区县原文。';
-COMMENT ON COLUMN business.lead_list_row.note IS '备注。';
-COMMENT ON COLUMN business.lead_list_row.enterprise_id IS '核对后关联的企业基础库 ID。';
-COMMENT ON COLUMN business.lead_list_row.review_hash IS '核对请求哈希；与企业 ID 同时为空或同时存在。';
-COMMENT ON COLUMN business.lead_list_row.review_actor IS '核对操作人。';
-COMMENT ON COLUMN business.lead_list_row.review_basis IS '核对依据。';
-COMMENT ON COLUMN business.lead_list_row.reviewed_at IS '核对时间。';
+\ir lead-list-comments.sql
 
 COMMENT ON TABLE business.ocr_result IS 'OCR 页结果：识别原文与校对后正文。';
 COMMENT ON COLUMN business.ocr_result.id IS '结果 ID。';
@@ -222,11 +191,6 @@ COMMENT ON COLUMN business.ocr_result.engine IS '识别引擎名称，默认 pad
 COMMENT ON COLUMN business.ocr_result.model IS '识别模型标识。';
 COMMENT ON COLUMN business.ocr_result.channel IS '采集或校对通道。';
 COMMENT ON COLUMN business.ocr_result.created_at IS '写入时间。';
-
-COMMENT ON TABLE business.lead_list_export IS '线索名单导出：任务产物与内容。';
-COMMENT ON COLUMN business.lead_list_export.job_id IS '导出任务 ID，任务删除时级联删除。';
-COMMENT ON COLUMN business.lead_list_export.version_id IS '导出的线索名单版本 ID。';
-COMMENT ON COLUMN business.lead_list_export.content IS '导出文件内容。';
 
 COMMENT ON TABLE business.job IS '后台任务外壳：排队、领取、取消与结果摘要。';
 COMMENT ON COLUMN business.job.id IS '任务 ID。';
@@ -738,4 +702,20 @@ SELECT to_regclass('business.enterprise_indicator_value') IS NOT NULL AS has_ind
 SELECT to_regclass('business.auth_user') IS NOT NULL AS has_auth_tables \gset
 \if :has_auth_tables
 \ir auth-catalog-comments.sql
+\endif
+
+SELECT to_regclass('business.enterprise_visit') IS NOT NULL AS has_enterprise_history \gset
+\if :has_enterprise_history
+\ir enterprise-history-comments.sql
+\endif
+
+SELECT to_regclass('business.cultivation_application') IS NOT NULL AS has_cultivation \gset
+\if :has_cultivation
+\ir cultivation-comments.sql
+\endif
+
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+  WHERE table_schema = 'business' AND table_name = 'enterprise_indicator_value' AND column_name = 'source_uscc') AS has_indicator_source \gset
+\if :has_indicator_source
+\ir indicator-source-comments.sql
 \endif

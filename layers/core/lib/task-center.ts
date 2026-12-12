@@ -1,4 +1,5 @@
 import type { JobState } from './job'
+export const taskBrowserHeaders = { 'x-task-center-browser': '1' }
 export const TASK_STATES: Record<JobState, string> = { queued: '排队中', running: '运行中', done: '已完成', failed: '失败', cancelled: '已取消' }
 export interface TaskSummaryItem {}
 interface TaskSummaryBase {
@@ -21,4 +22,5 @@ export type TaskSummaryProjection = Partial<ProjectableTaskFields & TaskSummaryE
   [Key in Exclude<keyof TaskSummaryBase, keyof ProjectableTaskFields>]?: never
 }
 
-export interface TaskList { rows: TaskSummary[]; total: number; page: number; pageSize: number; counts: { all: number } & Record<string, number>; exportReady: boolean; authorized: boolean }
+export interface TaskListExtensions {}
+export interface TaskList extends TaskListExtensions { rows: TaskSummary[]; total: number; page: number; pageSize: number; counts: { all: number } & Record<string, number>; authorized: boolean }

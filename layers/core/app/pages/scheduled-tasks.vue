@@ -19,6 +19,7 @@ interface Schedule {
   lastRun: {
     id: string
     status: string
+    reopened: boolean
     createdAt: number
     finishedAt: number | null
   } | null
@@ -130,6 +131,7 @@ function formatTime(value: number) {
                   <Badge :variant="runStates.get(task.lastRun.status)?.variant ?? 'quiet'">
                     {{ runStates.get(task.lastRun.status)?.label ?? task.lastRun.status }}
                   </Badge>
+                  <Badge v-if="task.lastRun.reopened" variant="info">人工重试</Badge>
                   <time :datetime="new Date(task.lastRun.finishedAt ?? task.lastRun.createdAt).toISOString()">
                     {{ formatTime(task.lastRun.finishedAt ?? task.lastRun.createdAt) }}
                   </time>

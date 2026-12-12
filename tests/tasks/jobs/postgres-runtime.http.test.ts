@@ -4,17 +4,18 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as h3 from 'h3'
-import pg from 'pg'
+import type pg from 'pg'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { registerJob } from '../../../layers/core/server/utils/job-spec-registry'
 import { closePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { signInFixtureAdmin } from '../../support/admin-auth'
 import { fixtureRestAuth } from '../../support/fixture-rest-auth'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 const bin = process.env.TEST_POSTGRES_JOBS_BIN || process.env.ROSTER_TEST_POSTGRES_BIN
 let dir: string, base: string, server: ReturnType<typeof createServer>, pool: pg.Pool
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let session: Awaited<ReturnType<typeof signInFixtureAdmin>>
 const token = 'fixture-job-api-secret'
@@ -47,7 +48,8 @@ beforeAll(async () => {
   if (!bin) return
   dir = mkdtempSync(join(tmpdir(), 'pg-job-'))
   postgres = await postgresRuntimeFixture({ dir, bin })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   await pool.query('INSERT INTO business.service_credential (key,value,updated_at) VALUES ($1,$2,$3)',
     ['core.ocrToken', 'fixture-saved-ocr-secret', '2026-11-20T00:00:00Z'])
   for (const { id, params } of historicalExports) {
@@ -100,7 +102,7 @@ afterAll(async () => {
     await (await import("../../../layers/core/server/utils/postgres-jobs")).stopJobs()
     await (await import('../../../layers/core/lib/logging')).closeApplicationLogging()
     await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
-    await pool?.end()
+    await fixturePool?.close()
   } finally {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()

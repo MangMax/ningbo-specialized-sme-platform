@@ -2,7 +2,7 @@ import { defineMiddleware, HTTPError } from 'nitro/h3'
 import type { ResolveUploadPlacement } from '../../lib/core/file-categories'
 import { resolveAuthTrustedOrigins } from '../utils/auth-contract'
 import { requireRestAdminPrincipal } from '../utils/auth-principal'
-import { requirePostgresFileWrite } from '../utils/file-store-postgres'
+import { linkUnregisteredUpload, requirePostgresFileWrite } from '../utils/file-store-postgres'
 import { appLog, requestLogContext, setRequestLogMetadata, type TusLogContext } from '../../lib/logging'
 import { httpLogModule } from '../../lib/logging/module'
 import { postgresFileCategoryRules } from '../utils/file-category-runtime'
@@ -74,7 +74,7 @@ export default defineMiddleware(async (event) => {
       catch (error) { throw new HTTPError({ status: 503, message: (error as Error).message }) }
     }
     const { result: response } = await withTusObservation(() =>
-      getTus(postgresUploadPlacement).handleWeb(event.req), observation,
+      getTus(postgresUploadPlacement, linkUnregisteredUpload).handleWeb(event.req), observation,
     )
     const status = response.status
     // A client disconnect may surface as `Connection: close`; it is an observed

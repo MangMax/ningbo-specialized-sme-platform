@@ -1,7 +1,8 @@
+import { verifyRequiredFiles } from './verify-test-report.mjs'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { inventory, matrices, loggingBusiness, postgresTestFiles } from './business-test-groups.mjs'
-import { selectUpgrade } from './select-upgrade-tests.mjs'
+import { inventory, matrices, loggingBusiness, watcherGroup } from './business-test-groups.mjs'
+import { ordinaryDocumentation, selectUpgrade } from './select-upgrade-tests.mjs'
 
 // These are terminal HTTP surfaces. Shared implementation changes deliberately
 // select all consumers; directory ownership is not a dependency graph.
@@ -11,6 +12,7 @@ const routes = [
 
 export function selectBusinessTests(paths, event = 'pull_request') {
   const rows = inventory()
+  verifyRequiredFiles(new Set(rows.map(row => row.file)))
   const businesses = new Set()
   const reasons = []
   let full = event !== 'pull_request'
@@ -19,7 +21,7 @@ export function selectBusinessTests(paths, event = 'pull_request') {
     if (test) {
       businesses.add(test.business)
       reasons.push(`${path}: 测试所属业务`)
-    } else if (/^(docs\/(?!adr\/)|README[^/]*$)/.test(path)) {
+    } else if (ordinaryDocumentation(path)) {
       reasons.push(`${path}: 文档，无业务测试`)
     } else {
       const route = existsSync(path) && routes.find(([pattern]) => pattern.test(path))
@@ -44,16 +46,18 @@ export function selectBusinessTests(paths, event = 'pull_request') {
     }
   }
   const upgrade = full || selectUpgrade(paths)
-  const all = matrices(upgrade)
+  const all = matrices(upgrade, rows, full)
+  const selectedGroup = group => full || businesses.has(group.business)
   const selected = {
-    native: all.native.filter(group => full || (group.postgres
-      ? paths.some(path => postgresTestFiles.includes(path))
-      : businesses.has(group.business))),
-    app: all.app.filter(group => full || businesses.has(group.business)),
+    native: all.native.filter(selectedGroup),
+    app: all.app.filter(selectedGroup),
   }
-  const watcher = full || paths.includes('tests/runtime/development/nuxt-runtime-watch.http.app.test.ts')
-  if (watcher) selected.app.push({ group: '深度测试 · 运行环境 · 开发服务热更新', project: 'watcher' })
-  return { ...selected, full, upgrade, watcher, reasons,
+  const watcher = full || rows.some(row => row.project === 'deep' && paths.includes(row.file))
+  if (watcher) selected.app.push(watcherGroup)
+  const deployment = event !== 'pull_request' || paths.some(path =>
+    /^(?:Dockerfile|\.dockerignore|compose\.ya?ml|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|nuxt\.config\.ts|\.env\.example)$/.test(path)
+    || /^(?:\.github\/|db\/|upgrade\/|scripts\/|tests\/support\/compose-smoke|lib\/installed-manifests|layers\/[^/]+\/(?:.*\/)?(?:manifest|public|[^/]*table[s]?|auth-[^/]+)\.ts|layers\/core\/lib\/logging\/)/.test(path))
+  return { ...selected, full, upgrade, watcher, deployment, reasons,
     skipped: [...all.native, ...all.app].filter(group => !selected[group.project].includes(group)).map(group => group.group) }
 }
 
@@ -61,8 +65,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const result = selectBusinessTests(readFileSync(process.argv[2], 'utf8').split('\n').filter(Boolean), process.env.EVENT)
   console.log(JSON.stringify(result, null, 2))
   if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, 'deployment=' + result.deployment + '\n')
     for (const lane of ['native', 'app']) {
-      appendFileSync(process.env.GITHUB_OUTPUT, `${lane}=${JSON.stringify({ include: result[lane] })}\n${lane}_count=${result[lane].length}\n`)
+      appendFileSync(process.env.GITHUB_OUTPUT, `${lane}=${JSON.stringify({ include: result[lane].map(({ group }) => ({ group })) })}\n${lane}_count=${result[lane].length}\n`)
     }
   }
   if (process.env.GITHUB_STEP_SUMMARY) {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { periodContains, type PlatformQualificationFact } from './platform-qualification'
+import { periodContains, platformConclusionAt, qualificationSourceOrder, type PlatformQualificationFact } from './platform-qualification'
 import { adjudicateQualificationCycles as adjudicate407Cycles } from './qualification-cycles-407'
 import type { evaluateEnterpriseFactEffects } from './enterprise-fact-effects'
 import { formalValiditySchema } from './formal-validity'
@@ -14,7 +14,7 @@ import type { z } from 'zod'
 import type { OfficialPublishedFact, OfficialPublishedScope } from './official-published-presentation'
 import { normalizeName, normalizeUscc } from '../domain'
 import { computeTitleLifecycle, type LifecycleEvent } from './lifecycle'
-import { adjudicateQualificationCycles, awardTime, originTime, factTime, qualificationEventAppliesAt } from './qualification-cycles'
+import { adjudicateQualificationCycles, awardTime, originTime, factTime, qualificationEventAppliesAt, qualificationTime } from './qualification-cycles'
 import { CURRENT_TITLES, type CurrentTitle } from './current-titles'
 
 export { CURRENT_TITLES }
@@ -23,7 +23,7 @@ export type { CurrentTitle }
 export const CURRENT_RULE_VERSION = 'current-roster-116-v14'
 export const LEGACY_CURRENT_RULE_VERSION = 'current-roster-116-v8'
 export const LEGACY_QUALIFICATION_ASSESSMENT_VERSION = 'enterprise-qualification-407-v1'
-export function qualificationDay(time: number) { return new Date(time + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) }
+export function qualificationDay(time: number) { return qualificationTime(time).slice(0, 10) }
 export type CurrentGroup = 'eligible' | 'pending' | 'excluded'
 export const PREVIOUS_QUALIFICATION_ASSESSMENT_VERSION = 'enterprise-qualification-407-v2'
 export const INDEPENDENT_QUALIFICATION_ASSESSMENT_VERSION = 'enterprise-qualification-478-v3'
@@ -223,9 +223,16 @@ export function evaluateCandidate(
     }
   }
   const publicationEvents = events.filter(e => e.source === 'jxj' && ['award','review'].includes(e.eventType))
-  const formal = publicationEvents.filter(e => evidence.some(v => v.eventId === e.id))
-  const lifecycle = computeTitleLifecycle(formal)
-  const row: CurrentRow = { enterpriseId, name: enterprise.name, uscc: enterprise.uscc_norm, district: enterprise.district, publishedNames: [...new Set(formal.map(e => e.nameRaw).filter((n): n is string => !!n))], aliases: [], firstYear: lifecycle.firstRecognitionYear, basis: formal.map(e => `event:${e.id}@${e.revision} ${e.eventType} ${e.year ?? ''}/${e.batchSeq ?? ''} 结论年:${e.decidedYear ?? ''}`).join('\n'), reviews: formal.filter(e => e.eventType === 'review').map(e => `${e.year ?? '?'}年原认定批次；结论年${e.decidedYear ?? '?'}；${e.reviewOutcome ?? '未知'}`).join('\n'), publication: formal.length ? '已见本称号宁波公布记录' : '尚未完成公布匹配核实', notes: [], references: evidence.map(v => `evidence:${v.id} ${v.sourceFile} ${v.attachment ?? ''} 序号:${v.listNo ?? ''}`), group: 'pending' }
+  const at = qualificationTime(executionTime)
+  const day = at.slice(0, 10)
+  // Retain the full source history for evidence, versioning and linked continuation clauses.
+  const future = new Set(currentRules ? publicationEvents.filter(e => !qualificationEventAppliesAt(e, year, day)).map(e => e.id) : [])
+  const visiblePublications = publicationEvents.filter(e => !future.has(e.id))
+  const currentEvents = events.filter(e => !future.has(e.id))
+  const currentEvidence = evidence.filter(v => !future.has(v.eventId))
+  const formal = visiblePublications.filter(e => evidence.some(v => v.eventId === e.id))
+  const lifecycle = computeTitleLifecycle(visiblePublications)
+  const row: CurrentRow = { enterpriseId, name: enterprise.name, uscc: enterprise.uscc_norm, district: enterprise.district, publishedNames: [...new Set(formal.map(e => e.nameRaw).filter((n): n is string => !!n))], aliases: [], firstYear: lifecycle.firstRecognitionYear, basis: formal.map(e => `event:${e.id}@${e.revision} ${e.eventType} ${e.year ?? ''}/${e.batchSeq ?? ''} 结论年:${e.decidedYear ?? ''}`).join('\n'), reviews: formal.filter(e => e.eventType === 'review').map(e => `${e.year ?? '?'}年原认定批次；结论年${e.decidedYear ?? '?'}；${e.reviewOutcome ?? '未知'}`).join('\n'), publication: formal.length ? '已见本称号宁波公布记录' : '尚未完成公布匹配核实', notes: [], references: currentEvidence.map(v => `evidence:${v.id} ${v.sourceFile} ${v.attachment ?? ''} 序号:${v.listNo ?? ''}`), group: 'pending' }
   const dispositionInputs = currentRules && title === 'little_giant'
     ? source.readDispositions() : []
   const disposedAwards = new Set<number>()
@@ -239,8 +246,8 @@ export function evaluateCandidate(
       (f.kind !== 'formal_failure' || events.some(e => e.id === f.formalEvent?.eventId && e.revision === f.formalEvent.revision &&
         e.eventType === 'review' && e.reviewOutcome === 'failed' && e.formalValidity?.originAwardEventId === cycle.id))
     const applies = d.status === 'confirmed' && d.kind !== 'formal_failure' && sourceCurrent &&
-      f.effective.precision === 'day' && !!f.effectiveBasis?.trim() && f.effective.value! <= qualificationDay(executionTime) &&
-      events.some(e => e.id === cycle!.id && (factTime(e) != null && factTime(e)! <= year))
+      f.effective.precision === 'day' && !!f.effectiveBasis?.trim() && f.effective.value! <= day &&
+      visiblePublications.some(e => e.id === cycle!.id && (factTime(e) != null && factTime(e)! <= year))
     if (applies) disposedAwards.add(cycle!.id)
     const statement = `disposition:${d.id}@${d.revision} ${d.kind} 原周期event:${f.cycle?.eventId ?? '?'}；${f.source.reference}；${f.source.statement}；生效:${f.effective.value ?? '?'}；${f.effectiveBasis ?? '生效依据未知'}；${applies ? '适用该原周期' : '不据此排除或延长资格'}`
     workbookDispositions.push({kind:d.kind,source:f.source.reference,statement:f.source.statement,cycleYear:cycle?.year ?? null,cycleBatch:cycle?.batchSeq ?? null,effective:f.effective.precision === 'day' ? f.effective.value : null,effectiveBasis:f.effectiveBasis,status:d.status,sourceCurrent})
@@ -250,11 +257,9 @@ export function evaluateCandidate(
   // Formal failures remain owned by their original events. Apply only an
   // evidenced same-title cycle; a later pass is not a new award.
   if (currentRules && title === 'little_giant') {
-    const day = qualificationDay(executionTime)
-    const applicableAwards = formal.filter(e => e.eventType === 'award' && qualificationEventAppliesAt(e, year, day))
+    const applicableAwards = formal.filter(e => e.eventType === 'award')
     for (const failure of formal) {
-      if (failure.eventType !== 'review' || failure.reviewOutcome !== 'failed' || failure.decidedYear == null ||
-          !qualificationEventAppliesAt(failure, year, day)) continue
+      if (failure.eventType !== 'review' || failure.reviewOutcome !== 'failed' || failure.decidedYear == null) continue
       for (const award of applicableAwards) if (
         failure.formalValidity?.originAwardEventId === award.id ||
         !failure.formalValidity?.originAwardEventId && failure.year != null && failure.batchSeq != null && failure.year === award.year && failure.batchSeq === award.batchSeq &&
@@ -264,8 +269,8 @@ export function evaluateCandidate(
     }
   }
   const qualification: ReturnType<typeof adjudicateQualificationCycles> = effectiveMode
-    ? adjudicateQualificationCycles(publicationEvents.map(e => ({...e, validityInvalid:false})), year, qualificationDay(executionTime), true, disposedAwards, currentRules && title === 'little_giant', new Set(formal.map(e => e.id)), currentRules && title !== 'little_giant', currentRules && title === 'little_giant')
-    : adjudicate407Cycles(formal, year, legacy ? undefined : qualificationDay(executionTime))
+    ? adjudicateQualificationCycles(publicationEvents.map(e => ({...e, validityInvalid:false})), year, day, true, disposedAwards, currentRules && title === 'little_giant', new Set(formal.map(e => e.id)), currentRules && title !== 'little_giant', currentRules && title === 'little_giant')
+    : adjudicate407Cycles(formal, year, legacy ? undefined : day)
   let qualificationSource: 'formal' | 'migration' = 'formal'
   let migrationAwardYears: number[] = []
   row.group = qualification.group
@@ -393,10 +398,8 @@ export function evaluateCandidate(
   if (terminations.length) { row.group='excluded'; row.notes.push('已确认注销/主体终止；独立迁入不构成主体状态更正') }
   if (subjectGap) { row.group='pending'; row.notes.push('相关主体事实适用性未确认，不能确认为当前有效主体') }
   if (identityGap || qualificationGap) { row.group='pending'; row.notes.push('身份或本称号解释存在未决缺口，当前资格待确认') }
-  const incomplete = events.filter(e => e.source === 'jxj' && ['award','review'].includes(e.eventType) && !formal.some(f => f.id === e.id))
-  const allHistory=computeTitleLifecycle(events.filter(e => e.source === 'jxj'))
-  const first=events.find(e => e.id === allHistory.firstRecognitionEventId)
-  if (allHistory.undatedAwardIds.length || first && incomplete.some(e => e.id === first.id)) {
+  const incomplete = visiblePublications.filter(e => !formal.some(f => f.id === e.id))
+  if (lifecycle.undatedAwardIds.length || incomplete.some(e => e.id === lifecycle.firstRecognitionEventId)) {
     row.firstYear=null; row.notes.push('首次认定补充依据不完整，年份留空；不据此丢弃已确认当前资格')
   }
   row.references.push(...incomplete.map(e => 'event:' + e.id + ' 正式出处待补'))
@@ -417,47 +420,37 @@ export function evaluateCandidate(
   const exclusions = effectiveMode ? factEffects(true) : independent
   const effectiveFormal = qualification
   const platformFacts = currentRules ? (source.readPlatformFacts()).filter(f => f.enterpriseId === enterpriseId && f.title === title) : []
-  const at = new Date(executionTime + 8 * 60 * 60 * 1000).toISOString().slice(0, 19)
-  const day = at.slice(0, 10)
-  // Business time is independent of capture time. Future business facts do not
-  // grant or revoke a current period; unknown submission time is never a grant year.
-  const visible = platformFacts.filter(f => !(f.businessTime.value && f.businessTime.value > at) && !(f.businessYear != null && f.businessYear > year))
-  const sourceOrder = ['recognized_list', 'business_list', 'apply_list'] as const
-  // Published facts govern this title, including an expired or failed result.
-  // Platform qualification is a fallback only while no publication applies.
-  const hasApplicablePublication = publicationEvents.some(event => qualificationEventAppliesAt(event, year, day))
   let platformSource: PlatformQualificationFact | undefined
-  if (!hasApplicablePublication) for (const source of sourceOrder) {
-    const facts = visible.filter(f => f.source === source)
-    const selected = facts.filter(f => {
-      const futureInvalidation = !!f.invalidatedAt.value && f.invalidatedAt.value > at
-      if (f.conclusion !== 'passed' && !(f.conclusion === 'invalid' && futureInvalidation)) return false
-      if (f.invalidatedAt.value && !futureInvalidation) return false
-      const city = f.location.city
-      if (city ? !/^宁波(?:市)?$/.test(city) : enterprise.city && !/^宁波(?:市)?$/.test(enterprise.city)) return false
-      const explicit = periodContains(f.period.from, f.period.until, at)
-      const startYear = f.period.from.value ? Number(f.period.from.value.slice(0, 4)) : f.businessYear
-      if (explicit === false || explicit == null && (f.period.from.raw != null || f.period.until.raw != null)) return false
-      if (explicit == null && (f.matter === 'update' || startYear == null || startYear > year || title !== 'little_giant' && year >= startYear + 3)) return false
-      const independentGrantAfter = (boundary: string) => visible.some(grant => {
-          if (!['recognition','apply'].includes(grant.matter) || grant.conclusion !== 'passed') return false
-          if (grant.invalidatedAt.value && grant.invalidatedAt.value <= at) return false
-          if (grant.location.city ? !/^宁波(?:市)?$/.test(grant.location.city) : enterprise.city && !/^宁波(?:市)?$/.test(enterprise.city)) return false
-          const grantStart = grant.period.from.value ?? (grant.businessYear == null ? null : `${grant.businessYear}-01-01`)
-          return grantStart != null && grantStart > boundary && startYear != null && Number(grantStart.slice(0, 4)) <= startYear
+  if (!visiblePublications.length) {
+    const invalidations = platformFacts.filter(f => platformConclusionAt(f, at) === 'invalid')
+    const passed = platformFacts.filter(f => {
+      const city = f.location.city || enterprise.city
+      return platformConclusionAt(f, at) === 'passed' && (!city || /^宁波(?:市)?$/.test(city))
+    })
+    const grantStart = (grant: PlatformQualificationFact) => grant.period.from.value ?? (grant.businessYear == null ? null : `${grant.businessYear}-01-01`)
+    const independentGrants = passed.filter(f => f.matter === 'recognition' || f.matter === 'apply')
+    for (const source of qualificationSourceOrder) {
+      const selected = passed.filter(f => {
+        if (f.source !== source) return false
+        const explicit = periodContains(f.period.from, f.period.until, at)
+        if (explicit === false || explicit == null && (f.period.from.raw != null || f.period.until.raw != null)) return false
+        if (explicit == null && (f.matter !== 'apply' && f.matter !== 'review' || f.businessYear == null ||
+            title !== 'little_giant' && year >= f.businessYear + 3)) return false
+        const start = grantStart(f)
+        // A review can renew a later independent cycle, but cannot create it.
+        return invalidations.every(negative => {
+          if (qualificationSourceOrder.indexOf(negative.source) > qualificationSourceOrder.indexOf(source)) return true
+          const boundary = negative.invalidatedAt.value ?? negative.period.until.value
+          if (!boundary || !start) return false
+          if (f.matter !== 'review') return independentGrants.includes(f) && start > boundary
+          return independentGrants.some(grant => {
+            const origin = grantStart(grant)
+            return origin != null && origin > boundary && origin.slice(0, 4) <= start.slice(0, 4)
+          })
         })
-      // An explicit negative from a higher-priority current source cannot be
-      // bypassed by an older lower-priority pass. A later independent grant can.
-      if (visible.some(n => {
-        if (sourceOrder.indexOf(n.source) > sourceOrder.indexOf(f.source) || n.conclusion !== 'invalid' || n.invalidatedAt.value && n.invalidatedAt.value > at) return false
-        const boundary = n.invalidatedAt.value ?? n.period.until.value
-        if (f.matter === 'review' && boundary) return !independentGrantAfter(boundary)
-        const grantStart = f.period.from.value ?? (f.businessYear == null ? null : `${f.businessYear}-01-01`)
-        return !['recognition','apply'].includes(f.matter) || !grantStart || !boundary || grantStart <= boundary
-      })) return false
-      return true
-    }).sort((a,b) => (b.period.from.value ?? String(b.businessYear ?? '')).localeCompare(a.period.from.value ?? String(a.businessYear ?? '')) || b.recordId-a.recordId)[0]
-    if (selected) { platformSource = selected; break }
+      }).sort((a,b) => (b.period.from.value ?? String(b.businessYear ?? '')).localeCompare(a.period.from.value ?? String(a.businessYear ?? '')) || b.recordId-a.recordId)[0]
+      if (selected) { platformSource = selected; break }
+    }
   }
   if (platformSource) {
     row.basis = [row.basis, `${platformSource.source} record:${platformSource.recordId} version:${platformSource.versionId} observation:${platformSource.observationId}`].filter(Boolean).join('\n')
@@ -467,7 +460,7 @@ export function evaluateCandidate(
   let effectiveStatus = exclusions?.terminated ? 'terminated' as const
     : exclusions?.region === 'outside_ningbo' ? 'moved_out' as const
     : effectiveFormal.group === 'eligible' || platformSource || current.length > 0 ? 'effective' as const
-    : events.some(e => e.source === 'jxj' && e.eventType === 'award') ? 'expired' as const : 'unrecognized' as const
+    : visiblePublications.some(e => e.eventType === 'award') ? 'expired' as const : 'unrecognized' as const
   // Frozen v4 keeps its historical gate. Current inheritance flows only downward;
   // each title keeps its own formal history and prefers its own effective period.
   const frozenInheritance = assessmentOptions?.assessmentVersion === FROZEN_HIGHEST_HONOR_ASSESSMENT_VERSION
@@ -478,7 +471,7 @@ export function evaluateCandidate(
     const time = factTime(event)
     const published = event.formalValidity?.publishedOn
     return (time != null ? time <= year : historyTimeKnown(event)) &&
-      (!published || published <= qualificationDay(executionTime))
+      (!published || published <= day)
   })
   if (frozenInheritance && title !== 'little_giant' && formal.some(event => !historyTimeKnown(event))) row.notes.push('本称号正式历史发生时点未知，不能用作小巨人规则前提')
   const localRuleBasis: string[] = []
@@ -514,7 +507,7 @@ export function evaluateCandidate(
   const legacyGroup = row.group
   if (effectiveMode) {
     row.notes = row.notes.map(note => '历史诊断（不参与有效判定）：' + note)
-    if (events.some(e => e.validityInvalid)) row.notes.push('正式有效期资料来源缺失或版本/周期引用需核实，仅备注；保留已录入业务期间')
+    if (currentEvents.some(e => e.validityInvalid)) row.notes.push('正式有效期资料来源缺失或版本/周期引用需核实，仅备注；保留已录入业务期间')
     if (exclusions?.pending) row.notes.push('排除事实证据或生效时间不完整，仅备注，不改变正式资格')
     officialGroup = effectiveFormal.group === 'eligible' ? 'eligible' : 'excluded'
     row.group = effectiveStatus === 'effective' ? 'eligible' : 'excluded'
@@ -554,8 +547,8 @@ export function evaluateCandidate(
     row.matchedMaintenance = row.qualificationWitnesses.flatMap(witness => witness.matchedMaintenance ? [witness.matchedMaintenance] : []).filter((fact,index,all) => all.findIndex(other => other.year === fact.year && other.batch === fact.batch) === index).sort((a,b) => a.year-b.year || (a.batch ?? 0)-(b.batch ?? 0))
   }
   Object.defineProperty(row,'workbookFacts',{value:{
-    events:events.map(({id,eventType,year,batchSeq,decidedYear,reviewOutcome,source}) => ({id,eventType,year,batchSeq,decidedYear,reviewOutcome,source})),
-    evidence:evidence.map(({id,eventId,sourceFile,attachment,listNo,page}) => ({id,eventId,sourceFile,attachment,listNo,page})),
+    events:currentEvents.map(({id,eventType,year,batchSeq,decidedYear,reviewOutcome,source}) => ({id,eventType,year,batchSeq,decidedYear,reviewOutcome,source})),
+    evidence:currentEvidence.map(({id,eventId,sourceFile,attachment,listNo,page}) => ({id,eventId,sourceFile,attachment,listNo,page})),
     ...(platformSource ? {qualificationSource:platformSource} : {}),
     migration:workbookMigration,
     ...(currentRules ? { dispositions:workbookDispositions } : {}),
@@ -619,7 +612,7 @@ export function evaluateCandidate(
     // A proven termination remains an exclusion even if another independent
     // dimension is unresolved. The old projection is retained explicitly below.
     const formalEvidence = events.filter(e => e.source === 'jxj').map(e => ({eventId:e.id,revision:e.revision,eventType:e.eventType,year:e.year,batchSeq:e.batchSeq,decidedYear:e.decidedYear,reviewOutcome:e.reviewOutcome,...(!legacy && (e.formalValidity || e.validityInvalid) ? {formalValidity:e.formalValidity ?? null,validityInvalid:e.validityInvalid ?? false} : {}),evidenceIds:evidence.filter(v => v.eventId === e.id).map(v => v.id)}))
-    const formalBasis = events.filter(e => e.source === 'jxj').map(e => `event:${e.id}@${e.revision}`).join('\n')
+    const formalBasis = currentEvents.filter(e => e.source === 'jxj').map(e => `event:${e.id}@${e.revision}`).join('\n')
     const platformPresentation: string[] = []
     if (platformSource) {
       const sourceLabel = { recognized_list:'认定目录', business_list:'关联办理', apply_list:'申报记录' }[platformSource.source]

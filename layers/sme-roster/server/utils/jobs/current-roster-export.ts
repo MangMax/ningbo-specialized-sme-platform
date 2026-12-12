@@ -1,4 +1,5 @@
 import type { JobSpec, PostgresJobSpec } from '../../../../core/server/public'
+import { rosterPostgresTaskListOptions } from '../task-center-route'
 import { getJob } from '../../../../core/server/utils/job-store-postgres'
 import { readPostgresExportSummaries } from './export-summary-postgres'
 import { mkdir, rm, rename, stat, open } from 'node:fs/promises'
@@ -119,10 +120,8 @@ function validateRegeneration(titleCode: unknown, prior: JobRow | null | undefin
 }
 
 const postgresExport: PostgresJobSpec = {
+  submissionBlock: () => postgresExportDirectory() ? null : { statusCode: 503, message: '需要配置 NUXT_ROSTER_EXPORT_DIR' },
   async validateSubmission(tx, params) {
-    if (!postgresExportDirectory()) {
-      throw Object.assign(new Error('需要配置 NUXT_ROSTER_EXPORT_DIR'), { statusCode: 503 })
-    }
     if (params.regenerateOf) validateRegeneration(params.titleCode, (await getJob(tx, String(params.regenerateOf)))?.row)
   },
   allowBrowserCancel: true,
@@ -143,6 +142,10 @@ const postgresExport: PostgresJobSpec = {
 }
 
 export const currentRosterExportSpec: JobSpec = {
+  taskList: {
+    parameter: { name: 'titleCode', description: '仅查看指定称号的名录导出。' },
+    options: rosterPostgresTaskListOptions,
+  },
   openAPIParams: {
     order: 10,
     description: 'current-roster-export 使用 { titleCode: little_giant|specialized_sme|innovative_sme, clientRequestId: string, regenerateOf?: jobId }；运行/排队最多9个，独立进程生成，产物保留7天。',

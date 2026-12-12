@@ -4,17 +4,19 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { newJobId } from '../../../layers/core/lib/job'
 import ExcelJS from 'exceljs'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
-import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'task-export-121-'))
 const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-121' }
 const exportDir = join(dir, 'exports')
+const pullKinds = ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pool: pg.Pool
 let baseUrl: string, stop: () => Promise<void>
@@ -55,7 +57,7 @@ async function waitForBlockedSnapshot(id: string) {
   `)).rows[0].waiting, { timeout: 15_000 }).toBe(true)
   expect((await read('/api/task-center/' + id)).state).toBe('running')
 }
-async function startService(_apiToken: string | null = 'synthetic-121') {
+async function startService(sourceSocket?: string) {
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
   const env: NodeJS.ProcessEnv = {
@@ -67,6 +69,9 @@ async function startService(_apiToken: string | null = 'synthetic-121') {
     NUXT_BUILD_DIR: join(dir, 'build'),
     NUXT_ROSTER_EXPORT_DIR: exportDir,
     NUXT_DB_READONLY: '0',
+    LEGACY_ENTERPRISE_MYSQL_USER: sourceSocket ? 'fixture' : '',
+    LEGACY_ENTERPRISE_MYSQL_SOCKET: sourceSocket ?? '',
+    LEGACY_ENTERPRISE_MYSQL_PASSWORD: '',
     NUXT_FILES_DIR: join(dir, 'files'),
     NUXT_INCOMING_DIR: join(dir, 'incoming'),
   }
@@ -77,7 +82,8 @@ async function startService(_apiToken: string | null = 'synthetic-121') {
 }
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   await registerFixtureAdmin(pool, 'synthetic-121')
   const { rows: [enterprise] } = await pool.query(
     "INSERT INTO business.enterprise (name, name_norm, uscc_norm, city) VALUES ('合成现名', '合成现名', '001234567890123456', '宁波市') RETURNING id",
@@ -98,7 +104,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try { await stop?.() }
   finally {
-    await pool?.end()
+    await fixturePool?.close()
     postgres?.close()
     rmSync(dir, { recursive: true, force: true })
   }
@@ -114,13 +120,17 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   expect(parameters).toEqual(expect.arrayContaining([
     expect.objectContaining({ name: 'tab', in: 'query', schema: { type: 'string', default: 'all' } }),
     expect.objectContaining({ name: 'group', in: 'query', schema: { type: 'string' } }),
+    expect.objectContaining({ name: 'titleCode', in: 'query', schema: { type: 'string' } }),
   ]))
-  expect(contract.paths['/api/jobs/kinds'].get.responses['200']).toBeDefined()
+  const discovery = contract.paths['/api/jobs/kinds'].get.responses['200'].content['application/json'].schema
+  expect(discovery.properties.kinds.items.properties).toMatchObject({
+    canSubmit: { type: 'boolean' }, submissionReason: { type: 'string', nullable: true },
+  })
   expect((await request('/api/jobs/kinds')).status).toBe(401)
   const { kinds } = await read('/api/jobs/kinds')
   expect(kinds.map((entry: { kind: string }) => entry.kind)).toEqual([
-    'current-roster-export', 'difference-snapshot',
-    'lead-lists-version-export', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
+    'cultivation-pull', 'current-roster-export', 'difference-snapshot',
+    'enterprise-history-pull', 'lead-lists-version-export', 'legacy-enterprise-pull', 'legacy-indicator-pull', 'ocr', 'platform-query-batch', 'render-pages', 'roster_export_cleanup',
   ])
   const retiredKinds = ['event-archive-candidates', 'event-annual-correspondence', 'reconcile', 'roster_task_history_cleanup']
   const { items } = await read('/api/scheduled-tasks')
@@ -133,6 +143,42 @@ it('discovers module and subgroup filters in development OpenAPI and lists all s
   expect(snapshot.status).toBe(400)
   expect(await snapshot.text()).toContain('dedicated difference-snapshots endpoint')
 }, 120000)
+
+it('requires a browser administrator and configured source before accepting an old-source pull', async () => {
+  const before = (await read('/api/task-center?tab=core&group=enterprise')).total
+  const admin = await signInFixtureAdmin(baseUrl)
+  const browser = await (await request('/api/jobs/kinds', { headers: admin.headers })).json()
+  const api = await read('/api/jobs/kinds')
+  for (const kind of pullKinds) {
+    const body = JSON.stringify({ kind, params: { clientRequestId: crypto.randomUUID() } })
+    const submit = (headers?: Record<string, string>) => request('/api/jobs', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
+    })
+    expect((await submit()).status).toBe(401)
+    expect((await submit(headers)).status).toBe(403)
+    expect((await submit(admin.headers)).status).toBe(409)
+    expect.soft(browser.kinds).toContainEqual(expect.objectContaining({
+      kind, status: 'ready', canSubmit: false, submissionReason: '此部署尚未配置受控旧源。',
+    }))
+    expect.soft(api.kinds).toContainEqual(expect.objectContaining({
+      kind, status: 'ready', canSubmit: false, submissionReason: '请从任务中心登录后发起此任务。',
+    }))
+  }
+  expect(api.kinds).toContainEqual(expect.objectContaining({ kind: 'render-pages', canSubmit: true, submissionReason: null }))
+  expect(api.kinds).toContainEqual(expect.objectContaining({ kind: 'difference-snapshot', canSubmit: false, submissionReason: expect.stringContaining('difference-snapshots') }))
+  expect((await read('/api/task-center?tab=core&group=enterprise')).total).toBe(before)
+})
+
+it('keeps historical visits and transfer pulls restricted to administrator sessions', async () => {
+  const path = '/api/enterprise-history?enterpriseId=1'
+  expect((await request(path)).status).toBe(401)
+  expect((await request(path, { headers })).status).toBe(403)
+  const admin = await signInFixtureAdmin(baseUrl)
+  expect((await request('/api/enterprise-history?enterpriseId=0', { headers: admin.headers })).status).toBe(400)
+  const body = JSON.stringify({ kind: 'enterprise-history-pull', params: { clientRequestId: crypto.randomUUID() } })
+  expect((await request('/api/jobs', { method: 'POST', headers, body })).status).toBe(403)
+  expect((await request('/api/jobs', { method: 'POST', headers: admin.headers, body })).status).toBe(409)
+})
 
 it('discovers a real export in both tabs and downloads the named workbook through its safe summary', async () => {
   // Independent legacy seed in beforeAll has no batch, page or list number.
@@ -323,3 +369,28 @@ it('authenticated browser session submits views cancels regenerates and download
     expect(await terminal(id)).toMatchObject({ state: 'cancelled' })
   } finally { await release() }
 }, 150_000)
+
+it('shows an unknown source total in both list and detail when a pull cannot read its first snapshot', async () => {
+  await stop()
+  await startService(join(dir, 'offline.sock'))
+  const admin = await signInFixtureAdmin(baseUrl)
+  const get = async (path: string) => {
+    const response = await request(path, { headers: admin.headers })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const { kinds } = await get('/api/jobs/kinds')
+  for (const kind of pullKinds) {
+    expect(kinds).toContainEqual(expect.objectContaining({ kind, status: 'ready', canSubmit: true, submissionReason: null }))
+    const response = await request('/api/jobs', {
+      method: 'POST', headers: admin.headers,
+      body: JSON.stringify({ kind, params: { clientRequestId: crypto.randomUUID() } }),
+    })
+    expect(response.status, kind).toBe(202)
+    const { jobId } = await response.json()
+    const expected = { id: jobId, state: 'failed', progress: { done: 0, total: null }, capabilities: { retry: true } }
+    await expect.poll(() => get('/api/task-center/' + jobId), { timeout: 15_000 }).toMatchObject(expected)
+    const list = await get('/api/task-center?tab=all&state=failed')
+    expect(list.rows.find((row: { id: string }) => row.id === jobId), kind).toMatchObject(expected)
+  }
+}, 90_000)

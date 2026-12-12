@@ -19,6 +19,8 @@ export type AppJobKind = {
   readonly label: string
   readonly group: { readonly id: string; readonly label: string }
   readonly progressPhase?: string
+  readonly pullDescription?: string
+  readonly retry?: { readonly label: string; readonly notice: string }
   readonly schedule?: { readonly cron: string; readonly frequency: string }
   /** Export name in the owning module's server JobSpec adapter. */
   readonly spec: string
@@ -52,6 +54,7 @@ export type AppModuleManifest = {
   readonly credentials?: readonly AppCredential[]
   readonly fileCategories?: FileCategory
   readonly nav?: readonly AppNavItem[]
+  readonly enterpriseLinks?: readonly { label: string; to: (enterpriseId: number) => string }[]
   readonly jobKinds?: readonly AppJobKind[]
 }
 

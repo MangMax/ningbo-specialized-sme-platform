@@ -105,6 +105,10 @@ export async function listPostgresDirectoryEnterprises(db: NodePgDatabase, query
   return { rows, nextAfter: result.length > query.limit ? rows[query.limit - 1]!.id : null }
 }
 
+export function readPostgresEnterpriseDetailsBatch(db: NodePgDatabase, ids: number[]) {
+  return ids.length ? directoryQuery(db).where(inArray(enterprise.id, ids)) : Promise.resolve([])
+}
+
 export async function readPostgresEnterpriseDetails(db: NodePgDatabase, id: number): Promise<DirectoryRow | undefined> {
   const [row] = await directoryQuery(db).where(eq(enterprise.id, id))
   return row

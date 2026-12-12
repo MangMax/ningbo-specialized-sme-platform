@@ -69,7 +69,7 @@ describe.skipIf(!bin)('PostgreSQL current qualification worker logging', () => {
   it.each([
     ['exit184', "process.send({type:'ready'});process.on('message',()=>process.exit(7))"],
     ['ipc184', "process.send({type:'ready'});process.on('message',m=>process.send({id:m.id,type:'invalid'}))"],
-  ])('records process faults as unknown after one failed read', async (id, source) => {
+  ])('records %s process faults as unknown after one failed read', async (id, source) => {
     const reads = scripted(source)
     try { await expect(reads.currentQualifiedJson(filter, undefined, { requestId: id })).rejects.toMatchObject({ statusCode: 503 }) }
     finally { await reads.close() }

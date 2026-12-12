@@ -2,7 +2,7 @@ import { fixtureSessionTextActor, issueFixtureApiKey, registerFixtureAdmin, sign
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'

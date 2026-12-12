@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { businessTables, qualificationExportFixture } from '../current-export/fixtures/qualification-export'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import * as schema from '../fixtures/postgres-tables'
 
 // One owned Nuxt process and real read/export workers for the whole transport check.

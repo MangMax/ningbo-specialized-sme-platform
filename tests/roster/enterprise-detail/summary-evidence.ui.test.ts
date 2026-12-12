@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 import { createMemoryHistory, createRouter, RouterLink, RouterView, useRoute } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import EnterpriseBusinessLinks from '../../../layers/core/app/components/enterprise-library/EnterpriseBusinessLinks.vue'
 import EnterprisePage from '../../../layers/sme-roster/app/pages/enterprises/[id].vue'
 import TitleBadge from '../../../layers/sme-roster/app/components/TitleBadge.vue'
 import EventChip from '../../../layers/sme-roster/app/components/EventChip.vue'
@@ -44,6 +45,7 @@ afterEach(() => {
 })
 async function openDetail(path = '/enterprises/91') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
+    ...['/roster', '/current-enterprises', '/enterprise-library'].map(path => ({ path, component: { template: '<div />' } })),
     { path: '/enterprises/:id', component: EnterprisePage }, { path: '/preview', component: { template: '<p>原文件预览</p>' } },
   ] })
   await router.push(path)
@@ -228,4 +230,42 @@ it('shows selected platform qualification without internal provenance or obsolet
   expect(summary.text()).toContain('认定目录：上海原名；有效期间：2026-03-06 至 2029-03-05')
   expect(summary.text()).not.toMatch(/record:|version:|observation:|缺少已确认认定及资格依据|覆盖尚需核实/)
   expect(summary.text()).not.toContain('当前有效状态：有效企业；正式资格已经结束')
+})
+
+it('attributes inherited platform dates to the supporting title while retaining the original review years', async () => {
+  const item = state.detail.qualificationAssessment.titles[0]
+  item.effectiveQualification = {
+    status: 'effective', supportingTitle: 'little_giant', source: { source: 'recognized_list' },
+    presentationBasis: ['平台认定有效至 2028 年'],
+  }
+  await openDetail()
+  const summary = view!.get('[aria-label="称号与复核安排"]')
+  expect(summary.text()).toContain('按有效专精特新“小巨人”资格计入')
+  expect(summary.text()).toMatch(/首次认定\s*2021.*下次复核\s*2027/)
+  await summary.findAll('button').find(button => button.text() === '资格依据')!.trigger('click')
+  await flushPromises()
+  expect(summary.get('section').text()).toMatch(/按有效专精特新“小巨人”资格计入.*平台认定有效至 2028 年/)
+})
+
+it('opens a platform-only title from the library without suggesting missing publication dates', async () => {
+  state.detail.enterprise.titles = []
+  state.detail.enterprise.firstRecognition = []
+  state.detail.records = []
+  state.detail.events = []
+  state.detail.qualificationAssessment.titles[0].effectiveQualification = {
+    status: 'effective', source: { source: 'recognized_list' }, presentationBasis: ['认定目录：原名企业'],
+  }
+  const links = mount(EnterpriseBusinessLinks, {
+    props: { enterpriseId: 91 },
+    global: { stubs: { NuxtLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } },
+  })
+  const entry = links.get('a[href="/enterprises/91?from=library"]')
+  expect(entry.text()).toBe('称号与资格依据')
+  await openDetail(entry.attributes('href'))
+  links.unmount()
+  const summary = view!.get('[aria-label="称号与复核安排"]')
+  expect(summary.text()).toContain('当前资格：有效企业')
+  expect(summary.text()).toContain('认定目录：原名企业')
+  expect(summary.text()).not.toMatch(/尚无正式称号记录|年份待核/)
+  expect(view!.get('a[href="/enterprise-library"]').text()).toBe('企业基础库')
 })

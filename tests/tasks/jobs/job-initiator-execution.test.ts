@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { closePostgresAuthDb, usePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
@@ -26,10 +26,11 @@ import {
 } from '../../../layers/sme-roster/server/utils/difference-snapshot'
 import { dispatchScheduledJob, readScheduledJobs } from '../../../server/scheduling/scheduled-jobs'
 import { registerJobSpecs } from '../../../server/utils/job-specs'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 let dir: string
 let pool: pg.Pool
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let auth: ReturnType<typeof createStandaloneBetterAuth>
 
@@ -53,7 +54,8 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   vi.stubEnv('NUXT_ROSTER_EXPORT_DIR', join(dir, 'exports'))
   mkdirSync(join(dir, 'exports'), { recursive: true })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   initializeWorkerLogging()
   registerJobSpecs()
   registerPlatformBatchJob()
@@ -74,7 +76,7 @@ afterAll(async () => {
     await stopJobs()
     await closeApplicationLogging()
     await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
-    await pool?.end()
+    await fixturePool?.close()
   } finally {
     vi.unstubAllEnvs()
     postgres?.close()
@@ -440,4 +442,89 @@ it('supports in-place reopen on platform-query-batch and difference-snapshot pre
 
   // Silence unused import check for jobInitiatorFromAdmin
   expect(jobInitiatorFromAdmin({ id: adminA.id, via: 'session' })).toEqual({ type: 'admin', id: adminA.id, via: 'session' })
+})
+
+it('skips unavailable pulls and reopens a failed scheduled pull under the retrying administrator', async () => {
+  const source = await import('../../../layers/core/server/utils/jobs/legacy-enterprise-source')
+  const { legacyEnterprisePullSpec: spec } = await import('../../../layers/core/server/utils/jobs/legacy-enterprise-pull')
+  const { readPostgresTaskCenterEntry } = await import('../../../layers/core/server/utils/task-center-postgres')
+  const db = usePostgresDirectoryDb()
+  const kind = spec.kind
+  const at = new Date('2026-12-08T10:00:00Z')
+  const dispatch = () => dispatchScheduledJob(kind, dir, at)
+  const read = (id: string, via: 'api_key' | 'session' = 'session') =>
+    readPostgresTaskCenterEntry(db, id, { canRead: true, canWrite: true, deploymentWritable: true, via })
+  const originalUser = process.env.LEGACY_ENTERPRISE_MYSQL_USER
+  const originalSocket = process.env.LEGACY_ENTERPRISE_MYSQL_SOCKET
+  const reader = vi.spyOn(source, 'readLegacyEnterpriseSource')
+  try {
+    vi.stubEnv('LEGACY_ENTERPRISE_MYSQL_USER', '')
+    expect(await dispatch()).toEqual({ skipped: true })
+    expect((await readScheduledJobs(at)).items.find(item => item.id === kind)?.nextRunAt).toBeNull()
+    vi.stubEnv('LEGACY_ENTERPRISE_MYSQL_USER', 'fixture')
+    vi.stubEnv('LEGACY_ENTERPRISE_MYSQL_SOCKET', join(dir, 'fixture.sock'))
+    vi.stubEnv('NUXT_DB_READONLY', '1')
+    expect(await dispatch()).toEqual({ skipped: true })
+    expect((await pool.query('SELECT id FROM business.job')).rows).toEqual([])
+    vi.stubEnv('NUXT_DB_READONLY', '0')
+    const rows = Array.from({ length: 251 }, (_, i) => {
+      const prefix = '91330299' + String(i).padStart(9, '0')
+      const weights = [1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28]
+      const checksum = [...prefix].reduce((sum, c, index) => sum + Number(c) * weights[index]!, 0)
+      const credit_code = prefix + '0123456789ABCDEFGHJKLMNPQRTUWXY'[(31 - checksum % 31) % 31]
+      return { credit_code, enterprise_name: '同步新名' + i, county: null, region: null, industry_code: null, registered_place: null }
+    })
+    reader.mockResolvedValue(rows)
+    await pool.query(`INSERT INTO business.enterprise (name,name_norm,uscc_norm)
+      SELECT '同步原名'||i,'同步原名'||i,code FROM unnest($1::text[]) WITH ORDINALITY AS t(code,i)`, [rows.map(row => row.credit_code)])
+    await pool.query("ALTER TABLE business.enterprise ADD CONSTRAINT synthetic_failure CHECK (name <> '同步新名250')")
+    const [first, duplicate] = await Promise.all([dispatch(), dispatch()])
+    expect(first).toEqual(duplicate)
+    const id = first.jobId!
+    const lastRun = async () => (await readScheduledJobs(at)).items.find(item => item.id === kind)?.lastRun
+    await expect.poll(() => read(id), { timeout: 5000 }).toMatchObject({
+      state: 'failed', progress: { done: 250, total: 251 }, legacyEnterprisePull: { updated: 250 },
+      legacyPull: { scheduled: true, lastSuccessAt: null }, capabilities: { retry: true },
+    })
+    const retry = spec.postgres!.taskCenter!.retry!
+    expect.soft(await lastRun()).toMatchObject({ id, status: 'failed', reopened: false })
+    const failed = (await read(id))!
+    expect((await read(id, 'api_key'))?.capabilities.retry).toBe(false)
+    await expect(retry(db, failed, {}, { id: adminA.id, via: 'api_key' })).rejects.toMatchObject({ statusCode: 403 })
+    reader.mockRejectedValueOnce(new Error('source offline'))
+    const admin = { id: adminB.id, via: 'session' } as const
+    await retry(db, failed, {}, admin)
+    await expect.poll(() => read(id), { timeout: 5000 }).toMatchObject({
+      state: 'failed', progress: { done: 250, total: 251 }, legacyEnterprisePull: { updated: 250 },
+      legacyPull: { reopened: true, lastSuccessAt: null },
+    })
+    await pool.query('ALTER TABLE business.enterprise DROP CONSTRAINT synthetic_failure')
+    expect.soft(await lastRun()).toMatchObject({ id, status: 'failed', reopened: true })
+    await retry(db, (await read(id))!, {}, admin)
+    await expect.poll(() => read(id), { timeout: 5000 }).toMatchObject({
+      state: 'done', progress: { done: 251, total: 251 }, legacyEnterprisePull: { updated: 251 },
+      legacyPull: { lastSuccessAt: expect.any(String) }, capabilities: { retry: false },
+    })
+    expect((await getJob(db, id))?.row).toMatchObject({ initiatedById: 'scheduler:legacy-enterprise-pull', lastReopenedById: adminB.id })
+    expect((await pool.query('SELECT actor::json->>\'id\' AS id, count(*)::int AS n FROM business.enterprise_profile_audit GROUP BY 1 ORDER BY 1')).rows)
+      .toEqual([{ id: 'admin:admin-b', n: 1 }, { id: 'scheduler:legacy-enterprise-pull', n: 250 }])
+    await expect(retry(db, failed, {}, admin)).rejects.toMatchObject({ statusCode: 409 })
+    await applicationLogs().flush()
+    const audit = await applicationLogs().list({ taskId: id, source: 'task', operation: 'job.retry' })
+    expect(audit.rows).toHaveLength(2)
+    for (const row of audit.rows) expect(row.actor).toEqual({ type: 'admin', ...admin })
+    const starts = await applicationLogs().list({ taskId: id, operation: 'task.started' })
+    const retries = starts.rows.filter(row => row.actor?.type === 'job_worker')
+    expect(retries).toHaveLength(2)
+    for (const row of retries) expect.soft(row.actor).toEqual({
+      type: 'job_worker', id: 'worker:legacy-enterprise-pull', via: 'job_runner',
+      initiatedByType: 'service', initiatedById: 'scheduler:legacy-enterprise-pull', reopenedById: adminB.id,
+    })
+    expect(await lastRun()).toMatchObject({ id, status: 'done', reopened: true })
+  } finally {
+    reader.mockRestore()
+    vi.stubEnv('NUXT_DB_READONLY', '0')
+    vi.stubEnv('LEGACY_ENTERPRISE_MYSQL_USER', originalUser)
+    vi.stubEnv('LEGACY_ENTERPRISE_MYSQL_SOCKET', originalSocket)
+  }
 })

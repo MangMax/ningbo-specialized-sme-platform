@@ -17,14 +17,20 @@ export interface CycleJudgment {
   notes: string[]
   awardEventIds: number[]
 }
-type EventTime = LifecycleEvent
+export function qualificationTime(time: number) {
+  return new Date(time + 8 * 60 * 60 * 1000).toISOString().slice(0, 19)
+}
+
+type EventTime = Pick<LifecycleEvent, 'eventType' | 'year' | 'decidedYear'>
 export const awardTime = (e: EventTime) => e.decidedYear ?? e.year
 export const originTime = (e: EventTime) => e.year ?? (e.eventType === 'award' ? awardTime(e) : null)
 export const factTime = (e: EventTime) => e.eventType === 'award' ? awardTime(e) : e.decidedYear
 /** Dated readers share one event visibility boundary; undated plans retain all facts. */
-export function qualificationEventAppliesAt(event: QualificationEvent, year: number, day?: string): boolean {
-  return !day || year === Infinity ||
-    ((factTime(event) == null || factTime(event)! <= year) && (!event.formalValidity?.publishedOn || event.formalValidity.publishedOn <= day))
+export function qualificationEventAppliesAt(event: EventTime & { formalValidity?: FormalValidity | null }, year: number, day?: string): boolean {
+  if (!day || year === Infinity) return true
+  return (event.year == null || event.year <= year) &&
+    (event.decidedYear == null || event.decidedYear <= year) &&
+    (!event.formalValidity?.publishedOn || event.formalValidity.publishedOn <= day)
 }
 interface CycleFacts {
   awards: QualificationEvent[]

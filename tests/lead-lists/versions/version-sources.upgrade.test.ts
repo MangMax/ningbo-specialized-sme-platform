@@ -7,7 +7,7 @@ import { expect, it } from 'vitest'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { appendPostgresLeadSources, registerPostgresLeadVersion } from '../../../layers/lead-lists/server/utils/postgres-versions'
 
-it('upgrades each original once, preserves reviewed rows and source links, and replays the original requests', async () => {
+it.each([false, true])('preserves originals, reviewed rows, source links and replay (pending job upgrade %s)', async (pendingJobUpgrade) => {
   const dir = mkdtempSync(join(tmpdir(), 'lead-upgrade-'))
   const pg = await postgresRuntimeFixture({ dir })
   const connection = postgresFixturePool({ connectionString: pg.url, options: '-c search_path=business,public' })
@@ -41,9 +41,11 @@ it('upgrades each original once, preserves reviewed rows and source links, and r
         ('old-job','lead-lists-version-export','{"versionId":20}','done','{"versionId":20,"rowCount":1}','2026-01-04');
       INSERT INTO lead_list_export VALUES ('old-job',20,'历史 CSV');
     `)
+    if (pendingJobUpgrade) sql('ALTER TABLE job RENAME initiated_by_type TO previous_initiator')
     const migrate = () => pg.psql(['-f', 'upgrade/pg/2026-12-lead-list-sources/apply.sql'])
     migrate()
     migrate()
+    expect(sql("SELECT obj_description('lead_list_version_source'::regclass)")).toEqual(['同一期名单分批收到的原件。'])
     expect(sql('SELECT id,version_id,file_id,source_label,acquired_on FROM lead_list_version_source ORDER BY id')).toEqual([
       '1|10|31||2026-01-01', '2|10|32||2026-01-01',
     ])

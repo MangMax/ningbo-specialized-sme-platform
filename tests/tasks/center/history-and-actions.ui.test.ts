@@ -22,6 +22,10 @@
 //
 // The drawer is a **real** Reka Sheet: it teleports into document.body, so the
 // detail is read from `document`, not from the wrapper.
+import { getAppModules, installAppModules } from '../../../lib/app-modules'
+import core from '#core/lib/core/manifest'
+import { taskCenterUiKey } from '#core/app/task-center-ui'
+import { rosterTaskUi } from '#sme-roster/app/task-center-ui'
 import { openTableFilters } from '../../support/table-filter-dialog'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -209,20 +213,19 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 // teleports into document.body, disabled buttons that cannot be clicked) is part
 // of what these tests are about.
 async function autoRegisteredComponents() {
-  const [PageHeader, NuxtLink, TablePagination, TableLoadingStatus, TableFailureState, TaskProgress, TaskDetail] = await Promise.all([
+  const [PageHeader, NuxtLink, TablePagination, TableLoadingStatus, TableFailureState, TaskProgress] = await Promise.all([
     import('../../../layers/core/app/components/PageHeader.vue'),
     import('vue-router').then(m => m.RouterLink),
     import('../../../layers/core/app/components/TablePagination.vue'),
     import('../../../layers/core/app/components/TableLoadingStatus.vue'),
     import('../../../layers/core/app/components/TableFailureState.vue'),
     import('../../../layers/core/app/components/tasks/TaskProgress.vue'),
-    import('../../../layers/sme-roster/app/components/tasks/TaskDetail.vue'),
   ])
   const component = (mod: { default: unknown }) => mod.default as ReturnType<typeof defineComponent>
   return {
     PageHeader: component(PageHeader), NuxtLink, TablePagination: component(TablePagination),
     TableLoadingStatus: component(TableLoadingStatus), TableFailureState: component(TableFailureState),
-    TaskProgress: component(TaskProgress), RosterTaskDetail: component(TaskDetail),
+    TaskProgress: component(TaskProgress),
   }
 }
 
@@ -292,7 +295,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
   restoreLayout.push(layout(options.viewport ?? 'desktop'))
   // The page's polling/watchers belong to the page instance; a module loaded once
   // is fine, but a test that remounts after "leaving" gets a fresh module too.
-  if (!pageModule || options.freshPage) pageModule = await import('../../../layers/sme-roster/app/pages/tasks.vue')
+  if (!pageModule || options.freshPage) pageModule = await import('../../../layers/core/app/pages/tasks.vue')
   const { default: PagesTasks } = pageModule
   const components = await autoRegisteredComponents()
   const Host = defineComponent({ components: { RouterView }, template: '<RouterView />' })
@@ -301,6 +304,8 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
     routes: [
       { path: '/tasks', component: PagesTasks },
       { path: '/roster', component: defineComponent({ render: () => h('div', '历年优质中小企业') }) },
+      { path: '/enterprise-library', component: defineComponent({ render: () => h('div', '企业基础库') }) },
+      { path: '/logs', component: defineComponent({ render: () => h('div', '运行日志') }) },
       { path: '/ocr', component: defineComponent({ render: () => h('div', '识别校对') }) },
     ],
   })
@@ -316,7 +321,7 @@ async function mountPage(options: { attach?: boolean, viewport?: 'desktop' | 'mo
       components,
       plugins: [{
         install(app) {
-          app.provide('tasks-ui-router', router)
+          app.provide(taskCenterUiKey, { 'sme-roster': rosterTaskUi })
           routerRef.current = router
         },
       }, router],
@@ -431,7 +436,7 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   })
   const wrapper = await mountPage({ viewport: 'mobile' })
   const tabs = wrapper.findAll('[role="tab"]')
-  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单', '经济指标'])
+  expect(tabs.map(item => item.text().replace(/\d+$/, ''))).toEqual(['全部任务', '平台底座', '优质中小企业', '线索名单', '经济指标', '培育与申报', '走访与转办'])
   expect(wrapper.text()).toContain('legacy-import')
   const roster = tabs[2]!
   await roster.trigger('mousedown', { button: 0 })
@@ -450,6 +455,137 @@ it('按清单显示模块 Tab，并在名录模块内筛选导出任务', async 
   expect(calls.filter(call => call.url === '/api/task-center').at(-1)?.query).toMatchObject({ tab: 'sme-roster', group: 'export' })
   expect(wrapper.text()).not.toContain('平台批量查询')
   expect(wrapper.text()).toContain('专精特新“小巨人”导出')
+})
+
+it('读取拉取权限失败时禁止提交，重试后显示当前内容不可提交的原因', async () => {
+  const { default: PullButton } = await import('#core/app/components/tasks/LegacyEnterprisePullButton.vue')
+  const jobs = [{ label: '企业资料', kind: 'pull', group: { id: 'enterprise', label: '企业' }, spec: 'pull' }]
+  const raw = vi.fn()
+  const discover = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({
+    kinds: [{ kind: 'pull', status: 'ready', canSubmit: false, submissionReason: '此部署尚未配置受控旧源。' }],
+  })
+  vi.stubGlobal('$fetch', Object.assign(discover, { raw }))
+  const wrapper = mount(PullButton, { props: { jobs }, attachTo: document.body })
+  mounted.push(wrapper)
+  await wrapper.get('[data-testid="legacy-pull-trigger"]').trigger('click')
+  await flushPromises()
+  const submit = document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!
+  expect(submit.disabled).toBe(true)
+  document.querySelector<HTMLButtonElement>('[data-testid="table-failure-state"] button')!.click()
+  await flushPromises()
+  expect(document.body.textContent).toContain('此部署尚未配置受控旧源。')
+  expect(submit.disabled).toBe(true)
+  submit.click()
+  expect(raw).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['core', 'enterprise', 'legacy-enterprise-pull', '拉取旧源企业资料'],
+  ['economic-indicators', 'indicators', 'legacy-indicator-pull', '旧源年度指标同步'],
+  ['cultivation', 'cultivation', 'cultivation-pull', '拉取培育与申报'],
+  ['enterprise-history', 'enterprise', 'enterprise-history-pull', '走访与转办同步'],
+])('%s 按模块分组发起拉取，受理后定位到该任务和关联日志', async (module, group, kind, label) => {
+  state.query = { tab: module, group }
+  const task = unknownTask({ id: jobId('REC'), module, group, kind, label, items: [], progress: { done: 4, total: 12, unit: '条', stage: '读取' } })
+  const calls = installFetch(({ url }) => {
+    if (url === '/api/jobs/kinds') return json({ kinds: [{ kind, canSubmit: true, submissionReason: null }] })
+    if (url === '/api/jobs') return json({ jobId: task.id }, 202)
+    if (url.endsWith('/capabilities')) return capabilities
+    return url === '/api/task-center' ? json(listOf([task], true)) : json(task)
+  })
+  const wrapper = await mountPage()
+  const trigger = wrapper.get('[data-testid="legacy-pull-trigger"]')
+  expect(trigger.text()).toBe(label)
+  await trigger.trigger('click')
+  await flushPromises()
+  document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!.click()
+  const dialog = await waitForSheet()
+  await flushPromises()
+  expect(calls.filter(call => call.method === 'POST')).toMatchObject([{ url: '/api/jobs', body: { kind } }])
+  expect(routerRef.current!.currentRoute.value.query).toEqual({ tab: module, group, job: task.id })
+  expect(dialog.textContent).toContain('4 / 12 条')
+  expect(dialog.querySelector('a[href="/logs?taskId=' + task.id + '"]')?.textContent).toContain('查看关联运行日志')
+  expect(dialog.textContent).not.toContain('重新生成')
+})
+
+it('OCR 深链打开识别校对入口，不使用旧的名录筛选或显示拉取操作', async () => {
+  state.query = { tab: 'core', group: 'ocr', titleCode: 'little_giant' }
+  const calls = installFetch(({ url }) => url.endsWith('/capabilities') ? capabilities : json(listOf([], true)))
+  const wrapper = await mountPage()
+  expect(wrapper.find('[data-testid="legacy-pull-trigger"]').exists()).toBe(false)
+  expect(calls.find(call => call.url === '/api/task-center')?.query).toMatchObject({ tab: 'core', group: 'ocr', titleCode: undefined })
+  await wrapper.get('a[href="/ocr"]').trigger('click')
+  await flushPromises()
+  expect(routerRef.current!.currentRoute.value.path).toBe('/ocr')
+})
+
+it('只安装底座时，旧名录深链回到全部任务，保留同步进度和重试', async () => {
+  const modules = getAppModules()
+  installAppModules([core])
+  try {
+    const task = unknownTask({
+      id: jobId('REC'), module: 'core', group: 'enterprise', kind: 'legacy-enterprise-pull', label: '旧源企业同步',
+      state: 'failed', items: [], capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '' },
+    })
+    state.query = { tab: 'sme-roster', group: 'export', titleCode: 'little_giant', job: task.id }
+    const calls = installFetch(({ url, method }) => {
+      if (method === 'POST') return json({ jobId: task.id }, 202)
+      return url === '/api/task-center' ? json(listOf([task], true)) : json(task)
+    })
+    const wrapper = await mountPage()
+    const dialog = await waitForSheet()
+    expect(wrapper.findAll('[data-task-tab]').map(tab => tab.attributes('data-task-tab'))).toEqual(['all', 'core'])
+    const query = calls.find(call => call.url === '/api/task-center')?.query
+    expect(query).toMatchObject({ tab: 'all', group: undefined })
+    expect(query).not.toHaveProperty('titleCode')
+    expect(dialog.textContent).toContain('2 / 10 项')
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(calls.filter(call => call.method === 'POST').map(call => call.url)).toEqual([`/api/task-center/${task.id}/retry`])
+    expect(calls.some(call => call.url.startsWith('/api/roster/'))).toBe(false)
+    expect(dialog.textContent).toContain('同步重试已受理')
+  } finally {
+    installAppModules(modules)
+  }
+})
+
+it('切换拉取内容时分别重试未确认的请求，受理后返回对应任务', async () => {
+  const { default: PullButton } = await import('#core/app/components/tasks/LegacyEnterprisePullButton.vue')
+  const jobs = ['企业资料', '年度指标'].map((label, index) => ({
+    label, kind: 'pull-' + index, group: { id: 'enterprise', label: '企业' }, spec: 'pull', pullDescription: label,
+  }))
+  const raw = vi.fn().mockRejectedValueOnce(new Error('响应丢失'))
+    .mockRejectedValueOnce(new Error('响应丢失'))
+    .mockRejectedValueOnce({ response: { status: 401 } })
+    .mockResolvedValueOnce({ status: 202, _data: { jobId: jobId('MW') } })
+  vi.stubGlobal('$fetch', Object.assign(async () => ({
+    kinds: jobs.map(({ kind }) => ({ kind, canSubmit: true, submissionReason: null })),
+  }), { raw }))
+  const wrapper = mount(PullButton, { props: { jobs }, attachTo: document.body })
+  mounted.push(wrapper)
+  await wrapper.get('[data-testid="legacy-pull-trigger"]').trigger('click')
+  await flushPromises()
+  const submit = document.querySelector<HTMLButtonElement>('[data-testid="legacy-pull-confirm-submit"]')!
+  submit.click()
+  await flushPromises()
+  expect(submit.textContent).toContain('重试提交')
+  const { Select } = await import('#core/app/components/ui/select')
+  for (const kind of ['pull-1', 'pull-0']) {
+    wrapper.getComponent(Select).vm.$emit('update:modelValue', kind)
+    await flushPromises()
+    submit.click()
+    await flushPromises()
+  }
+  expect(document.querySelector('[data-testid="legacy-pull-error"]')?.textContent).toContain('重新登录')
+  submit.click()
+  await flushPromises()
+  const [first, other, replay, signedIn] = raw.mock.calls.map(([, options]) => options.body)
+  expect(first.kind).toBe('pull-0')
+  expect(other.kind).toBe('pull-1')
+  expect(other.params.clientRequestId).not.toBe(first.params.clientRequestId)
+  expect(replay).toEqual(first)
+  expect(signedIn).toEqual(first)
+  expect(wrapper.emitted('accepted')).toEqual([[jobId('MW'), '企业资料']])
 })
 
 describe('同源任务页面操作', () => {
@@ -809,6 +945,48 @@ describe('任务详情抽屉', () => {
     expect((post.body as { regenerateOf?: string }).regenerateOf).toBe(jobId('MW'))
   })
 
+  it('旧源中断保留批次，原任务重试与平台局部补查分别提示', async () => {
+    state.detail = platformTask({
+      kind: 'legacy-enterprise-pull', label: '旧源企业同步', group: 'enterprise', module: 'core', items: [], outcome: null,
+      progress: { done: 250, total: 300, unit: '条源记录', stage: '执行结束' },
+      legacyPull: { scheduled: true, reopened: false, lastSuccessAt: null },
+      legacyEnterprisePull: { updated: 248, fieldIssues: 1, pending: 2, committedAt: '2026-12-01T01:00:00Z' },
+      capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '重试会重新读取旧源。' },
+    })
+    const calls = installFetch(({ url, method }) => {
+      if (method === 'POST') return json({ jobId: jobId('PLT'), state: 'queued' })
+      return url.startsWith('/api/task-center/') ? json(state.detail) : json(listOf(state.list.rows, true))
+    })
+    state.query = { job: jobId('PLT') }
+    await mountPage({ attach: true })
+    const dialog = await waitForSheet()
+    expect(dialog.textContent).toContain('定时服务发起')
+    expect(dialog.textContent).toContain('最近成功同步：暂无')
+    expect(dialog.textContent).toContain('250 / 300 条')
+    expect(dialog.textContent).not.toContain('发起新拉取')
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(calls.filter(call => call.method === 'POST').map(call => call.url)).toEqual([`/api/task-center/${jobId('PLT')}/retry`])
+    expect(dialog.textContent).toContain('同步重试已受理')
+    expect(dialog.textContent).not.toContain('仅补查')
+  })
+
+  it('年度指标同步重试会重读旧源，不误报平台局部补查', async () => {
+    state.detail = platformTask({
+      kind: 'legacy-indicator-pull', label: '旧源年度指标同步', group: 'indicators', module: 'economic-indicators',
+      items: [], outcome: null, capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '重新读取旧源。' },
+    })
+    installFetch(({ url, method }) => method === 'POST' ? json({ jobId: jobId('PLT'), state: 'queued' })
+      : url.startsWith('/api/task-center/') ? json(state.detail) : json(listOf(state.list.rows, true)))
+    state.query = { job: jobId('PLT') }
+    await mountPage({ attach: true })
+    const dialog = await waitForSheet()
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(dialog.querySelector('[data-testid="task-notice"]')?.textContent).toContain('重新读取旧源')
+    expect(dialog.textContent).not.toContain('仅补查')
+  })
+
   it('局部重试只补查未完成项：只发一次重试请求，并说清已完成结果保留', async () => {
     state.detail = platformTask({ capabilities: { cancel: false, retry: true, retryItemIds: ['queryBusList'], reason: '仅补查本批次未完成项，保留已完成结果。' } })
     const calls = installFetch(({ url, method }) => {
@@ -922,7 +1100,7 @@ describe('一次播报、一处确认', () => {
     const announcing = Array.from(document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]'))
       .filter(node => /已受理|已校验/.test(node.textContent ?? ''))
     expect(announcing).toHaveLength(1)
-    expect(announcing[0]!.getAttribute('data-testid')).toBe('export-notice')
+    expect(announcing[0]!.getAttribute('data-testid')).toBe('task-request-notice')
     expect(announcing[0]!.textContent).toMatch(/导出已受理/)
     // The standing bar keeps the request visible; it is simply not a live region.
     const bar = wrapper.get('[data-testid="export-request-bar"]')
@@ -934,7 +1112,7 @@ describe('一次播报、一处确认', () => {
     state.detail = platformTask()
     await wrapper.vm.$router.push({ path: '/tasks', query: state.query as Record<string, string> })
     await settle()
-    expect(document.querySelector('[data-testid="export-notice"]')).toBeNull()
+    expect(document.querySelector('[data-testid="task-request-notice"]')).toBeNull()
   })
 })
 

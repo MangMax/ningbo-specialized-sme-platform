@@ -3,7 +3,7 @@ ARG POSTGRES_IMAGE=postgres:19.0-bookworm@sha256:f4859caf96de494e38efa69ed703b08
 
 FROM ${POSTGRES_IMAGE} AS postgres-tools
 
-FROM ${NODE_IMAGE} AS build
+FROM ${NODE_IMAGE} AS dependencies
 
 WORKDIR /app
 
@@ -12,7 +12,24 @@ RUN npm install --global --no-audit --no-fund "$(node -p "require('./package.jso
   && pnpm install --frozen-lockfile --ignore-scripts --store-dir /tmp/pnpm-store \
   && rm -rf /tmp/pnpm-store
 
+FROM postgres-tools AS database-tools
+WORKDIR /app
+COPY --from=dependencies /usr/local/bin/node /usr/local/bin/node
+COPY --from=dependencies /usr/lib/*/libatomic.so.1.* /usr/local/lib/
+RUN ldconfig && node --version && psql --version
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY --chown=postgres:postgres package.json ./
+COPY --chown=postgres:postgres db ./db
+COPY --chown=postgres:postgres layers ./layers
+COPY --chown=postgres:postgres lib ./lib
+COPY --chown=postgres:postgres scripts ./scripts
+USER postgres
+ENTRYPOINT ["node"]
+CMD ["--version"]
+
+FROM dependencies AS build
 COPY . .
+RUN pnpm exec esbuild scripts/check-postgresql.mjs --bundle --platform=node --external:pg-native --outfile=preflight.cjs
 RUN pnpm build
 
 FROM ${NODE_IMAGE} AS runtime-tools
@@ -41,6 +58,7 @@ LABEL org.opencontainers.image.source="https://github.com/MangMax/ningbo-special
   org.opencontainers.image.revision="${SOURCE_REVISION}"
 
 COPY --from=build --chown=node:node /app/.output/ ./.output/
+COPY --from=build --chown=node:node /app/preflight.cjs ./
 
 USER node
 

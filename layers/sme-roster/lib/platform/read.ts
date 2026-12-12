@@ -1,6 +1,6 @@
 /** Collection/observation evidence read model; public IDs use retained aliases. */
 import type * as schema from '../../../../db/postgresql/platform-tables'
-import type { PlatformInterface } from '../labels'
+import type { PlatformInterface, RetainedQueryStatus } from '../labels'
 import type { PlatformNormalizationConflict } from './normalization'
 export { MAX_FULL_QUERY_BYTES, MAX_FULL_PAGE_BYTES } from './evidence-contract'
 
@@ -12,7 +12,7 @@ export interface PlatformQueryFilter {
   queryKey?: string
   /** 只看「有关系归到该企业」的查询。 */
   enterpriseId?: number
-  status?: 'success' | 'failed' | 'no_record' | 'not_queried' | 'partial'
+  status?: RetainedQueryStatus
   titleCode?: string
   uscc?: string
   page?: number

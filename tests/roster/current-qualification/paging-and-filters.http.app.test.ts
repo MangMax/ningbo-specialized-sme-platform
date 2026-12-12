@@ -2,7 +2,8 @@ import { listAllMcpTools } from '../../support/mcp-tools'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { assertQualificationRowsSnapshotEqual } from '../assertions/current-qualified-rows'
 
-import { readDevelopmentDiscovery, specializedExportFixture } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
+import { specializedExportFixture } from '../current-export/fixtures/specialized-export'
 
 let developmentSpec: any
 beforeAll(async () => { developmentSpec = await readDevelopmentDiscovery() }, 60000)

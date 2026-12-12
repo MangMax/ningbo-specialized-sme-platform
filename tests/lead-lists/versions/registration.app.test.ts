@@ -63,6 +63,8 @@ it('registers the original file and immutable rows before explicit atomic enterp
   const confirmation = { ...review, decisions: [create, attach] }
   const linked = await post(supplement, confirmation, 200)
   expect(await post(supplement, confirmation, 200)).toEqual(linked)
+  expect((await (await app.request('/api/files?leadListUsage=source')).json()).rows)
+    .toMatchObject([{ id: registeredFile.id, referenceCount: 1 }])
   expect(linked.rows[1].enterpriseId).toBe(enterprise.id)
   const directory = '/api/core/enterprises'
   const firstPage = await (await app.request(directory + '?page=1&limit=1')).json()

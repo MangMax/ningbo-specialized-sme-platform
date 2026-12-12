@@ -11,7 +11,10 @@ type JobParamsContent = {
   content?: { 'application/json'?: { schema?: { properties?: { params?: { description?: string } } } } }
 }
 type DevelopmentOpenApiDocument = FileOpenApiDocument & CredentialOpenApiDocument & RosterImportOpenApiDocument & RestAuthOpenApiDocument & {
-  paths?: { '/api/jobs'?: { post?: { requestBody?: JobParamsContent } } }
+  paths?: {
+    '/api/jobs'?: { post?: { requestBody?: JobParamsContent } }
+    '/api/task-center'?: { get?: { parameters?: object[] } }
+  }
 }
 
 // Extend the generated development document with metadata from installed modules.
@@ -22,6 +25,12 @@ export default onResponse(async response => {
   extendCredentialOpenApi(document, [...registeredCredentials.values()])
   extendRosterImportOpenApi(document)
   extendRestAuthOpenApi(document)
+  const taskList = document.paths?.['/api/task-center']?.get
+  if (taskList) {
+    const filters = jobSpecs().flatMap(({ taskList }) => taskList
+      ? [{ ...taskList.parameter, in: 'query', schema: { type: 'string' } }] : [])
+    taskList.parameters = [...(taskList.parameters ?? []), ...filters]
+  }
   const params = document.paths?.['/api/jobs']?.post?.requestBody?.content?.['application/json']?.schema?.properties?.params
   if (params) {
     const descriptions = jobSpecs()

@@ -203,19 +203,28 @@ it('a new 2023 grant and its 2025 renewal survive a 2022 failure even with coars
  expect(actual.group).toBe('eligible')
  expect(actual.effectiveQualification!.presentationBasis).toContain('小巨人原认定或复核通过资格保留；不按认定年龄自动到期，适用正式期间、同周期失败及已确认处置另行裁定')
 })
-it.each([
+const grants = [
  {kind:'future-year',grantYear:2027,before:'2026-12-31',effective:'2027-01-01',after:'2027-01-02'},
  {kind:'unpublished',grantYear:2026,before:'2026-05-31',effective:'2026-06-01',after:'2026-06-02'},
-] as const)('does not use a $kind grant to restore a failed cycle before it applies',async ({kind,grantYear,before,effective,after})=>{
- const c=await f.candidate(kind+' new grant',[
+] as const
+it.each(grants.flatMap(grant => [
+ {...grant, priorAward:true, previousStatus:'expired'},
+ {...grant, priorAward:false, previousStatus:'unrecognized'},
+]))('does not use a $kind grant before it applies (prior award $priorAward)',async ({kind,grantYear,before,effective,after,priorAward,previousStatus})=>{
+ const history:Parameters<typeof f.candidate>[1]=[
   {eventType:'review',year:2018,decidedYear:2022,batchSeq:1,reviewOutcome:'failed'},
   {eventType:'review',year:2018,decidedYear:2025,batchSeq:1,reviewOutcome:'passed'},
-  {eventType:'award',year:2018,decidedYear:grantYear,batchSeq:1},
+ ]
+ if(priorAward) history.unshift({eventType:'award',year:2018,decidedYear:2018,batchSeq:1})
+ const key = kind + (priorAward ? ' original award' : ' review only')
+ const control = await f.candidate(key,history,'little_giant')
+ const c=await f.candidate(key+' new grant',[
+  ...history,{eventType:'award',year:2018,decidedYear:grantYear,batchSeq:1},
  ],'little_giant')
  if(kind==='unpublished'){
-  const award=(await f.db.select().from(s.recordEvent)).find(e=>e.recordId===c.record.id&&e.eventType==='award')!
+  const award=(await f.db.select().from(s.recordEvent)).find(e=>e.recordId===c.record.id&&e.eventType==='award'&&e.decidedYear===grantYear)!
   const evidence=(await f.db.select().from(s.recordEvidence)).find(e=>e.recordEventId===award.id)!
-  const file=singlePostgresFixtureRow(await f.db.insert(s.storedFile).values({relPath:'unpublished-new-grant.pdf',filename:'unpublished-new-grant.pdf',ext:'pdf',bytes: 1n,sha256:'d'.repeat(64),createdAt:'2026-01-01'}).returning())
+  const file=singlePostgresFixtureRow(await f.db.insert(s.storedFile).values({relPath:'unpublished-new-grant-'+award.id+'.pdf',filename:'unpublished-new-grant.pdf',ext:'pdf',bytes: 1n,sha256:'d'.repeat(64),createdAt:'2026-01-01'}).returning())
   await f.db.update(s.recordEvidence).set({sourceFile:file.relPath,page:1}).where(eq(s.recordEvidence.id,evidence.id))
   await f.db.update(s.recordEvent).set({formalValidity:JSON.stringify({evidenceId:evidence.id,sourceSha256:file.sha256,statementPages:[1],publishedOn:effective,interval:{validFrom:effective,validThrough:'2029-05-31'}})}).where(eq(s.recordEvent.id,award.id))
  }
@@ -223,7 +232,8 @@ it.each([
  expect((await read(c.enterprise.id,effective)).group).toBe('eligible')
  expect((await read(c.enterprise.id,after)).group).toBe('eligible')
 
- for(const [day,status] of [[before,'expired'],[effective,'effective'],[after,'effective']] as const){
+ expect((await readEffective(control.enterprise.id,before)).get(control.enterprise.id)).toBe(previousStatus)
+ for(const [day,status] of [[before,previousStatus],[effective,'effective'],[after,'effective']] as const){
   const statuses=await readEffective(c.enterprise.id, day)
   expect(statuses.get(c.enterprise.id)).toBe(status)
  }

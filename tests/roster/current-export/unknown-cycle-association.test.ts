@@ -22,19 +22,35 @@ function effectiveCases(): EffectiveQualificationCase[] {
   return qualificationReferenceCases(y).map(({note:_legacyNote,...c})=>{
     const membership=Object.entries(expectedRows).filter(([,ids])=>(ids as readonly string[]).includes(c.id))
     expect(membership,c.id+' literal membership').toHaveLength(1)
-    return {...c,lowerSheet: ['F-1-award-only-pass-no-restoring-award', 'F-1-review-only-only-pass-no-restoring-award'].includes(c.id) ? '有效企业' as const : undefined,sheet:membership[0]![0] as EffectiveQualificationCase['sheet']}
+    return {
+      ...c,
+      expectedCurrentCount: c.id === 'G-future-null-award' ? 1 : c.events.length,
+      lowerSheet: ['F-1-award-only-pass-no-restoring-award', 'F-1-review-only-only-pass-no-restoring-award'].includes(c.id) ? '有效企业' as const : undefined,
+      sheet: membership[0]![0] as EffectiveQualificationCase['sheet'],
+    }
   })
 }
 const assertCases = currentQualificationWorkbookAssertions(f, async (c,title,row) => {
   const readReferences = (titleCode: string) => f.db.select({
-    id: recordEvent.id, revision: recordEvent.revision, evidenceId: recordEvidence.id,
+    id: recordEvent.id, year: recordEvent.year, evidenceId: recordEvidence.id,
   }).from(recordEvent).innerJoin(record, eq(record.id, recordEvent.recordId))
     .leftJoin(recordEvidence, eq(recordEvidence.recordEventId, recordEvent.id))
     .where(and(eq(record.enterpriseId, c.enterprise.id), eq(record.titleCode, titleCode)))
-  const stored = await readReferences(title)
+  const history = await readReferences(title)
   const ids = (value: string, pattern: RegExp) => [...String(value??'').matchAll(pattern)].map(m=>Number(m[1])).sort((a,b)=>a-b)
   const snapshots = await f.db.transaction(tx => readPostgresCurrentWorkbookBatch(tx, [c.enterprise.id], title as CurrentTitle, Date.now()), { isolationLevel: 'repeatable read' })
   const audit = snapshots.get(c.enterprise.id)!.rows.find(item => item.assessment?.titleCode === title)!
+  const futureGrant = c.id === 'G-future-null-award'
+  if (futureGrant) {
+    expect(history.map(e => e.year).sort()).toEqual([y-1, y+1])
+    expect(history.every(e => e.evidenceId != null)).toBe(true)
+    expect(audit.assessment!.evidence.map(({eventId,year,evidenceIds}) => ({eventId,year,evidenceIds})))
+      .toEqual(expect.arrayContaining(history.map(e => ({eventId:e.id,year:e.year,evidenceIds:[e.evidenceId]}))))
+    expect(audit.assessment!.evidence).toHaveLength(2)
+    expect(row[7]).toContain(String(y-1))
+    expect(row[7]).not.toContain(String(y+1))
+  }
+  const stored = futureGrant ? history.filter(e => e.year === y-1) : history
   const [ownBasis,...inheritedBasis] = audit.basis.split('\n按有效小巨人资格计入；')
   const inheritedReferences = audit.references.filter(ref=>ref.startsWith('小巨人依据：'))
   const giantStored = await readReferences('little_giant')

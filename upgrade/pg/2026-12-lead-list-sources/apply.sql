@@ -60,6 +60,6 @@ UPDATE lead_list_version v SET request_hash=encode(sha256(convert_to(s.request_h
 FROM lead_list_version_source s WHERE s.version_id=v.id AND s.file_id=v.file_id;
 ALTER TABLE lead_list_version DROP COLUMN file_id, DROP COLUMN file_sha256,
   ADD UNIQUE (series, channel_code, list_type_code, acquired_on);
-\ir ../../../db/postgresql/business-catalog-comments.sql
+\ir ../../../db/postgresql/lead-list-comments.sql
 \endif
 COMMIT;

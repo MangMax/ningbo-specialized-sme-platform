@@ -11,6 +11,7 @@ import { Input } from '#core/app/components/ui/input'
 import { describeFetchError } from '#core/lib/file-content-status'
 import { displayRevenue, type IndicatorProvenance, type IndicatorScope } from '../../lib/contracts'
 
+import { sourceMetricLabels } from '../../lib/source-metrics'
 import IndicatorMaterialForm from './IndicatorMaterialForm.vue'
 import { metrics, metricLabels, type Metric } from '../../lib/metrics'
 
@@ -107,6 +108,26 @@ async function save() {
       <TableFailureState v-if="readFailed" :compact="!!result" :pending="pending" title="材料读取失败" :description="result && loadedMetric ? '保留上次读取的' + metricLabels[loadedMetric] + '材料。' : '可以重新读取此指标的材料。'" @retry="load" />
       <p v-if="pending" role="status">正在读取材料…</p>
       <template v-if="result">
+        <details v-if="result.observations?.length" open class="space-y-2">
+          <summary class="cursor-pointer font-medium">{{ scope.year }} 年旧源观察 · {{ result.observations.length }} 项</summary>
+          <p class="text-sm text-muted-foreground">来源为旧系统企业年度指标。日常统计只在旧源观察列展示当前码的值，不影响本地采用决定。</p>
+          <article v-for="row in result.observations" :key="row.sourceRowId + ':' + row.locator" class="space-y-1 rounded-md border p-3 text-sm">
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <strong>{{ sourceMetricLabels[row.metric] }}</strong>
+              <Badge variant="secondary">{{ row.basis }}</Badge>
+            </div>
+            <p v-if="row.originalValue !== null" class="break-all">{{ row.interval ? '区间原文' : row.amount === null ? '原文' : '精确值' }} · {{ row.originalValue }}（{{ row.unit }}）</p>
+            <p v-else>来源已清空，日常统计留空</p>
+            <p v-if="row.attribution === 'historical'">已归并旧码 · 仅供历史查阅，未纳入日常统计</p>
+            <p v-else-if="row.attribution === 'pending'">归属待核 · 未纳入日常统计</p>
+            <p v-else-if="row.originalValue !== null">当前码 · 纳入日常统计</p>
+            <p class="break-all text-xs text-muted-foreground">来源信用代码 · {{ row.sourceUscc || '缺失' }}</p>
+            <details class="text-xs text-muted-foreground">
+              <summary class="cursor-pointer">查看原始出处</summary>
+              <p class="mt-1 break-all">{{ row.material }} · ID {{ row.sourceRowId }} · {{ row.locator }}</p>
+            </details>
+          </article>
+        </details>
         <div class="flex items-center justify-between"><h3 class="font-medium">{{ loadedMetric && loadedMetric !== metric ? metricLabels[loadedMetric] + ' · ' : '' }}材料版本</h3><Button v-if="editable && !adding && !choosing" size="sm" @click="adding = true; receipt = ''; error = ''">录入材料</Button></div>
         <p v-if="!result.values.length" class="text-sm text-muted-foreground">此年度和口径尚无材料。</p>
         <article v-for="value in result.values" :key="value.id" class="space-y-1 rounded-md border p-3 text-sm">

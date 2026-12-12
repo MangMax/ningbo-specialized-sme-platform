@@ -1,5 +1,5 @@
 import { MAX_PAGE_SIZE } from '#sme-roster/lib/query-limits'
-import { PLATFORM_INTERFACE_VALUES, TITLE_ORDER } from '#sme-roster/lib/labels'
+import { PLATFORM_INTERFACE_VALUES, PLATFORM_QUERY_STATUS_VALUES as STATUSES, TITLE_ORDER } from '#sme-roster/lib/labels'
 import { getQuery } from 'h3'
 import { usePostgresDirectoryDb } from '../../../../../db/postgresql/client'
 import { readPostgresPlatformQueries } from '../../../lib/platform/postgres-query-read'
@@ -34,7 +34,7 @@ defineRouteMeta({
         name: 'status',
         in: 'query',
         schema: { type: 'string', enum: ['success', 'failed', 'no_record', 'not_queried', 'partial'] },
-        description: '平台查询状态。**失败 ≠ 无记录**,四态各自取值。',
+        description: '按查询成功、查询失败、无记录、未查询或部分结果筛选。查询失败不代表无记录。',
       },
       { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
       { name: 'pageSize', in: 'query', schema: { type: 'integer', default: 25 } },
@@ -49,10 +49,6 @@ defineRouteMeta({
 
 /** 平台接口取值 —— 直接用唯一出处(`layers/sme-roster/lib/labels.ts`),不在这里重列一遍。 */
 const INTERFACES = PLATFORM_INTERFACE_VALUES
-// ⚠️ 唯一**有意**的例外:上面 `defineRouteMeta` 里的 `enum` 必须保持**字面量** ——
-// nitro 的 `handlers-meta` 按 AST 静态求值抽 spec,写标识符它求值不出来(见 `tests/setup.ts`)。
-// 两处由 `tests/labels-enums.test.ts` 对齐钉死,所以不会各说各话。
-const STATUSES = ['success', 'failed', 'no_record', 'not_queried', 'partial'] as const
 
 export default defineEventHandler((event) => {
   const q = getQuery(event)

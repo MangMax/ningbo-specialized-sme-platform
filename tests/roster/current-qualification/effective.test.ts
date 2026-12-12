@@ -1,3 +1,4 @@
+import { collectionCommand } from '../fixtures/qualification-collection'
 import { beforeEach, expect, it } from 'vitest'
 import { useIsolatedPostgresCases, singlePostgresFixtureRow as single } from '../../support/isolated-postgres-cases'
 import type { Event } from '../current-export/fixtures/specialized-export'
@@ -59,22 +60,7 @@ it.each(['cancelled','moved_out'])('still excludes an old giant with a confirmed
 })
 
 import { eq } from 'drizzle-orm'
-import { platformResultToImport } from '../../../layers/sme-roster/lib/platform/recognized-evidence'
 import type { PlatformRawRow } from '../../../layers/sme-roster/lib/platform/types'
-import type { PlatformLiveQueryResult } from '../../../layers/sme-roster/lib/platform/live-query'
-import { processFactsFromRow } from '../../../layers/sme-roster/lib/platform/identity'
-function collectionCommand(row: PlatformRawRow, queriedAt: string, source: PlatformLiveQueryResult['source'] = 'queryBusList') {
-  const evidence: PlatformLiveQueryResult = {
-    source, status: 'success', effectiveConditions: source === 'businessList' ? { uscc: String(row.tyshxydm), combination: 'and' } : { name: 'Example', combination: 'and' },
-    titleScope: source === 'queryList' ? { mode: 'source_default', rdjb: [] } : { mode: 'selected', rdjb: [String(row.rdjb ?? '2')] }, queriedAt, completedAt: queriedAt,
-    rows: [Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)]))], dataRows: [row], pages: [{ source, rdjb: source === 'queryList' ? null : String(row.rdjb ?? '2'), page: 1, maxPage: 1, status: 'success', fetchedCount: 1, declaredTotal: 1, error: null }],
-    fetchedCount: 1, declaredTotal: 1, completeness: 'complete', fullRange: true, unfinished: [], error: null,
-    limits: { maxRequests: 100, maxRows: 5000, maxDurationMs: 60000, pageSize: 50 },
-  }
-  const query = platformResultToImport(evidence)
-  if (source !== 'queryBusList') query.relations = query.relations?.map(r => ({ ...r, ...processFactsFromRow(evidence.rows[0]!) }))
-  return query
-}
 
 it.each(['queryBusList','queryList'] as const)('presents the selected platform basis and its supported period for %s',async source=>{
   const c=await candidate('selected platform summary',[])
@@ -274,4 +260,82 @@ it('keeps an incomplete publication authoritative over a later eligible director
   expect(own).toMatchObject({ group: 'excluded', effectiveQualification: { status: 'expired' }, evidence: [{ eventId: events[0]!.id, year: 2021, evidenceIds: [] }] })
   expect(own.effectiveQualification?.source).toBeUndefined()
   expect(own.completeness.gaps).toContain('missing_official_source')
+})
+
+const identity = { tyshxydm: '91310115MA1H7KUG93', qymc: '资格边界', rdjb: '2', szsmc: '宁波市' }
+async function platformCandidate(events: Event[] = [], title = 'specialized_sme') {
+  const { enterprise, record } = await candidate(identity.qymc, events, title)
+  await db.update(schema.enterprise).set({ usccNorm: identity.tyshxydm }).where(eq(schema.enterprise.id, enterprise.id))
+  return { id: enterprise.id, record }
+}
+
+it.each([
+  ['', 'excluded'], ['未知办理', 'excluded'], ['更新', 'excluded'], ['申请', 'eligible'], ['复核', 'eligible'],
+])('uses only a recognized application or review for annual giant qualification (%s)', async (sblx, group) => {
+  const { id } = await platformCandidate([], 'little_giant')
+  const row = { ...identity, rdjb: '3', id: 'process', sblx, cszt: '终审通过', year: '2024' }
+  await seedPostgresPlatformQuery(db, collectionCommand(row, '2026-10-01T00:00:00Z', 'businessList'))
+  expect((await snapshot(db, id)).titles.map(t => t.group)).toEqual([group, group, group])
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, rdjb: '3', id: 'directory', rdtime: '2024-01-01', rddqrq: '2027-12-31', sfyx: '1',
+  }, '2026-11-01T00:00:00Z'))
+  expect((await snapshot(db, id)).titles[0]!.effectiveQualification).toMatchObject({ status: 'effective', source: { source: 'recognized_list' } })
+})
+
+it.each(['0', '1'])('enforces the invalidation day for flag %s, then accepts an independent grant', async sfyx => {
+  const { id } = await platformCandidate()
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, id: 'invalidated', rdtime: '2024-01-01', rddqrq: '2027-12-31', sfyx, sxsj: '2025-06-01',
+  }, '2026-09-01T00:00:00Z'))
+  const application = { ...identity, id: 'old', sblx: '申请', cszt: '终审通过', year: '2024' }
+  await seedPostgresPlatformQuery(db, collectionCommand(application, '2026-10-01T00:00:00Z', 'queryList'))
+  const before = await snapshot(db, id, Date.parse('2025-05-31T15:59:59Z'))
+  expect(before.titles[1]!.effectiveQualification?.source?.source).toBe('recognized_list')
+  const onDay = await snapshot(db, id, Date.parse('2025-05-31T16:00:00Z'))
+  expect(onDay.titles[1]!.effectiveQualification?.status).toBe('unrecognized')
+  await seedPostgresPlatformQuery(db, collectionCommand({ ...application, id: 'review', sblx: '复核', year: '2026' }, '2026-10-02T00:00:00Z', 'businessList'))
+  expect((await read(id)).group).toBe('excluded')
+  await seedPostgresPlatformQuery(db, collectionCommand({ ...application, id: 'new', year: '2026' }, '2026-10-03T00:00:00Z', 'queryList'))
+  expect((await read(id)).effectiveQualification).toMatchObject({ status: 'effective', source: { matter: 'review' } })
+})
+
+it.each([
+  { year: 2027, published: undefined }, { year: 2024, published: '2027-01-01' },
+])('keeps a future award ($year, $published) in history only until it is visible', async ({ year, published }) => {
+  const { id, record } = await platformCandidate([{ eventType: 'award', year, batchSeq: 1 }])
+  if (published) await publishedInterval(record.id, { validFrom: '2024-01-01', validThrough: '2028-01-01' }, published)
+  const detail = async (time: number) => db.transaction(async tx =>
+    (await readPostgresCurrentDetailBatch(tx, [id], 'specialized_sme', time)).get(id)!.rows[1]!,
+  { isolationLevel: 'repeatable read', accessMode: 'read only' })
+  const current = await detail(asOf)
+  expect(current.assessment!.evidence).toMatchObject([{ year }])
+  expect(current.assessment!.effectiveQualification).toMatchObject({ status: 'unrecognized', basis: '' })
+  expect(current.firstYear).toBeNull()
+  expect(await detail(Date.parse('2026-12-31T16:00:00Z'))).toMatchObject({ firstYear: year, group: 'eligible' })
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, id: 'independent', sblx: '申请', cszt: '终审通过', year: '2024',
+  }, '2026-10-01T00:00:00Z', 'queryList'))
+  expect(await detail(asOf)).toMatchObject({ firstYear: null, group: 'eligible', recognition: { year: 2024 } })
+})
+
+it('keeps independent lower qualification when a giant process has no matter', async () => {
+  const { id } = await platformCandidate([{ eventType: 'award', year: 2025, batchSeq: 1 }])
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, rdjb: '3', id: 'unknown', sblx: '', cszt: '终审通过', year: '2026',
+  }, '2026-10-01T00:00:00Z', 'businessList'))
+  const { titles } = await snapshot(db, id)
+  expect(titles.map(t => t.group)).toEqual(['excluded', 'eligible', 'eligible'])
+  expect(titles[1]!.effectiveQualification?.supportingTitle).toBeUndefined()
+  expect(titles[2]!.effectiveQualification?.supportingTitle).toBe('specialized_sme')
+})
+
+it('does not let a review of a future cycle without a decision year suppress a current application', async () => {
+  const { id } = await platformCandidate([{ eventType: 'review', year: 2027, batchSeq: 1, decidedYear: null, reviewOutcome: null }])
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, id: 'current', sblx: '申请', cszt: '终审通过', year: '2025',
+  }, '2026-10-01T00:00:00Z', 'queryList'))
+  expect(await read(id)).toMatchObject({
+    group: 'eligible', effectiveQualification: { source: { matter: 'apply' } },
+    evidence: [{ eventType: 'review', year: 2027, decidedYear: null }],
+  })
 })

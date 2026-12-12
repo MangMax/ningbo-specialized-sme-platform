@@ -55,7 +55,11 @@ playwright-report
 /README.md
 /DEPLOYMENT.md
 /compose.yaml
-/scripts
+/scripts/*
+!/scripts/admin-auth.mjs
+!/scripts/initialize-postgresql.mjs
+!/scripts/check-postgresql.mjs
+!/scripts/shared-schema-table-owners.json
 /tests
 /test
 /e2e

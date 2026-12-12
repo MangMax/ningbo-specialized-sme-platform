@@ -64,6 +64,7 @@ function registerExecutor(run: PostgresJobSpec['run']) {
       ...currentRosterExportSpec.postgres,
       parse: undefined,
       prepare: undefined,
+      submissionBlock: undefined,
       validateSubmission: undefined,
       run,
     },

@@ -1,7 +1,7 @@
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { createRosterImportClient, type RosterImportRequest } from '../../../layers/sme-roster/lib/roster-import-client'
 import { reviewPostgresFixtureRows } from './fixtures/reviewed-announcement-postgres'
-import { readDevelopmentDiscovery } from '../current-export/fixtures/specialized-export'
+import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 import { spawnCompiledApp, reserveLoopbackPort, waitForHttp, stopOwnedChild, withTestAuthSecret } from '../../support/owned-process.mjs'
 import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin, SYNTHETIC_ADMIN_EMAIL } from '../../support/admin-auth'
 import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'

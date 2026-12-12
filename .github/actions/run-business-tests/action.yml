@@ -1,0 +1,28 @@
+name: Verify selected group
+description: Keep a single workflow deadline and verify the exact group report
+inputs:
+  group:
+    description: Selected business group
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run tests within the workflow time budget
+      shell: bash
+      env:
+        BUSINESS_GROUP: ${{ inputs.group }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        bash .github/actions/run-business-tests/within-budget.sh node scripts/business-test-groups.mjs run "$BUSINESS_GROUP" \
+          --reporter=default --reporter=json --outputFile=test-results.json
+        node scripts/verify-test-report.mjs "$BUSINESS_GROUP" test-results.json | tee -a "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: always()
+      with:
+        name: ${{ inputs.group }}-results
+        path: |
+          test-results.json
+          /tmp/export-188-*/missing-log-event.json
+        if-no-files-found: warn
+        retention-days: 7

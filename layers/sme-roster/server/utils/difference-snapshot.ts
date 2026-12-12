@@ -121,11 +121,14 @@ export async function runSnapshot(ctx: SnapshotContext, base: Receipt, cookie: s
   return { result, progress: { done: result.items.length-result.counts.unfinished, total: result.items.length }, ...(result.counts.unfinished ? { error: 'Snapshot unfinished: identity, provider failure or pagination coverage gaps' } : {}) }
 }
 
+const dedicatedEndpoint = 'Use dedicated difference-snapshots endpoint for verified prestart backup'
+
 export const differenceSnapshotSpec: JobSpec = {
   kind: SNAPSHOT_KIND, status: 'ready', summary: '公布企业平台业务采集',
   paramsHint: 'Use POST /api/roster/difference-snapshots; backup must precede task writes',
-  parse: () => ({ ok: false, message: 'Use dedicated difference-snapshots endpoint for verified prestart backup' }),
+  parse: () => ({ ok: false, message: dedicatedEndpoint }),
   postgres: {
+    submissionBlock: () => ({ statusCode: 400, message: dedicatedEndpoint }),
     taskCenter: { summaries:summarizePostgresSnapshots },
     async run(ctx) {
       const job = (await getJob(ctx.db,ctx.jobId))!.row

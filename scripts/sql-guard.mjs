@@ -237,16 +237,25 @@ function key(entry) {
 function decodeEntry(path, token, reason) {
   const [, code, signature, count] = /^([A-Z])([A-Za-z0-9_-]{43})(?::([1-9][0-9]*))?$/.exec(token) ?? []
   const rule = rules.get(code)
-  if (!path || !rule || reason === '') throw new Error('Invalid SQL baseline entry: ' + path + ' ' + token)
+  if (!path || !rule || (reason !== undefined && !reason.trim())) throw new Error('Invalid SQL baseline entry: ' + path + ' ' + token)
   return { path, rule, signature, count: Number(count ?? 1), reason }
 }
 
-export function readBaseline() {
-  return readFileSync(baselinePath, 'utf8').trimEnd().split('\n').filter(line => !line.startsWith('#')).flatMap(line => {
+export function readBaseline(source = readFileSync(baselinePath, 'utf8')) {
+  return source.replace(/\r?\n$/, '').split(/\r?\n/).filter(line => !line.startsWith('#')).flatMap(line => {
     const [path, tokens, reason] = line.split('\t')
     if (!tokens) throw new Error('Invalid SQL baseline line: ' + line)
     return tokens.split(',').map(token => decodeEntry(path, token, reason))
   })
+}
+
+export function checkLegacy(previous, current) {
+  const limits = new Map(previous.filter(entry => !entry.reason).map(entry => [key(entry), entry.count]))
+  for (const entry of current) {
+    if (!entry.reason && entry.count > (limits.get(key(entry)) ?? 0)) {
+      throw new Error('New or increased legacy SQL requires a reviewed reason: ' + entry.path + ' ' + entry.signature)
+    }
+  }
 }
 
 export function baselineText(entries) {
@@ -284,6 +293,11 @@ function main() {
   const mode = process.argv[2]
   const rows = inventory(undefined, mode === '--inventory')
   const baseline = readBaseline()
+  const base = process.env.SQL_GUARD_BASE
+  if (base) {
+    if (!/^[a-f0-9]{40}$/.test(base)) throw new Error('Expected full SQL_GUARD_BASE commit')
+    checkLegacy(readBaseline(git(['show', base + ':scripts/sql-guard-baseline.tsv'])), baseline)
+  }
   const allowed = new Map(baseline.map(entry => [key(entry), entry]))
   if (allowed.size !== baseline.length) throw new Error('Duplicate SQL baseline entry')
   if (mode === '--inventory') {

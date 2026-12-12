@@ -1,7 +1,8 @@
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
-import { ratioFormula } from '../../lib/metrics'
+import { annualObservations } from './source-observations'
+import { metrics, ratioFormula } from '../../lib/metrics'
 import { percentage } from './indicator-calculation'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { z } from 'zod'
 import { usePostgresDirectoryDb } from '../../../../db/postgresql/client'
@@ -25,25 +26,27 @@ export async function recordValue(input: z.infer<typeof valueInput>) {
 export function adoptValue(input: z.infer<typeof adoptionInput>) {
   return usePostgresDirectoryDb().transaction(async tx => {
     const [scope] = await tx.select({ enterpriseId: val.enterpriseId, metric: val.metric, year: val.year, basis: val.basis })
-      .from(val).where(eq(val.id, input.valueId))
-    if (!scope) throw createError({ statusCode: 404, message: '未找到材料版本。' })
+      .from(val).where(and(eq(val.id, input.valueId), isNull(val.sourceRowId)))
+    const metric = metrics.find(key => key === scope?.metric)
+    if (!scope || !metric) throw createError({ statusCode: 404, message: '未找到材料版本。' })
     const lockKey = JSON.stringify([scope.enterpriseId, scope.metric, scope.year, scope.basis])
     // Drizzle exposes row locks, but the first decision has no row to lock.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(21786, hashtext(${lockKey}))`)
-    const [current] = await tx.select({ id: ad.id }).from(ad).where(and(inScope(ad, scope), eq(ad.isCurrent, true)))
+    const [current] = await tx.select({ id: ad.id }).from(ad).where(and(inScope(ad, { ...scope, metric }), eq(ad.isCurrent, true)))
     if ((current?.id ?? null) !== input.predecessorId) throw createError({ statusCode: 409, message: '当前采用值已更新，请核对最新材料后重新决定。' })
     if (current) await tx.update(ad).set({ isCurrent: false }).where(eq(ad.id, current.id))
-    const [decision] = await tx.insert(ad).values({ ...scope, valueId: input.valueId, actor: input.actor, reason: input.reason }).returning()
+    const [decision] = await tx.insert(ad).values({ ...scope, metric, valueId: input.valueId, actor: input.actor, reason: input.reason }).returning()
     return decision!
   })
 }
 
 export function provenance(scope: IndicatorScope) {
   return usePostgresDirectoryDb().transaction(async tx => {
-    const values = await tx.select().from(val).where(inScope(val, scope)).orderBy(desc(val.id))
+    const values = await tx.select().from(val).where(and(inScope(val, scope), isNull(val.sourceRowId))).orderBy(desc(val.id))
     const ids = values.flatMap(v => [v.numeratorId, v.denominatorId]).filter((id): id is number => id !== null)
     const history = await tx.select().from(ad).where(inScope(ad, scope)).orderBy(desc(ad.id))
-    return { values, history, ...(ids.length ? { operands: await tx.select().from(val).where(inArray(val.id, ids)) } : {}) }
+    const observations = await annualObservations(tx, scope.enterpriseId, scope.year)
+    return { values, history, ...(observations.length && { observations }), ...(ids.length ? { operands: await tx.select().from(val).where(inArray(val.id, ids)) } : {}) }
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
 }
 
