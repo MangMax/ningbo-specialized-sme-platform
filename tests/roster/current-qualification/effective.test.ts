@@ -328,3 +328,14 @@ it('keeps independent lower qualification when a giant process has no matter', a
   expect(titles[1]!.effectiveQualification?.supportingTitle).toBeUndefined()
   expect(titles[2]!.effectiveQualification?.supportingTitle).toBe('specialized_sme')
 })
+
+it('does not let a review of a future cycle without a decision year suppress a current application', async () => {
+  const { id } = await platformCandidate([{ eventType: 'review', year: 2027, batchSeq: 1, decidedYear: null, reviewOutcome: null }])
+  await seedPostgresPlatformQuery(db, collectionCommand({
+    ...identity, id: 'current', sblx: '申请', cszt: '终审通过', year: '2025',
+  }, '2026-10-01T00:00:00Z', 'queryList'))
+  expect(await read(id)).toMatchObject({
+    group: 'eligible', effectiveQualification: { source: { matter: 'apply' } },
+    evidence: [{ eventType: 'review', year: 2027, decidedYear: null }],
+  })
+})
