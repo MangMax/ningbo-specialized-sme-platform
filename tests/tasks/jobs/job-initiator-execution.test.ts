@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { closePostgresAuthDb, usePostgresAuthDb } from '../../../db/postgresql/auth-client'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
@@ -26,10 +26,11 @@ import {
 } from '../../../layers/sme-roster/server/utils/difference-snapshot'
 import { dispatchScheduledJob, readScheduledJobs } from '../../../server/scheduling/scheduled-jobs'
 import { registerJobSpecs } from '../../../server/utils/job-specs'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 let dir: string
 let pool: pg.Pool
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>>
 let auth: ReturnType<typeof createStandaloneBetterAuth>
 
@@ -53,7 +54,8 @@ beforeAll(async () => {
   vi.stubEnv('NUXT_DB_READONLY', '0')
   vi.stubEnv('NUXT_ROSTER_EXPORT_DIR', join(dir, 'exports'))
   mkdirSync(join(dir, 'exports'), { recursive: true })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   initializeWorkerLogging()
   registerJobSpecs()
   registerPlatformBatchJob()
@@ -74,7 +76,7 @@ afterAll(async () => {
     await stopJobs()
     await closeApplicationLogging()
     await Promise.all([closePostgresDirectoryDb(), closePostgresAuthDb()])
-    await pool?.end()
+    await fixturePool?.close()
   } finally {
     vi.unstubAllEnvs()
     postgres?.close()

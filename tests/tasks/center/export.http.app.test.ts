@@ -4,18 +4,19 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { newJobId } from '../../../layers/core/lib/job'
 import ExcelJS from 'exceljs'
 import { registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { reserveLoopbackPort, waitForHttp, stopOwnedChild } from '../../support/owned-process.mjs'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 import { readDevelopmentDiscovery } from '../../support/development-discovery.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'task-export-121-'))
 const headers = { 'content-type': 'application/json', authorization: 'Bearer synthetic-121' }
 const exportDir = join(dir, 'exports')
 const pullKinds = ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 let pool: pg.Pool
 let baseUrl: string, stop: () => Promise<void>
@@ -81,7 +82,8 @@ async function startService(sourceSocket?: string) {
 }
 beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir })
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   await registerFixtureAdmin(pool, 'synthetic-121')
   const { rows: [enterprise] } = await pool.query(
     "INSERT INTO business.enterprise (name, name_norm, uscc_norm, city) VALUES ('合成现名', '合成现名', '001234567890123456', '宁波市') RETURNING id",
@@ -102,7 +104,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try { await stop?.() }
   finally {
-    await pool?.end()
+    await fixturePool?.close()
     postgres?.close()
     rmSync(dir, { recursive: true, force: true })
   }

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import pg from 'pg'
+import type pg from 'pg'
 import { newJobId } from '../../../layers/core/lib/job'
 import { closePostgresDirectoryDb, usePostgresDirectoryDb } from '../../../db/postgresql/client'
 import { applicationLogs, closeApplicationLogging, initializeWorkerLogging } from '../../../layers/core/lib/logging'
@@ -12,11 +12,12 @@ import { getJob } from '../../../layers/core/server/utils/job-store-postgres'
 import { startJobs, stopJobs } from '../../../layers/core/server/utils/postgres-jobs'
 import { runPostgresMixedImport } from '../../../layers/sme-roster/server/utils/roster-mixed-import-postgres'
 import { registerFixtureAdmin } from '../../support/admin-auth'
-import { postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
+import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
 
 const fixtureInitiator = { type: 'admin', id: 'fixture-admin-u1', via: 'api_key' } as const
 
 let root: string, pool: pg.Pool
+let fixturePool: ReturnType<typeof postgresFixturePool> | undefined
 let postgres: Awaited<ReturnType<typeof postgresRuntimeFixture>> | undefined
 const db = usePostgresDirectoryDb
 beforeAll(async () => {
@@ -24,7 +25,8 @@ beforeAll(async () => {
   postgres = await postgresRuntimeFixture({ dir: root })
   for (const [key, value] of Object.entries(postgres.env)) vi.stubEnv(key, value)
   vi.stubEnv('NUXT_DB_READONLY', '0')
-  pool = new pg.Pool({ connectionString: postgres.url })
+  fixturePool = postgresFixturePool({ connectionString: postgres.url })
+  pool = fixturePool.pool
   await registerFixtureAdmin(pool, 'fixture-main-sync-token')
   initializeWorkerLogging()
 }, 90_000)
@@ -36,7 +38,7 @@ afterAll(async () => {
   try {
     await closeApplicationLogging()
     await closePostgresDirectoryDb()
-    await pool?.end()
+    await fixturePool?.close()
   } finally {
     vi.unstubAllEnvs()
     postgres?.close()
