@@ -19,8 +19,9 @@ afterAll(async () => {
 async function call(name: string, args: Record<string, unknown>) {
   const result = await client.callTool({ name, arguments: args })
   expect(result.isError).not.toBe(true)
+  if (!Array.isArray(result.content)) throw new Error('Invalid MCP content')
   const block = result.content[0]
-  if (block?.type !== 'text') throw new Error('Missing MCP text result')
+  if (block?.type !== 'text' || typeof block.text !== 'string') throw new Error('Missing MCP text result')
   return JSON.parse(block.text)
 }
 
