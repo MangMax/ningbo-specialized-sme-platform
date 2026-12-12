@@ -6,7 +6,7 @@ import { rows, businessIdentity } from '../fixtures/specialized-export'
 import type { QualificationCase } from "../../current-qualification/fixtures/cycle-cases"
 
 type ExportFixture = ReturnType<typeof import('../fixtures/native-workbook').nativeWorkbookFixture>
-export type EffectiveQualificationCase = Omit<QualificationCase, 'sheet' | 'note'> & { sheet: '有效企业' | '已到期' | '未认定'; lowerSheet?: '有效企业' | '已到期' | '未认定' }
+export type EffectiveQualificationCase = Omit<QualificationCase, 'sheet' | 'note'> & { expectedCurrentCount?: number; sheet: '有效企业' | '已到期' | '未认定'; lowerSheet?: '有效企业' | '已到期' | '未认定' }
 type ExportCase = EffectiveQualificationCase & Awaited<ReturnType<ExportFixture['candidate']>>
 type ReferenceAssertion = (c: ExportCase, title: string, row: ReturnType<typeof rows>[number]) => void | Promise<void>
 
@@ -51,11 +51,12 @@ export function currentQualificationWorkbookAssertions(f: ExportFixture, assertR
         expect.soft(row[5],c.id).toBe(label)
         expect.soft(row[6]??null,c.id).toBe(c.first==null?null:String(c.first))
         await assertReferences(c,title,row)
-        expect.soft(row[12]?.match(/synthetic-118\.xlsx/g)?.length??0,c.id).toBe(c.events.length-(c.missing?.length??0))
+        const currentCount = c.expectedCurrentCount ?? c.events.length
+        expect.soft(row[12]?.match(/synthetic-118\.xlsx/g)?.length??0,c.id).toBe(currentCount-(c.missing?.length??0))
         expect.soft(row[7]?.match(/正式出处待核/g)?.length??0,c.id).toBe(c.missing?.length??0)
         expect.soft(row[13],c.id).toBe(c.sheet)
         if(c.missing?.length) expect.soft(row[15],c.id).toContain('正式公布出处缺失')
-        expect.soft(row[7]?.split('\n').length??0,c.id).toBe(c.events.length)
+        expect.soft(row[7]?.split('\n').length??0,c.id).toBe(currentCount)
         expect.soft(row[7]?.match(/原认定年份待核/g)?.length??0,c.id).toBe(c.events.filter(e=>e.year==null).length)
         expect.soft(row[7]?.match(/结论年份待核/g)?.length??0,c.id).toBe(c.events.filter(e=>e.eventType==='review'&&e.decidedYear==null).length)
         expect.soft(row[7]?.match(/复核结论待核/g)?.length??0,c.id).toBe(c.events.filter(e=>e.eventType==='review'&&e.reviewOutcome==null).length)
