@@ -22,7 +22,7 @@ it('matches multiple memberships without inventing applications and never assign
       { sourceId: 2, creditCode: '91330200000000002L', declareYear: 2026 },
       { sourceId: 3, creditCode: null, declareYear: 2027 },
     ],
-    sessions: [1, 2, 3, 42, null].map((applicationId, i) => ({ ...detail, sourceId: i + 1, applicationId })),
+    sessions: [1, 2, 3, 42, null].map((applicationId, i) => ({ ...detail, creditCode: '91330200000000003P', sourceId: i + 1, applicationId })),
   }, owners)
   expect(result.memberships).toMatchObject([{ sourceId: '1', enterpriseId: 21 }, { sourceId: '2', enterpriseId: 21 }])
   expect(result.applications).toEqual([{ sourceId: 1, enterpriseId: 23, declareYear: 2025 }])

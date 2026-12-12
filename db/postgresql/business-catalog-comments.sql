@@ -744,3 +744,14 @@ SELECT to_regclass('business.enterprise_visit') IS NOT NULL AS has_enterprise_hi
 \if :has_enterprise_history
 \ir enterprise-history-comments.sql
 \endif
+
+SELECT to_regclass('business.cultivation_application') IS NOT NULL AS has_cultivation \gset
+\if :has_cultivation
+\ir cultivation-comments.sql
+\endif
+
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+  WHERE table_schema = 'business' AND table_name = 'enterprise_indicator_value' AND column_name = 'source_uscc') AS has_indicator_source \gset
+\if :has_indicator_source
+\ir indicator-source-comments.sql
+\endif

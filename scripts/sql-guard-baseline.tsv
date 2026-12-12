@@ -37,7 +37,7 @@ db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
 db/postgresql/bootstrap.sql	FqVqY3nKF1cN8l6g8JRp4szNehgBi9lGBVQwNKZ6sxUc	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	FElfRP0D7GROz76iBz9C76UfwYGTyfgdI4Ypr1lrBuVk	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/business-catalog-comments.sql	FRcvntIxD1Lk9J7jD9-kuTO2dIVeSIUJ2M80QzAy-iSE	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
 db/postgresql/economic-indicator-comments.sql	F8w0PER7vhSVsj5OA8AXAn4n3h1jaDHCqNUoDHOz9KFM	以 PostgreSQL 目录注释描述指标及采用历史，同一份文件供新建及升级复用。
@@ -537,18 +537,20 @@ layers/core/server/utils/jobs/legacy-enterprise-source.ts	CAGkL075GIer2fDflbjd1l
 layers/core/server/utils/jobs/legacy-enterprise-source.ts	CkLJrSmPReTHW6yIFWOgTkZCGQyucsoYF6j0bMNpp7X8	Drizzle 0.45 拼接 MySQL 一致快照和只读模式时缺少逗号，显式以两项特性启动事务。
 layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q	MySQL 只读投影培育库成员，保留无符号来源编号。
 layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
-layers/cultivation/server/source.ts	L5m49Lz4RH3bhKvM_8ptNkEuIlzAte8-wz7pLpB94F_k	MySQL 只读投影按申报关联的辅导原值。
-db/postgresql/indicator-source.sql	FGxRBKPnPec2n_dJaF9ZfvJcfKBgWW-G0k4LH7FUbLmw	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
+layers/cultivation/server/source.ts	LzJfGZEaDLVhxNt5IJnV-SUfO21HXoWyjMPDMxqZvkuE	MySQL 只读投影按申报关联的辅导原值。
+db/postgresql/indicator-source.sql	FUSpYqgGZPuykKIZT2kfGowlK9PurLXOFwaY7TVR0ekk	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
 layers/economic-indicators/server/utils/indicator-pull.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
-upgrade/pg/2026-12-indicator-source/apply.sql	FSXO8JZRbHWTEt9ejekiEKKlEJIMBxaJ_NbombcQWtJs	在事务中为已有指标材料表增加可空来源行号。
+upgrade/pg/2026-12-indicator-source/apply.sql	F5c704r5kWRJfm_MKp0VfnaROq96_IeLDkE1zcwcBMzs	在事务中为已有指标材料表增加可空来源行号。
 layers/cultivation/lib/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
 layers/cultivation/server/history.ts	TnscTz72vp4sRe02TZW7xsZYJAZYfS0zOYgokDlDaOSs	申报倒序时无年度记录排末，不参与最新年度。
 layers/cultivation/server/history.ts	TwULr-bnnCiq9bn4XlL9XfyltVrbc0H-Pdpg1NhBXim8	同轮辅导时间倒序，空时间排末。
 layers/cultivation/server/sync.ts	TQVZUTWon0-mZUJ5z8JvCUVetsx2yKUNNMh9cUtAhaPg	按来源主键更新，列名仅取自模块表声明并由 Drizzle 引用。
-db/postgresql/cultivation.sql	FQtJdSccF3ogtKXUdUCF93z_S79n0NKY4r6jgnlzyZxI	培育成员、申报、辅导的建表约束与中文目录注释。
-upgrade/pg/2026-12-cultivation/apply.sql	FV5o4Anrjf3uh0yHaiSeFtBVPxEkx24P42VQbqwaITuE	已有库单事务安装培育与申报模块，复用新装结构。
+db/postgresql/cultivation.sql	FhZ0CiCRcVq-8Mg8LSJvq4ByCX6Whr6oaOU4GfyyY4WU	培育成员、申报、辅导的建表约束与中文目录注释。
+upgrade/pg/2026-12-cultivation/apply.sql	FS7m1jt7H_e1p1B-I2mebWBtPE6bM5hddogp4PM39eZc	已有库单事务安装培育与申报模块，复用新装结构。
 layers/enterprise-history/server/utils/history-pull.ts	LT__PavZ74IV7V-_eiMwPE0w7aFKCj6uYvB_kmPrrVqs	只读旧源走访原单，限定身份、日期、分类、状态、诉求和建议。
 layers/enterprise-history/server/utils/history-pull.ts	L7-REXZjRYQgVgoBDOUd9ca3wOF5bevDKZL38PGwd5o4	同一只读快照独立读取转办，原单和走访编号转文本以保留无符号大整数。
-db/postgresql/enterprise-history-comments.sql	FsaQddcbSfAwb_3il23X8FtYeXEcCpkgUbPd4ga5r1XA	走访与转办原单的表和列注释，新装和存量升级共用。
-db/postgresql/enterprise-history-schema.sql	F_S_q-yQdbAtPddRC5DKWN8ZkEgsa6YFLUXHh4hGnsDo	经批准的企业走访和转办原单两表及企业查询索引。
+db/postgresql/enterprise-history-comments.sql	FLhiC2GHWuvn3nQUxmGMK42JGGD6dyesIyFT0A4HkMj8	走访与转办原单的表和列注释，新装和存量升级共用。
+db/postgresql/enterprise-history-schema.sql	FNMefE1HDBgoJTfOD7npdZF_efAiiAnqzovnH0PEbNHw	经批准的企业走访和转办原单两表及企业查询索引。
 upgrade/pg/2026-12-enterprise-history/apply.sql	FmZx8Kk9R_LY8Vms1U6nJ4_iBojtT4huHI7OykTvk7Q8	在存量 PG19 事务中安装企业走访与转办表及注释。
+db/postgresql/indicator-source-comments.sql	FJjHxfYAfbKpApcosN7_8RDmjMwPfGfue92cwlrNp5DM	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。
+db/postgresql/cultivation-comments.sql	Fsiyp4FcsL0MSMePCRpZ8M4k4L07Ac2EjeIGQ3KYJ51c	Drizzle 无 COMMENT ON 构造器，新库、存量升级和目录注释恢复共用一份列说明。

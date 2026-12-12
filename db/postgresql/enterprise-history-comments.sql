@@ -1,6 +1,6 @@
 COMMENT ON TABLE business.enterprise_visit IS '旧系统 nb_zjtx.enterprise_visit 的走访原单，只读查阅。';
 COMMENT ON COLUMN business.enterprise_visit.source_id IS '走访原单主键 id。';
-COMMENT ON COLUMN business.enterprise_visit.enterprise_id IS '按走访自身统代匹配的企业。';
+COMMENT ON COLUMN business.enterprise_visit.enterprise_id IS '按走访自身统代匹配的企业，归属待核时为空。';
 COMMENT ON COLUMN business.enterprise_visit.declare_year IS '申报年份。';
 COMMENT ON COLUMN business.enterprise_visit.visit_date IS '走访服务日期，未登记时留空。';
 COMMENT ON COLUMN business.enterprise_visit.visit_type IS '旧系统走访类型代码。';
@@ -10,7 +10,7 @@ COMMENT ON COLUMN business.enterprise_visit.appeal_resolution_suggestion IS '办
 
 COMMENT ON TABLE business.enterprise_transfer IS '旧系统 nb_zjtx.visit_transfer 的独立转办原单，不发起审批。';
 COMMENT ON COLUMN business.enterprise_transfer.source_id IS '转办原单主键 id，以十进制文本保留无符号大整数。';
-COMMENT ON COLUMN business.enterprise_transfer.enterprise_id IS '按转办单自身统代匹配的企业。';
+COMMENT ON COLUMN business.enterprise_transfer.enterprise_id IS '按转办单自身统代匹配的企业，归属待核时为空。';
 COMMENT ON COLUMN business.enterprise_transfer.transfer_no IS '原系统流转编号。';
 COMMENT ON COLUMN business.enterprise_transfer.source_visit_id IS '原单引用的走访号，走访缺失或身份冲突时仍保留原值。';
 COMMENT ON COLUMN business.enterprise_transfer.visit_link_status IS '本次读取的关联结果，linked 同企，missing 无对应走访，conflict 身份不一致。';

@@ -13,6 +13,7 @@ interface Application {
   declareYear: number | null
 }
 interface Session {
+  creditCode: string | null
   sourceId: number
   applicationId: number | null
   roundNumber: number | null
@@ -39,7 +40,7 @@ export function readCultivationSource(signal: AbortSignal): Promise<CultivationS
       SELECT id AS sourceId, social_credit_code AS creditCode, declare_year AS declareYear
       FROM enterprise_mentoring ORDER BY id`),
     sessions: await query<Session>(`
-      SELECT id AS sourceId, enterprise_mentoring_id AS applicationId, mentoring_round AS roundNumber,
+      SELECT id AS sourceId, social_credit_code AS creditCode, enterprise_mentoring_id AS applicationId, mentoring_round AS roundNumber,
         mentoring_time AS conductedAt, issue_description AS issueDescription,
         next_step_suggestion AS nextStepSuggestion, organizer_opinion AS organizerOpinion,
         department_opinion AS departmentOpinion
@@ -56,8 +57,14 @@ export function matchCultivation(source: CultivationSource, owners: Map<string, 
   const memberships = source.memberships.flatMap(resolve)
   const applications = source.applications.flatMap(resolve)
   const matched = new Set(applications.map(row => row.sourceId))
-  const sessions = source.sessions.flatMap(row => row.applicationId != null && matched.has(row.applicationId)
-    ? [{ ...row, applicationId: row.applicationId }] : [])
+  const codes = new Map(source.applications.map(row => [row.sourceId, legacyEnterpriseUscc(row.creditCode).code]))
+  const sessions = source.sessions.flatMap(({ creditCode, applicationId, ...row }) => {
+    if (applicationId == null || !matched.has(applicationId)) return []
+    // The application owns the round. An explicit conflicting detail code vetoes the link.
+    const detail = legacyEnterpriseUscc(creditCode)
+    if (detail.code && detail.code !== codes.get(applicationId)) return []
+    return [{ ...row, applicationId }]
+  })
 
   return { memberships, applications, sessions }
 }

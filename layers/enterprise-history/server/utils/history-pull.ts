@@ -52,7 +52,7 @@ export const historyPullSpec: JobSpec = {
         return await ctx.cancelled() ? { result, cancelled: true } : { result, error: sourceFailure }
       }
       const total = source.visits.length + source.transfers.length
-      await ctx.progress(0, total)
+      if (!result) await ctx.progress(0, total)
       try {
         const counts = await ctx.db.transaction(async tx => {
           const receipt = await registerHistory(tx, source, ctx.cancelled)
@@ -74,11 +74,12 @@ export const historyPullSpec: JobSpec = {
         const rows = await db.select({ id: job.id, state: job.state, result: job.result, error: job.error })
           .from(job).where(inArray(job.id, ids))
         for (const row of rows) {
-          const retry = access.writable && (row.state === 'failed' || row.state === 'cancelled')
+          const retry = access.writable && legacyEnterpriseSourceConfigured() && (row.state === 'failed' || row.state === 'cancelled')
           const counts: HistoryPullResult | null = row.result && JSON.parse(row.result)
           summaries.set(row.id, {
             progress: {
               unit: '张原单',
+              ...(!counts && (row.state === 'queued' || row.error === sourceFailure) && { total: null }),
               ...(counts && { stage: `走访 ${counts.visits} · 转办 ${counts.transfers} · 身份待核 ${counts.pending} · 缺走访 ${counts.missing} · 关联冲突 ${counts.conflicts}` }),
             },
             ...(counts && { enterpriseHistoryPull: counts }),

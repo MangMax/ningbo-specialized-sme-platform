@@ -44,6 +44,24 @@ it('新装和存量升级均保留独立转办，重拉更新原单且不生成�
     expect((await pool.query('SELECT source_id, review_status, visit_link_status FROM business.enterprise_transfer')).rows)
       .toEqual([{ source_id: ticket.sourceId, review_status: '退回', visit_link_status: 'linked' }])
     expect((await pool.query('SELECT source_id FROM business.enterprise_visit')).rows).toEqual([{ source_id: 42 }])
+    const other = '91330200000000003P'
+    await pool.query("INSERT INTO business.enterprise(name,name_norm,uscc_norm) VALUES ('乙','乙',$1)", [other])
+    ticket.creditCode = '91330200000000005X'
+    ticket.reviewStatus = '待审核'
+    visit.creditCode = other
+    for (let i = 0; i < 2; i++) {
+      expect(await pull([visit])).toMatchObject({ visits: 1, transfers: 0, pending: 1 })
+      expect((await pool.query('SELECT enterprise_id FROM business.enterprise_transfer')).rows).toEqual([{ enterprise_id: null }])
+    }
+    ticket.creditCode = creditCode
+    expect(await pull([visit])).toMatchObject({ transfers: 1, conflicts: 1 })
+    visit.creditCode = ''
+    expect(await pull([visit])).toMatchObject({ visits: 0, pending: 1 })
+    expect((await pool.query('SELECT enterprise_id FROM business.enterprise_visit')).rows).toEqual([{ enterprise_id: null }])
+    visit.creditCode = creditCode
+    expect(await pull([visit])).toMatchObject({ visits: 1, transfers: 1, conflicts: 0 })
+    expect((await pool.query('SELECT source_id, review_status, visit_link_status FROM business.enterprise_transfer')).rows)
+      .toEqual([{ source_id: ticket.sourceId, review_status: '待审核', visit_link_status: 'linked' }])
     expect((await pool.query('SELECT count(*) FROM business.job')).rows[0].count).toBe('0')
   } finally {
     await close()

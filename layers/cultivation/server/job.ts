@@ -23,16 +23,17 @@ export const cultivationPullSpec: JobSpec = {
   postgres: {
     ...legacyPullAuthorization(legacyEnterpriseSourceConfigured),
     async run(ctx) {
-      if (!legacyPullActor(ctx.executionPrincipal, kind)) return { result: null, error: '缺少同步授权。' }
-      if (await ctx.cancelled()) return { result: null, cancelled: true }
+      const result = ctx.previousCheckpoint?.result ?? null
+      if (!legacyPullActor(ctx.executionPrincipal, kind)) return { result, error: '缺少同步授权。' }
+      if (await ctx.cancelled()) return { result, cancelled: true }
       let source
       try {
         source = await readCultivationSource(ctx.signal)
       } catch {
-        return await ctx.cancelled() ? { result: null, cancelled: true } : { result: null, error: readError }
+        return await ctx.cancelled() ? { result, cancelled: true } : { result, error: readError }
       }
       const total = source.memberships.length + source.applications.length + source.sessions.length
-      await ctx.progress(0, total)
+      if (!result) await ctx.progress(0, total)
       try {
         const result = await ctx.db.transaction(async tx => {
           const counts = await syncCultivation(tx, source, async () => {
@@ -44,7 +45,7 @@ export const cultivationPullSpec: JobSpec = {
         }, { isolationLevel: 'repeatable read' })
         return { result }
       } catch (error) {
-        if (error === cancelled) return { result: null, cancelled: true }
+        if (error === cancelled) return { result, cancelled: true }
         throw error
       }
     },
@@ -67,7 +68,7 @@ export const cultivationPullSpec: JobSpec = {
               }),
             },
             ...(row.error === readError && { error: readError }),
-            ...(retry && { capabilities: { retry: access.writable, cancel: false, retryItemIds: [], reason: '重新读取旧源并按来源编号更新。' } }),
+            ...(retry && { capabilities: { retry: access.writable && legacyEnterpriseSourceConfigured(), cancel: false, retryItemIds: [], reason: '重新读取旧源并按来源编号更新。' } }),
           }]
         }))
       },

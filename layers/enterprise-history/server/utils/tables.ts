@@ -4,7 +4,7 @@ import { enterprise } from '../../../../db/postgresql/enterprise-tables'
 
 export const visit = businessSchema.table('enterprise_visit', {
   sourceId: integer('source_id').primaryKey(),
-  enterpriseId: bigint('enterprise_id', { mode: 'number' }).notNull().references(() => enterprise.id),
+  enterpriseId: bigint('enterprise_id', { mode: 'number' }).references(() => enterprise.id),
   declareYear: integer('declare_year'),
   visitDate: date('visit_date'),
   visitType: integer('visit_type'),
@@ -15,7 +15,7 @@ export const visit = businessSchema.table('enterprise_visit', {
 
 export const transfer = businessSchema.table('enterprise_transfer', {
   sourceId: text('source_id').primaryKey(),
-  enterpriseId: bigint('enterprise_id', { mode: 'number' }).notNull().references(() => enterprise.id),
+  enterpriseId: bigint('enterprise_id', { mode: 'number' }).references(() => enterprise.id),
   transferNo: text('transfer_no').notNull(),
   sourceVisitId: text('source_visit_id'),
   visitLinkStatus: text('visit_link_status').notNull(),

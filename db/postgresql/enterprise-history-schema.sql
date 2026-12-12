@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS business.enterprise_visit (
   source_id integer PRIMARY KEY,
-  enterprise_id bigint NOT NULL REFERENCES business.enterprise(id),
+  enterprise_id bigint REFERENCES business.enterprise(id),
   declare_year integer,
   visit_date date,
   visit_type integer,
@@ -13,7 +13,7 @@ CREATE INDEX IF NOT EXISTS enterprise_visit_owner_idx
 
 CREATE TABLE IF NOT EXISTS business.enterprise_transfer (
   source_id text PRIMARY KEY,
-  enterprise_id bigint NOT NULL REFERENCES business.enterprise(id),
+  enterprise_id bigint REFERENCES business.enterprise(id),
   transfer_no text NOT NULL,
   source_visit_id text,
   visit_link_status text NOT NULL CHECK (visit_link_status IN ('linked', 'missing', 'conflict')),

@@ -16,6 +16,7 @@ it('adds cultivation history to an existing directory without changing local ent
       INSERT INTO business.cultivation_membership(source_id, enterprise_id) VALUES (18446744073709551615, 5);
       INSERT INTO business.cultivation_application(source_id, enterprise_id, declare_year) VALUES (11, 5, 2026);
       INSERT INTO business.mentoring_session(source_id, application_id, round_number) VALUES (7, 11, 2)`])
+    pg.psql(['-f', 'upgrade/pg/2026-12-cultivation/apply.sql'])
     expect(pg.psql(['-Atc', `
       SELECT e.name, m.source_id, a.declare_year, s.round_number
       FROM business.enterprise e JOIN business.cultivation_membership m ON m.enterprise_id = e.id

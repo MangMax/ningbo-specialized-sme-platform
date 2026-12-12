@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { expect, it } from 'vitest'
+import { readLatestCultivation } from '../../../layers/cultivation/public'
 import { readCultivationHistory } from '../../../layers/cultivation/server/history'
 import { syncCultivation } from '../../../layers/cultivation/server/sync'
 import { postgresFixturePool, postgresRuntimeFixture } from '../../support/postgres-fixture.mjs'
@@ -20,7 +21,7 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       const creditCode = ' ９１３３０２00000000000Ｅ '
       const member = { creditCode, libraryCode: '1', batch: '第八批', remark: null }
       const session = {
-        applicationId: 1, roundNumber: 1, conductedAt: '2024-05-01 13:00:00',
+        creditCode, applicationId: 1, roundNumber: 1, conductedAt: '2024-05-01 13:00:00',
         issueDescription: '首次', nextStepSuggestion: '建议', organizerOpinion: null, departmentOpinion: null,
       }
       const source = {
@@ -67,6 +68,29 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       expect(changed?.latestYear).toBe(2026)
       expect(changed?.memberships[0]?.batch).toBe('新批次')
       expect(changed?.applications[2]?.sessions[1]?.issueDescription).toBe('已更新')
+
+      // Previously linked rows must not follow an application to a new owner without fresh evidence.
+      source.applications[0]!.creditCode = '91330200000000003P'
+      source.applications[0]!.declareYear = 2028
+      source.applications[2]!.creditCode = null
+      source.memberships[0]!.creditCode = ''
+      source.sessions[0]!.issueDescription = '乙的新辅导'
+      source.sessions[0]!.creditCode = '91330200000000003P'
+      source.sessions.push({ ...session, sourceId: 8, issueDescription: '甲企的记录仍引用旧申报' })
+      source.sessions[1]!.applicationId = 5
+      source.sessions[2]!.applicationId = 99
+      source.sessions.splice(3, 1)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await pull()
+        const a = await readCultivationHistory(db, 1)
+        expect(a?.memberships.map(row => row.sourceId)).toEqual(['18446744073709551615'])
+        expect(a?.applications.map(row => row.sourceId)).toEqual([2, 4])
+        const b = await readCultivationHistory(db, 2)
+        expect(b?.applications).toMatchObject([{ sourceId: 1, sessions: [{ sourceId: 1, issueDescription: '乙的新辅导' }] }])
+        expect((await readLatestCultivation(db, [2])).get(2)).toMatchObject({
+          declareYear: 2028, rounds: [{ roundNumber: 1, issueDescription: '乙的新辅导' }],
+        })
+      }
     } finally {
       await connection.close()
       pg.close()

@@ -1,7 +1,12 @@
-import { getTableColumns, sql } from 'drizzle-orm'
+import { getTableColumns, inArray, sql } from 'drizzle-orm'
 import { legacyEnterpriseOwners, type PostgresJobTransaction } from '../../core/server/public'
 import { matchCultivation, type CultivationSource } from './source'
 import { application, membership, session } from './tables'
+
+function unresolved<T extends string | number>(source: { sourceId: T }[], accepted: { sourceId: T }[]) {
+  const valid = new Set(accepted.map(row => row.sourceId))
+  return source.map(row => row.sourceId).filter(id => !valid.has(id))
+}
 
 // These three tables contain source-owned columns only. The source key is immutable.
 function sourceValues(table: typeof membership | typeof application | typeof session) {
@@ -27,6 +32,24 @@ export async function syncCultivation(tx: PostgresJobTransaction, source: Cultiv
       await write(rows.slice(offset, offset + 500))
     }
   }
+  // A missing source row alone does not revoke its owner. A present but now
+  // ambiguous row must no longer appear in the previous enterprise's history.
+  await batches(unresolved(source.memberships, memberships), ids =>
+    tx.update(membership).set({ enterpriseId: null }).where(inArray(membership.sourceId, ids)))
+  await batches(unresolved(source.applications, applications), ids =>
+    tx.update(application).set({ enterpriseId: null }).where(inArray(application.sourceId, ids)))
+  await batches(unresolved(source.sessions, sessions), ids =>
+    tx.update(session).set({ applicationId: null }).where(inArray(session.sourceId, ids)))
+
+  // Detach old rounds before moving the parent. Reattach only the rows that
+  // this snapshot explicitly links to the new owner's application.
+  await batches(applications, async batch => {
+    const owners = new Map(batch.map(row => [row.sourceId, row.enterpriseId]))
+    const stored = await tx.select({ id: application.sourceId, owner: application.enterpriseId })
+      .from(application).where(inArray(application.sourceId, [...owners.keys()]))
+    const moved = stored.filter(row => row.owner !== owners.get(row.id)).map(row => row.id)
+    if (moved.length) await tx.update(session).set({ applicationId: null }).where(inArray(session.applicationId, moved))
+  })
   await batches(memberships, batch => tx.insert(membership).values(batch).onConflictDoUpdate({
     target: membership.sourceId, set: sourceValues(membership),
   }))
