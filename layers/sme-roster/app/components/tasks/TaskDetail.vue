@@ -4,7 +4,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { taskArtifactExpiry } from '../../../lib/sme-roster/task-exports'
 import type { TaskSummary } from '../../../lib/sme-roster/task-summary'
-import { LEGACY_ENTERPRISE_PULL_KIND } from '#core/lib/legacy-enterprise-pull'
 import { TASK_STATES } from '#core/lib/task-center'
 import { getTaskKind } from '#core/lib/task-catalog'
 import { useTaskSnapshot } from '#core/app/composables/useTaskSnapshot'
@@ -89,7 +88,6 @@ const current = computed(() => data.value?.id === props.id && sourceKey.value ==
 const actionReason = computed(() => {
   const state = data.value?.state
   if (!current.value || (!showActions.value && state !== 'failed' && state !== 'cancelled')) return ''
-  if (data.value?.kind === LEGACY_ENTERPRISE_PULL_KIND && !inFlight.value) return ''
   return capabilities.value?.reason ?? ''
 })
 const links = computed(() => (data.value?.links ?? []).filter(link => router.resolve(link.to).matched.length))
@@ -122,7 +120,7 @@ async function act(action: 'cancel' | 'retry') {
     cancelRequested.value = action === 'cancel' && !!result.cancelRequested
     if (!cancelRequested.value) {
       notice.value = action === 'retry'
-        ? '局部重试已受理；仅补查未完成项，已完成结果保留。'
+        ? data.value.legacyPull ? '同步重试已受理，已提交的更新保留。' : '局部重试已受理；仅补查未完成项，已完成结果保留。'
         : '服务端已处理取消请求。'
     }
     await reload(); emit('changed')
@@ -215,7 +213,7 @@ async function act(action: 'cancel' | 'retry') {
                   {{ cancellationPendingLabel ? '已请求取消' : '请求取消' }}
                 </Button>
               </template>
-              <Button v-if="canRetry" variant="outline" :disabled="pending" @click="act('retry')">重试未完成项</Button>
+              <Button v-if="canRetry" variant="outline" :disabled="pending" @click="act('retry')">{{ data.legacyPull ? '重试同步' : '重试未完成项' }}</Button>
               <slot name="actions" :task="data" :current="current" :refresh="refresh" />
             </div>
             <p v-if="actionReason" class="text-muted-foreground text-sm">{{ actionReason }}</p>

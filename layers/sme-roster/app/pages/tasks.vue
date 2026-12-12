@@ -281,7 +281,7 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
           <span v-if="row.legacyEnterprisePull" class="text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums">
             <span v-if="row.state === 'failed' || row.state === 'cancelled'" class="text-warning font-medium">部分已提交</span>
             <span v-if="row.state === 'failed' || row.state === 'cancelled'" aria-hidden="true">·</span>
-            <span>{{ row.state === 'done' && row.legacyEnterprisePull.updated === 0 ? '无企业变更' : `更新 ${row.legacyEnterprisePull.updated} 家` }}</span>
+            <span>{{ row.state === 'done' && row.legacyEnterprisePull.updated === 0 ? '无企业变更' : row.legacyPull?.reopened ? `累计更新 ${row.legacyEnterprisePull.updated} 次` : `更新 ${row.legacyEnterprisePull.updated} 家` }}</span>
             <template v-if="row.legacyEnterprisePull.pending > 0 || row.state === 'done'">
               <span aria-hidden="true">·</span>
               <span>身份待核 {{ row.legacyEnterprisePull.pending }} 条</span>
@@ -313,16 +313,22 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
         <RosterTaskDetail v-if="job" :id="job" :dated="dated" @close="closeDetail" @changed="refresh">
         <template #summary="{ task }">
           <section
-            v-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && (task.legacyEnterprisePull || task.state === 'failed' || task.state === 'cancelled')"
+            v-if="task.legacyPull"
             aria-label="旧源同步结果"
             data-testid="legacy-pull-summary"
             class="border-border bg-surface-sunken/50 flex min-w-0 flex-col gap-3 rounded-lg border p-3.5 text-sm"
           >
+            <p class="text-muted-foreground text-xs leading-relaxed">
+              {{ task.legacyPull.scheduled ? '定时服务发起' : '管理员手动发起' }}{{ task.legacyPull.reopened ? ' · 管理员已重试' : '' }}
+              · 最近成功同步：{{ task.legacyPull.lastSuccessAt ? dated(task.legacyPull.lastSuccessAt) : '暂无' }}
+            </p>
             <div v-if="task.state === 'done' && task.legacyEnterprisePull" class="flex flex-col gap-1">
               <p class="text-foreground font-medium">
                 {{ task.legacyEnterprisePull.updated === 0
                   ? '同步已完成，本次无企业资料变更。'
-                  : `同步已完成，共更新 ${task.legacyEnterprisePull.updated} 家企业基本资料。` }}
+                  : task.legacyPull.reopened
+                    ? `同步已完成，累计更新企业资料 ${task.legacyEnterprisePull.updated} 次。`
+                    : `同步已完成，共更新 ${task.legacyEnterprisePull.updated} 家企业基本资料。` }}
               </p>
               <p v-if="task.legacyEnterprisePull.updated === 0" class="text-muted-foreground text-xs leading-relaxed">
                 <template v-if="task.legacyEnterprisePull.pending > 0 || task.legacyEnterprisePull.fieldIssues > 0">
@@ -339,11 +345,11 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
               v-else-if="(task.state === 'failed' || task.state === 'cancelled') && task.legacyEnterprisePull"
               class="border-warning-border bg-warning-bg text-warning rounded-md border px-3 py-2 text-xs leading-relaxed"
             >
-              任务已{{ task.state === 'cancelled' ? '取消' : '中断' }}，以下已提交批次仍保留在企业基础库（不回滚）。原任务不支持续跑，核对后可点击下方“发起新拉取”重新同步。
+              任务已{{ task.state === 'cancelled' ? '取消' : '中断' }}，以下已提交批次仍保留在企业基础库（不回滚）。
             </div>
 
             <p v-else-if="task.state === 'failed' || task.state === 'cancelled'" class="text-muted-foreground text-xs leading-relaxed">
-              任务在提交任何批次前已{{ task.state === 'cancelled' ? '取消' : '失败' }}，企业基础库未发生变更。核对后可点击下方“发起新拉取”。
+              任务在提交任何批次前已{{ task.state === 'cancelled' ? '取消' : '失败' }}，企业基础库未发生变更。
             </p>
 
             <dl v-if="task.legacyEnterprisePull" class="grid grid-cols-2 gap-x-4 gap-y-2.5">
@@ -354,8 +360,8 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
                 </dd>
               </div>
               <div class="flex flex-col gap-0.5">
-                <dt class="text-muted-foreground text-xs">更新企业</dt>
-                <dd class="text-foreground font-semibold tabular-nums">{{ task.legacyEnterprisePull.updated }} 家</dd>
+                <dt class="text-muted-foreground text-xs">{{ task.legacyPull.reopened ? '累计更新' : '更新企业' }}</dt>
+                <dd class="text-foreground font-semibold tabular-nums">{{ task.legacyEnterprisePull.updated }} {{ task.legacyPull.reopened ? '次' : '家' }}</dd>
               </div>
               <div class="flex flex-col gap-0.5">
                 <dt class="text-muted-foreground text-xs">身份待核</dt>
@@ -386,9 +392,9 @@ watch(job, (next, previous) => { if (previous && !next) closingRow.value = previ
             <Button v-if="discoveryFailed" variant="outline" :disabled="discovering" @click="discoverExports">重新发现导出能力</Button>
           </template>
           <LegacyEnterprisePullButton
-            v-else-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && data?.authorized && (task.state === 'failed' || task.state === 'cancelled' || task.state === 'done')"
+            v-else-if="task.kind === LEGACY_ENTERPRISE_PULL_KIND && data?.authorized && task.state === 'done'"
             label="发起新拉取"
-            :variant="task.state === 'done' ? 'outline' : 'default'"
+            variant="outline"
             size="default"
             :disabled="stale || !current"
             @accepted="handleLegacyPullAccepted"

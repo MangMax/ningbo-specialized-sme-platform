@@ -809,6 +809,32 @@ describe('任务详情抽屉', () => {
     expect((post.body as { regenerateOf?: string }).regenerateOf).toBe(jobId('MW'))
   })
 
+  it('旧源中断保留批次，原任务重试与平台局部补查分别提示', async () => {
+    state.detail = platformTask({
+      kind: 'legacy-enterprise-pull', label: '旧源企业同步', group: 'enterprise', module: 'core', items: [], outcome: null,
+      progress: { done: 250, total: 300, unit: '条源记录', stage: '执行结束' },
+      legacyPull: { scheduled: true, reopened: false, lastSuccessAt: null },
+      legacyEnterprisePull: { updated: 248, fieldIssues: 1, pending: 2, committedAt: '2026-12-01T01:00:00Z' },
+      capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '重试会重新读取旧源。' },
+    })
+    const calls = installFetch(({ url, method }) => {
+      if (method === 'POST') return json({ jobId: jobId('PLT'), state: 'queued' })
+      return url.startsWith('/api/task-center/') ? json(state.detail) : json(listOf(state.list.rows, true))
+    })
+    state.query = { job: jobId('PLT') }
+    await mountPage({ attach: true })
+    const dialog = await waitForSheet()
+    expect(dialog.textContent).toContain('定时服务发起')
+    expect(dialog.textContent).toContain('最近成功同步：暂无')
+    expect(dialog.textContent).toContain('250 / 300 条')
+    expect(dialog.textContent).not.toContain('发起新拉取')
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(calls.filter(call => call.method === 'POST').map(call => call.url)).toEqual([`/api/task-center/${jobId('PLT')}/retry`])
+    expect(dialog.textContent).toContain('同步重试已受理')
+    expect(dialog.textContent).not.toContain('仅补查')
+  })
+
   it('局部重试只补查未完成项：只发一次重试请求，并说清已完成结果保留', async () => {
     state.detail = platformTask({ capabilities: { cancel: false, retry: true, retryItemIds: ['queryBusList'], reason: '仅补查本批次未完成项，保留已完成结果。' } })
     const calls = installFetch(({ url, method }) => {

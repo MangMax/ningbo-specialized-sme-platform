@@ -9,6 +9,7 @@ export interface LegacyEnterprisePullResult {
 
 declare module './task-center' {
   interface TaskSummaryExtensions {
+    legacyPull?: { scheduled: boolean; reopened: boolean; lastSuccessAt: string | null }
     legacyEnterprisePull?: LegacyEnterprisePullResult
   }
 }

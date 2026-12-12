@@ -75,6 +75,6 @@ export default defineAppModule({
   jobKinds: [
     { kind: 'render-pages', label: 'PDF 转图', group: ocr, spec: 'renderPagesSpec' },
     { kind: 'ocr', label: 'OCR 识别', group: ocr, spec: 'ocrSpec' },
-    { kind: LEGACY_ENTERPRISE_PULL_KIND, label: '旧源企业同步', group: { id: 'enterprise', label: '企业基础库' }, spec: 'legacyEnterprisePullSpec' },
+    { kind: LEGACY_ENTERPRISE_PULL_KIND, label: '旧源企业同步', group: { id: 'enterprise', label: '企业基础库' }, spec: 'legacyEnterprisePullSpec', schedule: { cron: '15 3 * * *', frequency: '每天 03:15（服务器时间）' } },
   ],
 })
