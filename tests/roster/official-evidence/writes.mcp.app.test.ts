@@ -145,6 +145,38 @@ it('commits compatible source associations and genuine same-key receipts through
   expect(await readFirst('SELECT count(*) n FROM official_evidence_row_revision')).toEqual({ n: 2 })
 }, 10000)
 async function seedPair() { await commit({ officialEvidenceAppends: [await append(1)] }); await commit({ officialEvidenceAppends: [await append(2, row({ nameRaw: null }))] }) }
+it.each([1, null])('protects earlier publication after correction with original storedFileId %s', async storedFileId => {
+  const tools = (await listAllMcpTools(params => client!.listTools(params))).tools
+  expect(tools.some(tool => tool.name === 'save_roster_batch')).toBe(true)
+  const replacement = 'corrected publication'
+  const path = 'corrected.txt'
+  const hash = createHash('sha256').update(replacement).digest('hex')
+  writeFileSync(join(filesDir, path), replacement)
+  await pool!.query("INSERT INTO stored_file(rel_path,filename,ext,bytes,sha256,created_at) VALUES($1,$1,'txt',$2,$3,'fixture')",
+    [path, replacement.length, hash])
+  await pool!.query("INSERT INTO roster_file_classification(file_id,source,kind,title_code) VALUES(2,'jxj','announcement','specialized_sme')")
+  const first = await commit({ officialEvidenceAppends: [await append(1, row({ storedFileId }))] })
+  const evidenceId = first.items.find((item: any) => item.kind === 'official_evidence').detail.evidence[0].evidenceId
+  const before = await call('get_roster_evidence', { id: evidenceId })
+  const publishedRow = row({ path, storedFileId: 2, sha256: hash, bytes: replacement.length, declaration: {
+    kind: 'independent', sourceDocument: { source: 'jxj', title: 'Correction', docNumber: null, issueDate: null, path }, basis: 'Corrected notice',
+  } })
+  await commit({ officialEvidenceCorrections: {
+    actor: { type: 'agent', id: 'synthetic' }, basis: 'Replace publication',
+    operations: [{ evidenceId, eventId: 1, recordId: 1, enterpriseId: 1, expectedVersion: before.version,
+      expectedRowRevision: 1, coordinate: { ...before.coordinate, sourceFile: path }, publishedRow }],
+  } })
+  expect((await call('get_roster_evidence', { id: evidenceId, official: 'latest' })).official.row)
+    .toMatchObject({ revision: 2, storedFileId: 2, path })
+  for (const fileId of [2, 1]) {
+    expect.soft((await call('get_file', { fileId })).referenceCount).toBe(1)
+    const result = await fetch(appBase + '/api/files/' + fileId + '?deleteDisk=1', {
+      method: 'DELETE', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: 0, idempotencyKey: 'protect-' + fileId, basis: 'Original evidence' }),
+    })
+    expect(result.status, await result.text()).toBe(409)
+  }
+})
 it('rejects a cross-owner claim atomically through actual MCP preflight and app commit', async () => {
   await seedPair()
   const input = request({ officialEvidenceAppends: [await append(3)] })

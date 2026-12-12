@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
+import { minimalPdf } from '../../support/minimal-pdf'
+import { registerEnterpriseSource } from '../../../layers/core/server/utils/enterprise-directory-postgres-write'
 import { issueFixtureApiKey, registerFixtureAdmin, signInFixtureAdmin } from '../../support/admin-auth'
 import { listAllMcpTools } from '../../support/mcp-tools'
 import { ok } from 'node:assert/strict'
 import { readDevelopmentDiscovery } from '../../roster/current-export/fixtures/specialized-export'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lstatSync, renameSync, rmSync, existsSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lstatSync, linkSync, renameSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -71,6 +74,21 @@ async function file() {
   fileIds.set(relPath, result.body.id)
   return result.body
 }
+async function upload(filename: string, content: Buffer) {
+  const headers = { ...session.headers, 'Tus-Resumable': '1.0.0' }
+  const metadata = { filename, source: 'jxj', kind: 'announcement', year: '2024', batch: '1' }
+  const create = await fetch(service.baseUrl + '/api/uploads', { method: 'POST', headers: {
+    ...headers, 'Upload-Length': String(content.length),
+    'Upload-Metadata': Object.entries(metadata).map(([k, v]) => k + ' ' + Buffer.from(v).toString('base64')).join(','),
+  } })
+  expect(create.status).toBe(201)
+  const patch = await fetch(new URL(create.headers.get('location')!, service.baseUrl), { method: 'PATCH', headers: {
+    ...headers, 'Upload-Offset': '0', 'content-type': 'application/offset+octet-stream',
+  }, body: new Uint8Array(content) })
+  expect(patch.status).toBe(204)
+  return decodeURIComponent(patch.headers.get('x-upload-path')!)
+}
+
 async function startService() {
   const cwd = resolve(import.meta.dirname, '../../..')
   const port = await reserveLoopbackPort()
@@ -120,6 +138,80 @@ async function injectMaintenanceFailure(fileId: number) {
 }
 
 describe("recoverable physical command", () => {
+  it('reserves quarantined paths while concurrent same-name uploads land, register and replay', async () => {
+    const pdfs = [1, 2, 3].map(pages => minimalPdf({ pages }))
+    const send = (content: Buffer) => upload('notice.pdf', content)
+    const register = (relPath: string) => rest('register', 'POST', { relPath, source: 'jxj', kind: 'announcement', year: 2024, batch: 1 })
+    const path = await send(pdfs[0]!)
+    expect(path).toBe('jxj/announcement/2024/1/notice.pdf')
+    const first = await register(path)
+    expect(first.status).toBe(201)
+    const id = first.body.id
+    const controls = await modernControls(id)
+    const remove = () => rest(id + '?deleteDisk=1', 'DELETE', controls)
+    const deleted = await remove()
+    expect(deleted.status).toBe(200)
+    const paths = await Promise.all(pdfs.slice(1).map(send))
+    expect.soft([...paths].sort()).toEqual(['jxj/announcement/2024/1/notice (1).pdf', 'jxj/announcement/2024/1/notice (2).pdf'])
+    const next = await Promise.all(paths.map(register))
+    expect.soft(next.map(r => r.status)).toEqual([201, 201])
+    const recover = { ...await modernControls(id), intentId: deleted.body.intent.id }
+    const restore = () => rest(id + '/physical-recovery', 'POST', recover)
+    const restored = await restore()
+    expect(restored.status).toBe(200)
+    expect(await restore()).toEqual(restored)
+    expect(await remove()).toEqual(deleted)
+    expect((await rest(id + '/physical-recovery')).body).toMatchObject({ deleteReceipt: deleted.body, recoverReceipt: restored.body })
+    const files = [first, ...next].map(r => r.body)
+    expect(new Set(files.map(f => f.id)).size).toBe(3)
+    for (const [i, content] of pdfs.entries()) {
+      const file = files[i]
+      const sha256 = createHash('sha256').update(content).digest('hex')
+      expect(file).toMatchObject({ relPath: [path, ...paths][i], sha256, bytes: content.length })
+      expect(readFileSync(join(root, file.relPath))).toEqual(content)
+      expect(await register(file.relPath)).toMatchObject({ status: 200, body: { id: file.id, sha256 } })
+    }
+  })
+  it('skips a registered path with missing bytes and a disk-only collision on the next suffix', async () => {
+    const f = await file()
+    rmSync(join(root, f.relPath))
+    const occupied = join(root, f.relPath.replace('.txt', ' (1).txt'))
+    writeFileSync(occupied, 'unregistered')
+    expect(await upload(f.filename, Buffer.from('new'))).toBe(f.relPath.replace('.txt', ' (2).txt'))
+    expect(existsSync(join(root, f.relPath))).toBe(false)
+    expect(readFileSync(occupied, 'utf8')).toBe('unregistered')
+  })
+  it('resumes recovery interrupted after linking the verified original and before unlinking quarantine', async () => {
+    const f = await file()
+    const deleted = await rest(f.id + '?deleteDisk=1', 'DELETE', await modernControls(f.id))
+    const quarantine = join(root, '.physical-quarantine', deleted.body.intent.id)
+    const original = join(root, f.relPath)
+    linkSync(quarantine, original)
+    const recovery = { ...await modernControls(f.id), intentId: deleted.body.intent.id }
+    expect((await rest(f.id + '/physical-recovery', 'POST', recovery)).status).toBe(200)
+    expect(existsSync(quarantine)).toBe(false)
+    expect(readFileSync(original, 'utf8')).toBe('original synthetic file bytes')
+  })
+  it('protects an enterprise source once across several linked enterprises without current evidence', async () => {
+    const f = await file()
+    const owners = await db.insert(enterprise).values(['甲', '乙'].map(name => ({ name, nameNorm: name }))).returning()
+    const source = { module: 'sme-roster', businessTable: 'source_document', versionKey: '1:' + f.sha256,
+      channel: 'jxj', listType: 'announcement', series: '公告', acquiredOn: null, fileId: f.id, sha256: f.sha256 }
+    await db.transaction(tx => registerEnterpriseSource(tx, source, owners.map(row => row.id)))
+    expect.soft((await rest(f.id + '/maintenance')).body.file.referenceCount).toBe(1)
+    expect((await rest(f.id + '?deleteDisk=1', 'DELETE', await modernControls(f.id))).status).toBe(409)
+    expect((await rest(f.id + '/physical-recovery')).status).toBe(404)
+    expect(readFileSync(join(root, f.relPath), 'utf8')).toBe('original synthetic file bytes')
+  })
+  it('rejects a new enterprise source if quarantine wins the file lock', async () => {
+    const f = await file()
+    const deleted = await rest(f.id + '?deleteDisk=1', 'DELETE', await modernControls(f.id))
+    expect(deleted.status).toBe(200)
+    const source = { module: 'sme-roster', businessTable: 'source_document', versionKey: '2:' + f.sha256,
+      channel: 'jxj', listType: 'announcement', series: '公告', acquiredOn: null, fileId: f.id, sha256: f.sha256 }
+    await expect(db.transaction(tx => registerEnterpriseSource(tx, source, []))).rejects.toMatchObject({ statusCode: 409 })
+    expect((await rest(f.id + '/maintenance')).body.file.referenceCount).toBe(0)
+  })
   it('quarantines original bytes and replays across transports then recovers the same identity', async () => {
     const f = await file()
     const controls = await modernControls(f.id)
@@ -153,6 +245,7 @@ describe("recoverable physical command", () => {
       expect(readFileSync(join(root, '.physical-quarantine', pending.intent.id), 'utf8')).toBe('original synthetic file bytes')
     } finally { await clearFailure() }
     const pending = (await rest(`${f.id}/physical-recovery`)).body
+    expect(await upload(f.filename, Buffer.from('other'))).toBe(f.relPath.replace('.txt', ' (1).txt'))
     const recovered = await rest(`${f.id}/physical-recovery`, 'POST', { intentId: pending.intent.id, ...await modernControls(f.id) })
     expect(recovered.status).toBe(200)
     expect(recovered.body.intent.state).toBe('recovered')
