@@ -20,7 +20,7 @@ const { data, error, isLoading, refetch } = useQuery({
     <template #actions>
       <Button as-child variant="outline" size="sm"><NuxtLink to="/enterprise-library">返回企业基础库</NuxtLink></Button>
     </template>
-    <SectionCard :title="data?.name ?? '企业历史'" description="来源为旧系统 nb_zjtx 的 visit_transfer 和 enterprise_visit。">
+    <SectionCard :title="data?.name ?? '企业历史'">
       <template #actions>
         <Button size="sm" variant="outline" :disabled="isLoading" @click="refetch()">刷新</Button>
       </template>
@@ -61,6 +61,10 @@ const { data, error, isLoading, refetch } = useQuery({
           </article>
         </section>
       </div>
+      <details v-if="data" class="mt-4 border-t pt-3 text-sm text-muted-foreground">
+        <summary class="cursor-pointer text-foreground">数据出处</summary>
+        <p class="mt-2 wrap-anywhere">转办单按原单号对应旧系统的 <code>nb_zjtx.visit_transfer.id</code>，走访按走访号对应 <code>nb_zjtx.enterprise_visit.id</code>。</p>
+      </details>
     </SectionCard>
   </WorkspacePage>
 </template>
