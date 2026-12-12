@@ -1,5 +1,5 @@
 import { getTableColumns, inArray, sql } from 'drizzle-orm'
-import { legacyEnterpriseOwners, type PostgresJobTransaction } from '../../core/server/public'
+import { legacyEnterpriseOwners, legacyEnterpriseUscc, type PostgresJobTransaction } from '../../core/server/public'
 import { matchCultivation, type CultivationSource } from './source'
 import { application, membership, session } from './tables'
 
@@ -24,7 +24,7 @@ export interface PullCounts {
 
 export async function syncCultivation(tx: PostgresJobTransaction, source: CultivationSource, checkCancelled: () => Promise<void>): Promise<PullCounts> {
   const owners = await legacyEnterpriseOwners(tx)
-  const { memberships, applications, sessions } = matchCultivation(source, owners)
+  const { memberships, applications, sessions: candidates } = matchCultivation(source, owners)
 
   async function batches<T>(rows: T[], write: (batch: T[]) => Promise<unknown>) {
     for (let offset = 0; offset < rows.length; offset += 500) {
@@ -38,8 +38,6 @@ export async function syncCultivation(tx: PostgresJobTransaction, source: Cultiv
     tx.update(membership).set({ enterpriseId: null }).where(inArray(membership.sourceId, ids)))
   await batches(unresolved(source.applications, applications), ids =>
     tx.update(application).set({ enterpriseId: null }).where(inArray(application.sourceId, ids)))
-  await batches(unresolved(source.sessions, sessions), ids =>
-    tx.update(session).set({ applicationId: null }).where(inArray(session.sourceId, ids)))
 
   // Detach old rounds before moving the parent. Reattach only the rows that
   // this snapshot explicitly links to the new owner's application.
@@ -50,6 +48,20 @@ export async function syncCultivation(tx: PostgresJobTransaction, source: Cultiv
     const moved = stored.filter(row => row.owner !== owners.get(row.id)).map(row => row.id)
     if (moved.length) await tx.update(session).set({ applicationId: null }).where(inArray(session.applicationId, moved))
   })
+  // A new detail may rely on its application alone. Once detached, a known
+  // detail must identify the new owner explicitly, even on subsequent pulls.
+  const missingCodes = source.sessions.filter(row => !legacyEnterpriseUscc(row.creditCode).code)
+  const previousLinks = new Map<number, number | null>()
+  await batches(missingCodes, async batch => {
+    const stored = await tx.select({ id: session.sourceId, parent: session.applicationId })
+      .from(session).where(inArray(session.sourceId, batch.map(row => row.sourceId)))
+    for (const row of stored) previousLinks.set(row.id, row.parent)
+  })
+  const sessions = candidates.filter(row =>
+    !previousLinks.has(row.sourceId) || previousLinks.get(row.sourceId) === row.applicationId)
+  await batches(unresolved(source.sessions, sessions), ids =>
+    tx.update(session).set({ applicationId: null }).where(inArray(session.sourceId, ids)))
+
   await batches(memberships, batch => tx.insert(membership).values(batch).onConflictDoUpdate({
     target: membership.sourceId, set: sourceValues(membership),
   }))

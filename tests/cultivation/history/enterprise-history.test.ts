@@ -21,7 +21,7 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       const creditCode = ' ９１３３０２00000000000Ｅ '
       const member = { creditCode, libraryCode: '1', batch: '第八批', remark: null }
       const session = {
-        creditCode, applicationId: 1, roundNumber: 1, conductedAt: '2024-05-01 13:00:00',
+        creditCode: creditCode as string | null, applicationId: 1, roundNumber: 1, conductedAt: '2024-05-01 13:00:00',
         issueDescription: '首次', nextStepSuggestion: '建议', organizerOpinion: null, departmentOpinion: null,
       }
       const source = {
@@ -70,6 +70,8 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       expect(changed?.applications[2]?.sessions[1]?.issueDescription).toBe('已更新')
 
       // Previously linked rows must not follow an application to a new owner without fresh evidence.
+      source.sessions.push({ ...session, sourceId: 9, creditCode: null, issueDescription: '甲企未附码辅导' })
+      expect(await pull()).toMatchObject({ sessions: 6 })
       source.applications[0]!.creditCode = '91330200000000003P'
       source.applications[0]!.declareYear = 2028
       source.applications[2]!.creditCode = null
@@ -91,6 +93,10 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
           declareYear: 2028, rounds: [{ roundNumber: 1, issueDescription: '乙的新辅导' }],
         })
       }
+      source.sessions.find(row => row.sourceId === 9)!.creditCode = '91330200000000003P'
+      await pull()
+      const restored = await readCultivationHistory(db, 2)
+      expect(restored?.applications[0]?.sessions.map(row => row.sourceId)).toEqual([9, 1])
     } finally {
       await connection.close()
       pg.close()

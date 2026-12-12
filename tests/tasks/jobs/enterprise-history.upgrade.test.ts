@@ -62,6 +62,16 @@ it('新装和存量升级均保留独立转办，重拉更新原单且不生成�
     expect(await pull([visit])).toMatchObject({ visits: 1, transfers: 1, conflicts: 0 })
     expect((await pool.query('SELECT source_id, review_status, visit_link_status FROM business.enterprise_transfer')).rows)
       .toEqual([{ source_id: ticket.sourceId, review_status: '待审核', visit_link_status: 'linked' }])
+    // Detaching large sets of unverified originals must not block valid updates.
+    const invalid = Array.from({ length: 65_535 }, (_, i) => ({ sourceId: String(i + 100), creditCode: null }))
+    const counts = await db.transaction(tx => registerHistory(tx, {
+      visits: [{ ...visit, enterpriseAppealRecord: '有效更新' }, ...invalid.map(row => ({ ...visit, ...row }))],
+      transfers: [{ ...ticket, reviewStatus: '已退回' }, ...invalid.map(row => ({ ...ticket, ...row }))],
+    }, async () => false))
+    expect(counts).toMatchObject({ visits: 1, transfers: 1, pending: 131_070 })
+    expect((await pool.query('SELECT enterprise_appeal_record FROM business.enterprise_visit')).rows)
+      .toEqual([{ enterprise_appeal_record: '有效更新' }])
+    expect((await pool.query('SELECT review_status FROM business.enterprise_transfer')).rows).toEqual([{ review_status: '已退回' }])
     expect((await pool.query('SELECT count(*) FROM business.job')).rows[0].count).toBe('0')
   } finally {
     await close()

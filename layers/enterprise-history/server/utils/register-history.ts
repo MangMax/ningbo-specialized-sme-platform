@@ -18,17 +18,23 @@ export async function registerHistory(
   const transfers = new Set(plan.transfers.map(({ row }) => row.sourceId))
   const pendingVisits = source.visits.map(row => row.sourceId).filter(id => !visits.has(id))
   const pendingTransfers = source.transfers.map(row => row.sourceId).filter(id => !transfers.has(id))
-  if (pendingVisits.length) {
-    await tx.update(visit).set({ enterpriseId: null }).where(inArray(visit.sourceId, pendingVisits.map(Number)))
-    for (const id of pendingVisits) visits.set(id, null)
+  // Keep each IN list well below the PostgreSQL bind limit, in the same snapshot transaction.
+  async function updateIds(ids: string[], write: (batch: string[]) => Promise<unknown>) {
+    for (let offset = 0; offset < ids.length; offset += 1000) {
+      if (await cancelled()) throw new Error('已取消')
+      await write(ids.slice(offset, offset + 1000))
+    }
   }
-  if (pendingTransfers.length) {
-    await tx.update(transfer).set({ enterpriseId: null }).where(inArray(transfer.sourceId, pendingTransfers))
-  }
+  await updateIds(pendingVisits, ids =>
+    tx.update(visit).set({ enterpriseId: null }).where(inArray(visit.sourceId, ids.map(Number))))
+  for (const id of pendingVisits) visits.set(id, null)
+  await updateIds(pendingTransfers, ids =>
+    tx.update(transfer).set({ enterpriseId: null }).where(inArray(transfer.sourceId, ids)))
   const linked = await tx.select({ id: transfer.sourceId, owner: transfer.enterpriseId, visitId: transfer.sourceVisitId })
     .from(transfer).where(eq(transfer.visitLinkStatus, 'linked'))
   const stale = linked.filter(({ owner, visitId }) => owner == null || (visitId != null && visits.has(visitId) && visits.get(visitId) !== owner))
-  if (stale.length) await tx.update(transfer).set({ visitLinkStatus: 'conflict' }).where(inArray(transfer.sourceId, stale.map(row => row.id)))
+  await updateIds(stale.map(row => row.id), ids =>
+    tx.update(transfer).set({ visitLinkStatus: 'conflict' }).where(inArray(transfer.sourceId, ids)))
   let processed = 0
   for (const { enterpriseId, row } of plan.visits) {
     if (processed++ % 50 === 0 && await cancelled()) throw new Error('已取消')
