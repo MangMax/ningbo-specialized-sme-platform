@@ -37,7 +37,7 @@ db/postgresql/auth-client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	独立
 db/postgresql/auth-client.ts	I58YKJeNrBc0vCScqI6awX9eDEpGWLo6vL2I01lHBAws	Drizzle node-postgres 适配器接收受管独立认证 pg.Pool，固定 search_path、读写会话参数与 PG19 版本校验。
 db/postgresql/auth-schema.sql	FI_6T8152ouj2Qi_1CzZB-yumsK2tBm_2Dli1uWbWwBo	已获批的 #947/#948 五张 Better Auth 认证表 DDL（business.auth_*）。
 db/postgresql/bootstrap.sql	FqVqY3nKF1cN8l6g8JRp4szNehgBi9lGBVQwNKZ6sxUc	Install the PostgreSQL schema and shared catalog comments.
-db/postgresql/business-catalog-comments.sql	FRcvntIxD1Lk9J7jD9-kuTO2dIVeSIUJ2M80QzAy-iSE	PostgreSQL COMMENT ON DDL for business schema documentation.
+db/postgresql/business-catalog-comments.sql	FwbWZh8dHPyDyTemiRwb1AeJoYSVX2BjJghZbtQebsp4	PostgreSQL COMMENT ON DDL for business schema documentation.
 db/postgresql/client.ts	IKqS8xL0RaLGLCweUQRC4BLJWsYeyEX7AUgHQNS5nJTs	Drizzle accepts the existing pg pool; the driver configures session options, connection timeouts and startup version validation.
 db/postgresql/client.ts	DGedDIzHc8JvwFZd_UfhQVKAe1couSlutIEfW3sPx6cI	Drizzle node-postgres 适配器接收受管 pg.Pool，连接参数和连接初始化检查在适配器边界配置。
 db/postgresql/economic-indicator-comments.sql	F8w0PER7vhSVsj5OA8AXAn4n3h1jaDHCqNUoDHOz9KFM	以 PostgreSQL 目录注释描述指标及采用历史，同一份文件供新建及升级复用。
@@ -50,6 +50,7 @@ db/postgresql/file-and-lead-list-schema.sql	FfXOu1vhToXSZT8QXs6czouoi8-tlfNbjLKv
 db/postgresql/file-audit-triggers.sql	FwH8QVt2mxUSfYEwbcyt0FR7gDtvIMgdDyqhsxEwFqSA	Enforce append-only file audit history after historical import.
 db/postgresql/job-integrity.sql	FnrxDae3sNmfpid4GWL4T3iKXby5VHYj5N19ajXyc6iw	Install shared job defaults, indexes and notifications after historical import.
 db/postgresql/job-schema.sql	FEUPMhKpnXlmuoO4Tqb4HRlmtnsE5b94MKDu0R6EMfJs	Define the shared job table with approved initiator/reopener attribution columns and CHECK constraints.
+db/postgresql/lead-list-comments.sql	Fea63JfNZksCOeoN6guzHjvwkc5IODdlNuyYbgKfBgjg	线索名单表与列的目录注释，供新库和名单升级共用。
 db/postgresql/official-evidence-tables.ts	TALU0iapPUQJjT1BnN4eZdOPgPJWm_w-6JRSZl1WWOWY	Return the exact PostgreSQL JSON scalar without decoding U+0000 into text.
 db/postgresql/platform-batch-segments.sql	FdsAnK_90YSFhqE48uo-PmaFYCoDqa3rQzzXlsDNSGNQ	Define the PostgreSQL segment table and its composite key, foreign key and check constraint. Drizzle query builders do not install DDL.
 db/postgresql/platform-capture-retention.sql	FVM_SUk2UAi2E_QU-EaJnBX1bvz-wllnTIZ61dDbqw40	Drizzle 无 PL/pgSQL 函数及触发器 DDL 构造器。保留函数在同一事务内处理差异依据及采集保留。
@@ -491,7 +492,7 @@ upgrade/pg/2026-11-data-compaction/steps/support/split-platform-batch-results.sq
 upgrade/pg/2026-11-data-compaction/steps/support/verify-platform-source-comparison.sql	Fwo6iTer8lZ4L310l-Z0GiJi_nxZIxzwXTKRgkBKlhT0	Offline PostgreSQL compaction DDL and audited one-time source materialization.
 upgrade/pg/2026-11-roster-cleanup/apply.sql	FkuZYX8p6W8Qu8anZXhdQfbRuIXFNICBck5zkYBbXV7c	Offline transactional cutover uses a PostgreSQL advisory lock and PL/pgSQL assertions to abort on lossy projections.
 upgrade/pg/2026-12-economic-indicators/apply.sql	Fb4DeMDJSNL2xfY4OtbaBXRF0BoYfyYvmvPcigBnEOeg	已有 PostgreSQL 库须在事务内引入同一份指标 DDL。
-upgrade/pg/2026-12-lead-list-sources/apply.sql	Fex2jMXODdl3LkvY0Db3NN9XTAC-A9JYrKYdQDoa30Cw	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
+upgrade/pg/2026-12-lead-list-sources/apply.sql	FeMr7hv2JE5N_344_DnoM13cgVrZwneqBilT0LVb4dXI	Offline PostgreSQL DDL and atomic provenance backfill for single-file lead versions.
 db/postgresql/indicator-calculation.sql	FSGvUeJZq6QP7sF7ZMTOjsonHVvONXQ8JH4NAJbzCSjQ	计算指标通过外键保存当次采用的分子、分母。
 upgrade/pg/2026-12-indicator-calculation/apply.sql	F9cECMDy7Q-4m7RFdnRfrQG7qJXmrErtsZgo9A39wFOE	已有库在事务中应用计算指标的列及外键。
 layers/core/server/utils/file-store-postgres.ts	TGQdhYSXjiFeQWco7x4vDifQqavZvdM6kBqZR39OBN2w	Drizzle 0.45 does not express COALESCE with C collation through its order builders. Match the displayed filename fallback before pagination.
