@@ -72,7 +72,7 @@ it('sends malformed exact selectors for validation instead of broadening to hist
   vi.stubGlobal('useRoute', () => reactive({ query: { queryId: ['7', '8'] } }))
   const fetch = vi.fn().mockRejectedValue(new Error('queryId must be a positive integer'))
   vi.stubGlobal('$fetch', fetch)
-  const w = mount(Page)
+  const w = mount(Page, { global: { stubs: { NuxtLink: true } } })
   wrappers.push(w)
   await flushPromises()
   expect(fetch.mock.calls[0]![1].query.queryId).toBe('')

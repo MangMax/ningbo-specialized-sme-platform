@@ -9,6 +9,7 @@
 //
 // The seam is the card a person reads: the mocked server only decides *what the
 // server says*, never the component's internals — no private ref is written.
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TaskDetail from '../../../layers/core/app/components/tasks/TaskDetail.vue'
@@ -73,6 +74,7 @@ function mountDetail() {
   const view = mount(TaskDetail, {
     props: { id: TASK_ID, token: 'admin-key' },
     global: {
+      plugins: [createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })],
       components: {
         TableFailureState,
         TaskProgress,

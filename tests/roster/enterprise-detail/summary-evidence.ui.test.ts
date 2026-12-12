@@ -45,6 +45,7 @@ afterEach(() => {
 })
 async function openDetail(path = '/enterprises/91') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
+    ...['/roster', '/current-enterprises', '/enterprise-library'].map(path => ({ path, component: { template: '<div />' } })),
     { path: '/enterprises/:id', component: EnterprisePage }, { path: '/preview', component: { template: '<p>原文件预览</p>' } },
   ] })
   await router.push(path)

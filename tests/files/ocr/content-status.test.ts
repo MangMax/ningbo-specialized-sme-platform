@@ -1,20 +1,31 @@
 // @vitest-environment jsdom
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent } from 'vue'
-import { createRouter, createMemoryHistory, useRoute } from 'vue-router'
+import { createRouter, createMemoryHistory, RouterView, useRoute } from 'vue-router'
 import { expect, it, vi } from 'vitest'
 import { useOcrWorkbench } from '../../../layers/core/app/composables/useOcrWorkbench'
-it('current page conflict keeps historical OCR text and binding while disabling writes', async () => {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
-  await router.push('/')
+async function mountWorkbench(path: string, sources?: Parameters<typeof useOcrWorkbench>[0]) {
+  let work!: ReturnType<typeof useOcrWorkbench>
+  const component = defineComponent({
+    setup() {
+      work = useOcrWorkbench(sources)
+      return () => 'workbench'
+    },
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component }] })
+  await router.push(path)
   vi.stubGlobal('useRoute', useRoute)
+  const wrapper = mount(RouterView, { global: { plugins: [router] } })
+  return { wrapper, work, router }
+}
+
+it('current page conflict keeps historical OCR text and binding while disabling writes', async () => {
   vi.stubGlobal('$fetch', vi.fn(async (url: string) => {
     if (url === '/api/files') return { rows: [{ id: 1, relPath: 'old.pdf', ext: 'pdf', filename: 'old.pdf', parts: [] }], total: 1 }
     if (url === '/api/pdf-pages') throw { data: { data: { code: 'file_content_conflict' } } }
     return { count: 1, contentIdentity: { status: 'file_content_conflict' }, pages: [{ page: 3, version: 'v1', markdown: '独立历史正文', historicalBinding: { status: 'captured', input: { taskId: 'old' } } }] }
   }))
-  let work!: ReturnType<typeof useOcrWorkbench>
-  const wrapper = mount(defineComponent({ setup() { work = useOcrWorkbench(); return () => 'workbench' } }), { global: { plugins: [router] } })
+  const { wrapper, work } = await mountWorkbench('/')
   await work.loadFiles()
   work.selectedPath.value = 'old.pdf'
   await flushPromises()
@@ -46,9 +57,6 @@ it('registration retry keeps the uploaded metadata snapshot after conflict', asy
 })
 
 it('restores a registered OCR source from a deep link before the file list loads', async () => {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
-  await router.push('/?source=archive')
-  vi.stubGlobal('useRoute', useRoute)
   vi.stubGlobal('$fetch', vi.fn(async () => ({
     rows: [
       { id: 1, relPath: 'archive.pdf', ext: 'pdf', filename: 'archive.pdf', source: 'archive' },
@@ -56,13 +64,7 @@ it('restores a registered OCR source from a deep link before the file list loads
     ],
     total: 2,
   })))
-  let work!: ReturnType<typeof useOcrWorkbench>
-  const wrapper = mount(defineComponent({
-    setup() {
-      work = useOcrWorkbench([{ value: 'archive', label: '档案馆' }])
-      return () => 'workbench'
-    },
-  }), { global: { plugins: [router] } })
+  const { wrapper, work, router } = await mountWorkbench('/?source=archive', [{ value: 'archive', label: '档案馆' }])
   try {
     expect(work.source.value).toBe('archive')
     await work.loadFiles()

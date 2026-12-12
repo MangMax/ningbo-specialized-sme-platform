@@ -9,7 +9,11 @@ afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 it.each(['notice.md', 'jxj/announcement/2026/notice.md'])('text source %s shows one filename, keeps distinct provenance and returns to its caller', async (file) => {
   const back = '/ocr?file=notice.pdf&page=7'
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/preview', component: PreviewPage }, { path: '/ocr', component: { template: '<p>校对返回位置</p>' } }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/preview', component: PreviewPage },
+    { path: '/ocr', component: { template: '<p>校对返回位置</p>' } },
+    { path: '/roster', component: { template: '<p>名录</p>' } },
+  ] })
   await router.push({ path: '/preview', query: { file, back } })
   await router.isReady()
   vi.stubGlobal('useRoute', useRoute)
@@ -17,7 +21,7 @@ it.each(['notice.md', 'jxj/announcement/2026/notice.md'])('text source %s shows 
   vi.stubGlobal('useRequestURL', () => new URL('http://localhost'))
   vi.stubGlobal('useHead', () => {})
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('# 来源正文')))
-  const wrapper = mount(PreviewPage, { attachTo: document.body, global: { plugins: [router], components: { PageHeader, NuxtLink: RouterLink } } })
+  const wrapper = mount(PreviewPage, { attachTo: document.body, global: { plugins: [router], components: { PageHeader, NuxtLink: RouterLink, ClientOnly: { template: '<slot />' } } } })
   await flushPromises()
   expect(wrapper.get('header h1').text()).toBe('notice.md')
   expect(wrapper.get('[role="toolbar"]').text()).not.toContain('notice.md')
