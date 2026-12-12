@@ -211,8 +211,10 @@ it('reads annual source observations independently of local materials, decisions
   expect(await pull()).toBe(0)
   expect((await read(2023)).observations).toMatchObject([{ amount: '0.00', unit: '万元' }])
   expect((await read(2024)).observations).toMatchObject([{ amount: '12', unit: '人' }])
+  // A prior pull labelled this observation as actual before the conflicting definitions were identified.
+  await app.db.update(indicatorValue).set({ basis: '年度实绩' }).where(eq(indicatorValue.locator, 'revenue_scale_thisyear'))
   expect((await read(2025)).observations).toEqual(expect.arrayContaining([
-    expect.objectContaining({ sourceRowId: 82, material: 'enterprise_zjtx_summary', locator: 'revenue_scale_thisyear', amount: '9007199254740992.01' }),
+    expect.objectContaining({ sourceRowId: 82, material: 'enterprise_zjtx_summary', locator: 'revenue_scale_thisyear', basis: '口径待核', amount: '9007199254740992.01' }),
     expect.objectContaining({ interval: true, amount: null, originalValue: '7500万-1亿' }),
     expect.objectContaining({ metric: 'mainRevenue', locator: 'main_income_thisyear', amount: '18.00' }),
     expect.objectContaining({ metric: 'mainRevenue', locator: 'mainbusinessincome_thisyear', amount: '17.00' }),
@@ -226,7 +228,7 @@ it('reads annual source observations independently of local materials, decisions
   expect((await read(2024)).observations).toMatchObject([{ amount: null, originalValue: null }])
   const after = await read(2025)
   expect(after.observations).toHaveLength(5)
-  expect(after.observations).toContainEqual(expect.objectContaining({ metric: 'revenue', amount: '7.50' }))
+  expect(after.observations).toContainEqual(expect.objectContaining({ metric: 'revenue', basis: '口径待核', amount: '7.50' }))
   const [source] = await app.db.select({ id: indicatorValue.id }).from(indicatorValue)
     .where(eq(indicatorValue.locator, 'revenue_scale_thisyear'))
   expect((await app.request(base + 'adoptions', { method: 'POST', body: JSON.stringify({

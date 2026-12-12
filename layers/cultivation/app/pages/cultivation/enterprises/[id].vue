@@ -24,16 +24,16 @@ const fields = {
     <template #actions>
       <Button as-child variant="outline" size="sm"><NuxtLink to="/enterprise-library">企业基础库</NuxtLink></Button>
     </template>
-    <SectionCard title="培育库成员" body-class="space-y-2 text-sm [overflow-wrap:anywhere]">
+    <SectionCard title="培育原单" description="原单库别仅供回查，当前在库状态和认定资格需另行核实。" body-class="space-y-2 text-sm [overflow-wrap:anywhere]">
       <template #actions>
         <Button variant="outline" size="sm" :disabled="isLoading" @click="refetch()">刷新</Button>
       </template>
       <TableFailureState v-if="error" title="培育记录暂时无法加载" :error="error" :pending="isLoading" :compact="Boolean(data)" :description="data ? undefined : '请重新加载培育记录。'" @retry="refetch()" />
       <p v-if="isLoading && !data">正在读取培育记录…</p>
-      <p v-if="data && !data.memberships.length">暂无在库记录</p>
+      <p v-if="data && !data.memberships.length">暂无培育原单</p>
       <div v-for="member in data?.memberships" :key="member.sourceId">
-        <span class="font-medium">库别 {{ member.libraryCode ?? '未登记' }}</span>
-        · 培育批次 {{ member.batch ?? '未登记' }} · 成员 #{{ member.sourceId }}
+        <span class="font-medium">原单库别 {{ member.libraryCode?.trim() || '未填写' }}</span>
+        · 培育批次 {{ member.batch?.trim() || '未填写' }} · 原单 #{{ member.sourceId }}
         <p v-if="member.remark" class="text-muted-foreground whitespace-pre-wrap">{{ member.remark }}</p>
       </div>
     </SectionCard>

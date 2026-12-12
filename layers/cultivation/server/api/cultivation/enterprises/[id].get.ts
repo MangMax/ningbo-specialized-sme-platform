@@ -2,9 +2,9 @@ import { usePostgresDirectoryDb } from '../../../../../../db/postgresql/client'
 import { readCultivationHistory } from '../../../history'
 
 defineRouteMeta({ openAPI: {
-  tags: ['培育与申报'], summary: '按企业查询培育库成员、申报年度和历次辅导来源',
+  tags: ['培育与申报'], summary: '按企业查询培育原单、申报年度和历次辅导来源',
   parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer', minimum: 1 } }],
-  responses: { 200: { description: '成员及申报历史，按申报分组列出辅导记录' }, 404: { description: '企业不存在' } },
+  responses: { 200: { description: '培育原单及申报历史，按申报分组列出辅导记录' }, 404: { description: '企业不存在' } },
 } })
 
 export default defineEventHandler(async event => {

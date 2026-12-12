@@ -19,7 +19,7 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
         ('重名','重名','91330200000000002L'), ('重名','重名','９１３３０２００００００００００２Ｌ')`)
       const db = drizzle(connection.pool)
       const creditCode = ' ９１３３０２00000000000Ｅ '
-      const member = { creditCode, libraryCode: '1', batch: '第八批', remark: null }
+      const member = { creditCode, libraryCode: '1' as string | null, batch: '第八批', remark: null }
       const session = {
         creditCode: creditCode as string | null, applicationId: 1, roundNumber: 1, conductedAt: '2024-05-01 13:00:00',
         issueDescription: '首次', nextStepSuggestion: '建议', organizerOpinion: null, departmentOpinion: null,
@@ -63,10 +63,11 @@ it.skipIf(!process.env.ROSTER_TEST_POSTGRES_BIN)('PostgreSQL keeps membership, a
       source.sessions[0]!.issueDescription = '已更新'
       source.applications[2]!.declareYear = 2026
       source.memberships[0]!.batch = '新批次'
+      source.memberships[0]!.libraryCode = null
       await pull()
       const changed = await readCultivationHistory(db, 1)
       expect(changed?.latestYear).toBe(2026)
-      expect(changed?.memberships[0]?.batch).toBe('新批次')
+      expect(changed?.memberships[0]).toMatchObject({ sourceId: '18446744073709551614', batch: '新批次', libraryCode: null })
       expect(changed?.applications[2]?.sessions[1]?.issueDescription).toBe('已更新')
 
       // Previously linked rows must not follow an application to a new owner without fresh evidence.

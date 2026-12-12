@@ -12,7 +12,8 @@ const future = ['nextyear', 'next2year'] as const
 function series(metric: SourceMetric, column: string, unit: string, periods: readonly (keyof typeof years)[], interval = false) {
   return periods.map(period => ({
     metric, locator: column.replace('*', period), unit, year: years[period], interval,
-    basis: years[period] < 2026 ? '年度实绩' : '口径待核',
+    // The frozen catalog and the legacy form disagree on actual vs forecast for 2025 revenue.
+    basis: years[period] >= 2026 || (column === 'revenue_scale_*' && period === 'thisyear') ? '口径待核' : '年度实绩',
   }))
 }
 
@@ -87,9 +88,11 @@ export async function annualObservations(tx: NodePgDatabase, enterpriseId: numbe
   const rows = await tx.selectDistinctOn([value.sourceUscc, value.locator]).from(value)
     .where(and(eq(value.enterpriseId, enterpriseId), eq(value.year, year), isNotNull(value.sourceRowId)))
     .orderBy(value.sourceUscc, value.locator, desc(value.id))
-  return rows.map(({ sourceRowId, locator, metric, material, unit, basis, originalValue, amount }) => ({
-    sourceRowId: sourceRowId!, locator, metric, material, unit, basis, originalValue, amount,
-    interval: observationFields.some(field => field.locator === locator && field.interval)
-      || (metric === 'rdExpenseTwoYearTotal' && amount === null && originalValue !== null),
-  }))
+  return rows.map(({ sourceRowId, locator, metric, material, unit, basis, originalValue, amount }) => {
+    const field = observationFields.find(item => item.locator === locator)
+    return {
+      sourceRowId: sourceRowId!, locator, metric, material, unit, basis: field?.basis ?? basis, originalValue, amount,
+      interval: field?.interval === true || (metric === 'rdExpenseTwoYearTotal' && amount === null && originalValue !== null),
+    }
+  })
 }

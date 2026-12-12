@@ -231,6 +231,7 @@ it('downloads one daily row per match, separating adopted values, latest observa
   await app.runtimeQuery(`INSERT INTO business.enterprise_indicator_value
     (enterprise_id, source_row_id, source_uscc, metric, year, basis, material, locator, unit, original_value)
     VALUES
+      ($1,2,$2,'revenue',2025,'年度实绩','enterprise_zjtx_summary','revenue_scale_thisyear','万元','88'),
       ($1,1,$2,'revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元','99'),
       ($1,2,$2,'revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元','0'),
       ($1,3,'OTHER','revenue',2024,'年度实绩','enterprise_zjtx_summary','revenue_scale_lastyear','万元','55'),
@@ -263,6 +264,7 @@ it('downloads one daily row per match, separating adopted values, latest observa
   expect(column('注册地址')).toEqual([null, '登记地址'])
   expect(column('统一社会信用代码')).toEqual([second.usccNorm, historicalCode])
   expect(column('本地采用 · 2024年营业收入（含口径）')).toEqual(['20 万元（年度实绩）', '12 万元（年度实绩）'])
+  expect(column('旧源观察 · 2025年营业收入（万元，口径待核）')).toEqual([null, 88])
   expect(column('旧源观察 · 2024年营业收入（万元，年度实绩）')).toEqual([null, 0])
   expect(column('旧源观察 · 2024年营业收入区间（万元，年度实绩）')).toEqual([null, '[0,10)'])
   expect(column('当前有效资格')).toEqual([null, '专精特新中小企业；创新型中小企业'])

@@ -13,7 +13,7 @@ const cancelled = Symbol('cancelled')
 const readError = '无法读取培育与申报数据，请核对旧源连接后重试。'
 
 export const cultivationPullSpec: JobSpec = {
-  kind, status: 'ready', summary: '从旧源拉取培育成员、申报和辅导记录',
+  kind, status: 'ready', summary: '从旧源拉取培育原单、申报和辅导记录',
   maxPending: 1, deduplicateRequest: true, total: () => 0,
   paramsHint: '{ clientRequestId: UUID }',
   parse(raw) {
@@ -64,7 +64,7 @@ export const cultivationPullSpec: JobSpec = {
               ...(!counts && (row.state === 'queued' || row.error === readError) && { total: null }),
               ...(counts && {
                 total: counts.memberships + counts.applications + counts.sessions + counts.pending,
-                stage: `成员 ${counts.memberships} · 申报 ${counts.applications} · 辅导 ${counts.sessions} · 待核 ${counts.pending}`,
+                stage: `培育原单 ${counts.memberships} · 申报 ${counts.applications} · 辅导 ${counts.sessions} · 待核 ${counts.pending}`,
               }),
             },
             ...(row.error === readError && { error: readError }),
