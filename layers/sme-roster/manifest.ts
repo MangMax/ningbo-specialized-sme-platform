@@ -11,6 +11,7 @@ export default defineAppModule({
   fileCategories: rosterFileCategory,
   id: 'sme-roster',
   name: '优质中小企业',
+  enterpriseLinks: [{ label: '称号与资格依据', to: id => `/enterprises/${id}?from=library` }],
   description: '查询企业称号、历年认定记录与有效资格。',
   clientPages: [
     { page: 'roster', paths: ['/current-enterprises', '/enterprises'] },
