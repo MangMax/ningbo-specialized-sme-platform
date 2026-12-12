@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EnterpriseBusinessLinks from './EnterpriseBusinessLinks.vue'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import { ExternalLink } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -167,6 +168,8 @@ const industry = computed(() => industries.value?.find(item => item.code === dis
             </div>
         </dl>
       </section>
+
+      <EnterpriseBusinessLinks :enterprise-id="enterprise.id" />
 
       <section aria-labelledby="enterprise-sources-heading" :aria-busy="isLoading">
         <div class="mb-3 flex items-center gap-2">
