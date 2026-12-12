@@ -37,6 +37,7 @@ type TrackSubmissions<T> = (remember: (jobs: readonly QueuedJob[]) => void) => P
 export interface PostgresJobContext {
   readonly db: NodePgDatabase
   readonly jobId: string
+  readonly previousCheckpoint?: { result: unknown; progress: JobRow['progress'] }
   readonly filesDir: string
   readonly signal: AbortSignal
   readonly logContext: Readonly<LogContext>
@@ -53,6 +54,7 @@ export interface TaskSummaryAccess {
 }
 
 export interface PostgresJobSpec {
+  scheduleEnabled?(): boolean
   allowBrowserCancel?: boolean
   parse?: (raw: Record<string, unknown>) => JobParseResult
   authorizeSubmission?(initiator: JobInitiator): void
@@ -225,6 +227,7 @@ export function createPostgresJobRunner(db: PostgresJobDb, filesDir: string) {
     const ctx: PostgresJobContext = {
       db: connection, jobId: id, filesDir, signal, logContext,
       executionPrincipal,
+      ...(job.row.result != null && { previousCheckpoint: { result: job.row.result, progress: job.row.progress } }),
       trackSubmissions: run => trackSubmission(run, logContext),
       async progress(done, total) {
         if (!await setPostgresJobProgress(connection, id, expected, { done, total })) throw new Error('任务领取已失效')
