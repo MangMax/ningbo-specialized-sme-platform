@@ -75,6 +75,7 @@ const displayKind = computed(() => {
   // Unknown kinds stay readable but must not pretend to be a known business type.
   return getTaskKind(kind)?.label ?? kind
 })
+const isPull = computed(() => !!data.value && !!getTaskKind(data.value.kind)?.pullDescription)
 const inFlight = computed(() => !!data.value && (data.value.state === 'queued' || data.value.state === 'running'))
 // `capabilities` is required by TaskSummary, but a partial/older payload must
 // degrade to "no actions" rather than throw while rendering.
@@ -120,7 +121,7 @@ async function act(action: 'cancel' | 'retry') {
     cancelRequested.value = action === 'cancel' && !!result.cancelRequested
     if (!cancelRequested.value) {
       notice.value = action === 'retry'
-        ? data.value.legacyPull ? '同步重试已受理，已提交的更新保留。' : '局部重试已受理；仅补查未完成项，已完成结果保留。'
+        ? isPull.value ? '同步重试已受理，将重新读取旧源，保留已提交的更新。' : '局部重试已受理；仅补查未完成项，已完成结果保留。'
         : '服务端已处理取消请求。'
     }
     await reload(); emit('changed')
@@ -213,7 +214,7 @@ async function act(action: 'cancel' | 'retry') {
                   {{ cancellationPendingLabel ? '已请求取消' : '请求取消' }}
                 </Button>
               </template>
-              <Button v-if="canRetry" variant="outline" :disabled="pending" @click="act('retry')">{{ data.legacyPull ? '重试同步' : '重试未完成项' }}</Button>
+              <Button v-if="canRetry" variant="outline" :disabled="pending" @click="act('retry')">{{ isPull ? '重试同步' : '重试未完成项' }}</Button>
               <slot name="actions" :task="data" :current="current" :refresh="refresh" />
             </div>
             <p v-if="actionReason" class="text-muted-foreground text-sm">{{ actionReason }}</p>

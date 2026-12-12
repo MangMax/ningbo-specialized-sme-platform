@@ -872,6 +872,22 @@ describe('任务详情抽屉', () => {
     expect(dialog.textContent).not.toContain('仅补查')
   })
 
+  it('年度指标同步重试会重读旧源，不误报平台局部补查', async () => {
+    state.detail = platformTask({
+      kind: 'legacy-indicator-pull', label: '旧源年度指标同步', group: 'indicators', module: 'economic-indicators',
+      items: [], outcome: null, capabilities: { cancel: false, retry: true, retryItemIds: [], reason: '重新读取旧源。' },
+    })
+    installFetch(({ url, method }) => method === 'POST' ? json({ jobId: jobId('PLT'), state: 'queued' })
+      : url.startsWith('/api/task-center/') ? json(state.detail) : json(listOf(state.list.rows, true)))
+    state.query = { job: jobId('PLT') }
+    await mountPage({ attach: true })
+    const dialog = await waitForSheet()
+    sheetButton(dialog, /重试同步/).click()
+    await settle()
+    expect(dialog.querySelector('[data-testid="task-notice"]')?.textContent).toContain('重新读取旧源')
+    expect(dialog.textContent).not.toContain('仅补查')
+  })
+
   it('局部重试只补查未完成项：只发一次重试请求，并说清已完成结果保留', async () => {
     state.detail = platformTask({ capabilities: { cancel: false, retry: true, retryItemIds: ['queryBusList'], reason: '仅补查本批次未完成项，保留已完成结果。' } })
     const calls = installFetch(({ url, method }) => {
