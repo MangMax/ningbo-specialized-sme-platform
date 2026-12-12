@@ -1,3 +1,6 @@
+export { legacyEnterpriseSourceConfigured, withLegacyEnterpriseSource } from './utils/jobs/legacy-enterprise-source'
+export { legacyEnterpriseOwners, planLegacyEnterpriseDirectory } from './utils/legacy-enterprise-directory'
+export { legacyEnterpriseUscc } from '../lib/enterprise-uscc'
 export { enterpriseFieldsSchema, EnterpriseKernelError, enterpriseProfileVersion, type EnterpriseProfile, type EnterpriseSource, type ReviewedSubject } from './utils/enterprise-contract'
 export { canonicalEnterpriseId } from './utils/enterprise-identity-postgres'
 export type { LogContext } from '../lib/logging'
