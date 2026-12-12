@@ -450,7 +450,8 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
   const kind = spec.kind
   const at = new Date('2026-12-08T10:00:00Z')
   const dispatch = () => dispatchScheduledJob(kind, dir, at)
-  const read = (id: string) => readPostgresTaskCenterEntry(db, id, () => true)
+  const read = (id: string, via: 'api_key' | 'session' = 'session') =>
+    readPostgresTaskCenterEntry(db, id, { canRead: true, canWrite: true, deploymentWritable: true, via })
   const originalUser = process.env.LEGACY_ENTERPRISE_MYSQL_USER
   const originalSocket = process.env.LEGACY_ENTERPRISE_MYSQL_SOCKET
   const reader = vi.spyOn(source, 'readLegacyEnterpriseSource')
@@ -484,6 +485,7 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
     })
     const retry = spec.postgres!.taskCenter!.retry!
     const failed = (await read(id))!
+    expect((await read(id, 'api_key'))?.capabilities.retry).toBe(false)
     await expect(retry(db, failed, {}, { id: adminA.id, via: 'api_key' })).rejects.toMatchObject({ statusCode: 403 })
     reader.mockRejectedValueOnce(new Error('source offline'))
     const admin = { id: adminB.id, via: 'session' } as const
@@ -502,6 +504,10 @@ it('skips unavailable pulls and reopens a failed scheduled pull under the retryi
     expect((await pool.query('SELECT actor::json->>\'id\' AS id, count(*)::int AS n FROM business.enterprise_profile_audit GROUP BY 1 ORDER BY 1')).rows)
       .toEqual([{ id: 'admin:admin-b', n: 1 }, { id: 'scheduler:legacy-enterprise-pull', n: 250 }])
     await expect(retry(db, failed, {}, admin)).rejects.toMatchObject({ statusCode: 409 })
+    await applicationLogs().flush()
+    const audit = await applicationLogs().list({ taskId: id, source: 'task', operation: 'job.retry' })
+    expect(audit.rows).toHaveLength(2)
+    for (const row of audit.rows) expect(row.actor).toEqual({ type: 'admin', ...admin })
   } finally {
     reader.mockRestore()
     vi.stubEnv('NUXT_DB_READONLY', '0')

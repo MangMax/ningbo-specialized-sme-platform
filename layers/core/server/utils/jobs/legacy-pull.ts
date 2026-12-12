@@ -1,6 +1,8 @@
 import { createError } from 'h3'
 import { z } from 'zod'
-import type { JobExecutionPrincipal, JobInitiator } from '../job-contract'
+import { appLog } from '../../../lib/logging'
+import { jobLogModule } from '../../../lib/logging/module'
+import type { JobExecutionPrincipal } from '../job-contract'
 import { postgresJobHandler, type PostgresJobSpec } from '../job-runner-postgres'
 import { countActivePostgresJobs, getJob, lockPostgresJobAdmission, reopenJob } from '../job-store-postgres'
 
@@ -11,11 +13,7 @@ export const legacyPullParameters = z.strictObject({
 export function legacyPullAuthorization(sourceConfigured: () => boolean) {
   return {
     scheduleEnabled: sourceConfigured,
-    authorizeSubmission(initiator: JobInitiator) {
-      if (initiator.type === 'admin' && initiator.via !== 'session') {
-        throw createError({ statusCode: 403, message: '请从任务中心登录后发起旧源同步。' })
-      }
-    },
+    requiresAdminSession: true,
     async validateSubmission() {
       if (!sourceConfigured()) throw createError({ statusCode: 409, message: '此部署尚未配置受控旧源。' })
     },
@@ -34,9 +32,9 @@ export function legacyPullActor(principal: JobExecutionPrincipal, kind: string) 
 
 type Retry = NonNullable<NonNullable<PostgresJobSpec['taskCenter']>['retry']>
 
-export const retryLegacyPull: Retry = async (db, task, _context, reopenedBy) => {
+export const retryLegacyPull: Retry = async (db, task, context, reopenedBy) => {
   if (reopenedBy.via !== 'session') throw createError({ statusCode: 403 })
-  return db.transaction(async tx => {
+  await db.transaction(async tx => {
     await lockPostgresJobAdmission(tx, task.kind)
     const current = await getJob(tx, task.id, true)
     if (!current || current.row.kind !== task.kind || current.row.finishedAt !== task.finishedAt
@@ -46,6 +44,10 @@ export const retryLegacyPull: Retry = async (db, task, _context, reopenedBy) => 
     if (await countActivePostgresJobs(tx, row.kind)) throw createError({ statusCode: 429 })
     const reopened = await reopenJob(tx, row.id, row.kind, { state: current.row.state, claimToken }, row.params, undefined, reopenedBy)
     if (!reopened) throw createError({ statusCode: 409 })
-    return { jobId: row.id, state: 'queued' }
   })
+  appLog({
+    module: jobLogModule(task.kind), source: 'task', operation: 'job.retry', outcome: 'started',
+    taskId: task.id, resourceType: 'admin', resourceId: reopenedBy.id, actor: { type: 'admin', ...reopenedBy },
+  }, context)
+  return { jobId: task.id, state: 'queued' }
 }
