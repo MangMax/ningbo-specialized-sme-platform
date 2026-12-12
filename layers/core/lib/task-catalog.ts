@@ -14,6 +14,13 @@ export function getTaskKind(kind: string) {
   }
 }
 
+export function getPullJobs(tab = 'all', group?: string) {
+  return getAppModules()
+    .filter(module => tab === 'all' || module.id === tab)
+    .flatMap(module => module.jobKinds ?? [])
+    .filter(job => job.pullDescription && (!group || job.group.id === group))
+}
+
 export function getTaskGroups(tab: string) {
   const jobKinds = getAppModules().find(module => module.id === tab)?.jobKinds ?? []
   return [...new Map(jobKinds.map(({ group }) => [group.id, group])).values()]
