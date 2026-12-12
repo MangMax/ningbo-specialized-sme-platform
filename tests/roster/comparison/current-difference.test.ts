@@ -1,3 +1,4 @@
+import { collectionCommand } from '../fixtures/qualification-collection'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { qualificationExportFixture } from '../current-export/fixtures/qualification-export'
 import { readPostgresDifferenceCoordinates } from '../../../layers/sme-roster/lib/difference-coordinates-postgres'
@@ -65,22 +66,6 @@ it('keeps historical moved-in qualification readable without granting ordinary q
 })
 
 import { eq } from 'drizzle-orm'
-import { platformResultToImport } from '../../../layers/sme-roster/lib/platform/recognized-evidence'
-import type { PlatformRawRow } from '../../../layers/sme-roster/lib/platform/types'
-import type { PlatformLiveQueryResult } from '../../../layers/sme-roster/lib/platform/live-query'
-import { processFactsFromRow } from '../../../layers/sme-roster/lib/platform/identity'
-function collectionCommand(row: PlatformRawRow, queriedAt: string, source: PlatformLiveQueryResult['source'] = 'queryBusList') {
-  const evidence: PlatformLiveQueryResult = {
-    source, status: 'success', effectiveConditions: source === 'businessList' ? { uscc: String(row.tyshxydm), combination: 'and' } : { name: 'Example', combination: 'and' },
-    titleScope: source === 'queryList' ? { mode: 'source_default', rdjb: [] } : { mode: 'selected', rdjb: [String(row.rdjb ?? '2')] }, queriedAt, completedAt: queriedAt,
-    rows: [Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)]))], dataRows: [row], pages: [{ source, rdjb: source === 'queryList' ? null : String(row.rdjb ?? '2'), page: 1, maxPage: 1, status: 'success', fetchedCount: 1, declaredTotal: 1, error: null }],
-    fetchedCount: 1, declaredTotal: 1, completeness: 'complete', fullRange: true, unfinished: [], error: null,
-    limits: { maxRequests: 100, maxRows: 5000, maxDurationMs: 60000, pageSize: 50 },
-  }
-  const query = platformResultToImport(evidence)
-  if (source !== 'queryBusList') query.relations = query.relations?.map(r => ({ ...r, ...processFactsFromRow(evidence.rows[0]!) }))
-  return query
-}
 
 it('retains platform-only source differences as targeted facts arrive and change', async () => {
  vi.setSystemTime(new Date('2026-06-01T00:00:00Z'))
@@ -89,6 +74,10 @@ it('retains platform-only source differences as targeted facts arrive and change
  await f.db.insert(schema.record).values({enterpriseId:c.enterprise.id,titleCode:'innovative_sme',source:'miit',nameRaw:'targeted-platform'})
  const read=()=>listPostgresRosterDifferences(f.db,{q:'targeted-platform',title:['innovative_sme']})
  expect(await read()).toMatchObject({total:1,rows:[{qualification:{status:'unrecognized'}}]})
+ await seedPostgresPlatformQuery(f.db, collectionCommand({
+   id: 'next-year', tyshxydm: '91330110MA2GMDFH58', rdjb: '1', sblx: '申请', cszt: '终审通过', year: '2027',
+ }, '2026-04-01T00:00:00Z', 'businessList'))
+ expect(await read()).toMatchObject({ rows: [{ qualification: { status: 'unrecognized' }, suggestedAction: 'collect_source_facts' }] })
  const row={id:'targeted-recognition',tyshxydm:'91330110MA2GMDFH58',qymc:'targeted-platform',rdjb:'1',rdtime:'2025-01-01',rddqrq:'2028-01-01',sfyx:'1',szsmc:'宁波市'}
  await seedPostgresPlatformQuery(f.db,collectionCommand(row,'2026-05-01T00:00:00Z'))
  expect(await read()).toMatchObject({total:1,rows:[{inCurrentDifference:true,qualification:{status:'effective',source:{source:'recognized_list'}},suggestedAction:'none'}]})
@@ -165,4 +154,19 @@ it('retains higher-title qualification when loading difference assessments', asy
     expect(page.assessed.map(row => row.assessment.titleCode)).toEqual([...CURRENT_TITLES])
     expect(page.assessed.every(row => row.assessment.effectiveQualification?.status === 'effective')).toBe(true)
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
+})
+
+it('keeps collection advice until the business year or publication is visible', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-05T12:00:00Z'))
+  const { enterprise } = await f.candidate('future-only', [{ eventType: 'award', year: 2028, batchSeq: 1 }])
+  const identity = { tyshxydm: '91310114MA1GYDE2XE', qymc: enterprise.name, rdjb: '2' }
+  await f.db.update(schema.enterprise).set({ usccNorm: identity.tyshxydm }).where(eq(schema.enterprise.id, enterprise.id))
+  const read = () => listPostgresRosterDifferences(f.db, { q: enterprise.name, title: ['specialized_sme'] })
+  await seedPostgresPlatformQuery(f.db, collectionCommand({
+    ...identity, id: 'future-process', year: '2027', sblx: '申请', cszt: '终审通过',
+  }, '2026-05-01T00:00:00Z', 'businessList'))
+  expect(await read()).toMatchObject({ rows: [{ qualification: { status: 'unrecognized' }, suggestedAction: 'collect_source_facts' }] })
+  vi.setSystemTime(new Date('2026-12-31T16:00:00Z'))
+  expect(await read()).toMatchObject({ rows: [{ qualification: { status: 'effective' }, suggestedAction: 'none' }] })
 })
