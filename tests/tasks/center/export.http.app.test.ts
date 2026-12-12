@@ -55,7 +55,7 @@ async function waitForBlockedSnapshot(id: string) {
   `)).rows[0].waiting, { timeout: 15_000 }).toBe(true)
   expect((await read('/api/task-center/' + id)).state).toBe('running')
 }
-async function startService(_apiToken: string | null = 'synthetic-121') {
+async function startService(sourceSocket?: string) {
   const cwd = resolve(import.meta.dirname, '../../..'), port = await reserveLoopbackPort()
   baseUrl = `http://127.0.0.1:${port}`
   const env: NodeJS.ProcessEnv = {
@@ -67,7 +67,9 @@ async function startService(_apiToken: string | null = 'synthetic-121') {
     NUXT_BUILD_DIR: join(dir, 'build'),
     NUXT_ROSTER_EXPORT_DIR: exportDir,
     NUXT_DB_READONLY: '0',
-    LEGACY_ENTERPRISE_MYSQL_USER: '',
+    LEGACY_ENTERPRISE_MYSQL_USER: sourceSocket ? 'fixture' : '',
+    LEGACY_ENTERPRISE_MYSQL_SOCKET: sourceSocket ?? '',
+    LEGACY_ENTERPRISE_MYSQL_PASSWORD: '',
     NUXT_FILES_DIR: join(dir, 'files'),
     NUXT_INCOMING_DIR: join(dir, 'incoming'),
   }
@@ -348,3 +350,26 @@ it('authenticated browser session submits views cancels regenerates and download
     expect(await terminal(id)).toMatchObject({ state: 'cancelled' })
   } finally { await release() }
 }, 150_000)
+
+it('shows an unknown source total in both list and detail when a pull cannot read its first snapshot', async () => {
+  await stop()
+  await startService(join(dir, 'offline.sock'))
+  const admin = await signInFixtureAdmin(baseUrl)
+  const get = async (path: string) => {
+    const response = await request(path, { headers: admin.headers })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  for (const kind of ['legacy-enterprise-pull', 'legacy-indicator-pull', 'cultivation-pull', 'enterprise-history-pull']) {
+    const response = await request('/api/jobs', {
+      method: 'POST', headers: admin.headers,
+      body: JSON.stringify({ kind, params: { clientRequestId: crypto.randomUUID() } }),
+    })
+    expect(response.status, kind).toBe(202)
+    const { jobId } = await response.json()
+    const expected = { id: jobId, state: 'failed', progress: { done: 0, total: null }, capabilities: { retry: true } }
+    await expect.poll(() => get('/api/task-center/' + jobId), { timeout: 15_000 }).toMatchObject(expected)
+    const list = await get('/api/task-center?tab=all&state=failed')
+    expect(list.rows.find((row: { id: string }) => row.id === jobId), kind).toMatchObject(expected)
+  }
+}, 90_000)
