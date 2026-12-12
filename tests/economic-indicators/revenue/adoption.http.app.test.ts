@@ -201,7 +201,7 @@ it('reads annual source observations independently of local materials, decisions
   expect(indicatorSourceColumns.toSorted()).toEqual(approved.map(field => field.sourceColumn).sort())
   const row = {
     ...Object.fromEntries(approved.map(field => [field.sourceColumn, null])),
-    id: 82, credit_code: null, revenue_scale_last2year: '0.00', rd_staff_count_lastyear: 12,
+    id: 82, credit_code: '91330200000000000E', revenue_scale_last2year: '0.00', rd_staff_count_lastyear: 12,
     revenue_scale_thisyear: '9007199254740992.01', business_income_thisyear: '7500万-1亿',
     mainbusinessincome_thisyear: '17.00', main_income_thisyear: '18.00', 'R&D_percentage_thisyear': '3.45',
     revenue_scale_nextyear: '9.00', mainbusinessincome_next2year: '10.00',

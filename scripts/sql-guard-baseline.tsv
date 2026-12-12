@@ -539,6 +539,6 @@ layers/cultivation/server/source.ts	LVCZTV-EZBUYVYL6llmhvqmkd_LAY0DR_19pLHc_vT3Q
 layers/cultivation/server/source.ts	LOLd-4xCFEQAEK-ooaXKJD_MlwHXU5GCcqaaeNMAWGSs	MySQL 只读投影历次申报年度和归属统代。
 layers/cultivation/server/source.ts	L5m49Lz4RH3bhKvM_8ptNkEuIlzAte8-wz7pLpB94F_k	MySQL 只读投影按申报关联的辅导原值。
 layers/cultivation/server/latest.ts	TJz23t-Ymn5Wj91tR-tjAqbNzwCJiWq87G9-l8mfyGWQ	单个数组参数限定企业，分两层 DISTINCT ON 先选最新申报再取各轮辅导，保留空轮次。
-db/postgresql/indicator-source.sql	FREIIrW8G2PnKXbQX9JWTjC1SqnEhVtDjjzLXb0PkUIo	新库与升级共用旧源指标行标识及字段注释。
+db/postgresql/indicator-source.sql	FGxRBKPnPec2n_dJaF9ZfvJcfKBgWW-G0k4LH7FUbLmw	新装和 psql 升级共用来源行号与信用代码成对约束，Drizzle 构造器不支持列注释。
 layers/economic-indicators/server/utils/indicator-pull.ts	LZQEIBUyKfXvQfbt-oBPsF1zQ5SUnCU4DUcMYvor3fRs	只读 MySQL 读取核准的固定指标列和企业身份，不接受请求传入列名。
 upgrade/pg/2026-12-indicator-source/apply.sql	FSXO8JZRbHWTEt9ejekiEKKlEJIMBxaJ_NbombcQWtJs	在事务中为已有指标材料表增加可空来源行号。

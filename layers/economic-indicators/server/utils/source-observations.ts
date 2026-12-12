@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
+import { legacyEnterpriseUscc } from '../../../core/server/public'
 import { indicatorValue as value } from '../../../../db/postgresql/indicator-tables'
 import type { SourceMetric, SourceObservation } from '../../lib/source-metrics'
 
@@ -41,23 +42,33 @@ const fields = [
 export const indicatorSourceColumns = fields.map(field => field.locator)
 export type IndicatorSourceRow = { id: number; credit_code: string | null } & Record<string, string | number | null>
 
+// A row number may be replaced for the same credit code, but must never be
+// reassigned silently to another business. Check ownership before batching.
+export async function indicatorOwners(tx: NodePgDatabase) {
+  const sources = await tx.selectDistinct({ id: value.sourceRowId, code: value.sourceUscc })
+    .from(value).where(isNotNull(value.sourceRowId))
+  return new Map(sources.map(source => [source.id!, source.code!]))
+}
+
 export async function appendObservations(tx: NodePgDatabase, batch: [number, IndicatorSourceRow[]][]) {
-  const previous = await tx.selectDistinctOn([value.enterpriseId, value.sourceRowId, value.locator], {
-    enterpriseId: value.enterpriseId, sourceRowId: value.sourceRowId, locator: value.locator, originalValue: value.originalValue,
+  const previous = await tx.selectDistinctOn([value.enterpriseId, value.sourceUscc, value.locator], {
+    enterpriseId: value.enterpriseId, sourceUscc: value.sourceUscc, sourceRowId: value.sourceRowId, locator: value.locator, originalValue: value.originalValue,
   }).from(value).where(and(inArray(value.enterpriseId, batch.map(([id]) => id)), isNotNull(value.sourceRowId)))
-    .orderBy(value.enterpriseId, value.sourceRowId, value.locator, desc(value.id))
-  const known = new Map(previous.map(row => [row.enterpriseId + ':' + row.sourceRowId + ':' + row.locator, row.originalValue]))
+    .orderBy(value.enterpriseId, value.sourceUscc, value.locator, desc(value.id))
+  const known = new Map(previous.map(row => [row.enterpriseId + ':' + row.sourceUscc + ':' + row.locator, row]))
   const changes: (typeof value.$inferInsert)[] = []
   for (const [enterpriseId, rows] of batch) {
     for (const row of rows) {
+      const { code, verdict } = legacyEnterpriseUscc(row.credit_code)
+      if (verdict !== 'ok' || !Number.isSafeInteger(row.id)) throw new Error('旧源指标行缺少身份信息')
       for (const { locator, metric, unit, year, basis, interval } of fields) {
         const raw = row[locator]
-        if (raw === undefined || !Number.isSafeInteger(row.id)) throw new Error('旧源指标行缺少必要字段')
+        if (raw === undefined) throw new Error('旧源指标行缺少必要字段')
         const originalValue = raw === null || String(raw).trim() === '' ? null : String(raw)
-        const prior = known.get(enterpriseId + ':' + row.id + ':' + locator) ?? null
-        if (prior === originalValue) continue
+        const prior = known.get(enterpriseId + ':' + code + ':' + locator)
+        if (!prior ? originalValue === null : prior.originalValue === originalValue && prior.sourceRowId === row.id) continue
         const amount = !interval && originalValue !== null && /^-?\d+(\.\d+)?$/.test(originalValue) ? originalValue : null
-        changes.push({ enterpriseId, sourceRowId: row.id, material: 'enterprise_zjtx_summary',
+        changes.push({ enterpriseId, sourceRowId: row.id, sourceUscc: code, material: 'enterprise_zjtx_summary',
           locator, metric, unit, year, basis, originalValue, amount })
       }
     }
@@ -69,9 +80,9 @@ export async function appendObservations(tx: NodePgDatabase, batch: [number, Ind
 }
 
 export async function annualObservations(tx: NodePgDatabase, enterpriseId: number, year: number): Promise<SourceObservation[]> {
-  const rows = await tx.selectDistinctOn([value.sourceRowId, value.locator]).from(value)
+  const rows = await tx.selectDistinctOn([value.sourceUscc, value.locator]).from(value)
     .where(and(eq(value.enterpriseId, enterpriseId), eq(value.year, year), isNotNull(value.sourceRowId)))
-    .orderBy(value.sourceRowId, value.locator, desc(value.id))
+    .orderBy(value.sourceUscc, value.locator, desc(value.id))
   return rows.map(({ sourceRowId, locator, metric, material, unit, basis, originalValue, amount }) => ({
     sourceRowId: sourceRowId!, locator, metric, material, unit, basis, originalValue, amount,
     interval: fields.some(field => field.locator === locator && field.interval)
