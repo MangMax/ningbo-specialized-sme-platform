@@ -709,6 +709,11 @@ SELECT to_regclass('business.enterprise_visit') IS NOT NULL AS has_enterprise_hi
 \ir enterprise-history-comments.sql
 \endif
 
+SELECT to_regclass('business.enterprise_demand') IS NOT NULL AS has_enterprise_service \gset
+\if :has_enterprise_service
+\ir enterprise-service-comments.sql
+\endif
+
 SELECT to_regclass('business.cultivation_application') IS NOT NULL AS has_cultivation \gset
 \if :has_cultivation
 \ir cultivation-comments.sql

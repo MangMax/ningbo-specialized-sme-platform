@@ -31,6 +31,7 @@ const props = withDefaults(
     placeholder: string
     /** 已选多于两项时的前缀,如「称号」。 */
     summaryPrefix?: string
+    disabled?: boolean
     class?: string
   }>(),
   { summaryPrefix: '' },
@@ -72,6 +73,7 @@ function setChecked(value: string, checked: boolean) {
         variant="outline"
         size="sm"
         :data-active="active"
+        :disabled="props.disabled"
         :class="
           cn(
             'justify-between gap-1.5 font-normal transition-colors',

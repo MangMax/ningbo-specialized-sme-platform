@@ -156,5 +156,6 @@ export const APPLICATION_LOG_ROUTES: ReadonlySet<string> = new Set([
   "/api/task-center/:id/cancel",
   "/api/task-center/:id/retry",
   "/api/task-center/events",
+  "/api/visit-transfers",
   "/mcp",
 ])

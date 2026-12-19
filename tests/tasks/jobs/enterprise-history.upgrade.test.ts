@@ -20,7 +20,7 @@ it('新装和存量升级均保留独立转办，重拉更新原单且不生成�
     expect(fresh).toHaveLength(18)
     const creditCode = '91330200000000000E'
     await pool.query("INSERT INTO business.enterprise(name,name_norm,uscc_norm) VALUES ('甲','甲',$1)", [creditCode])
-    await pool.query('DROP TABLE business.enterprise_visit, business.enterprise_transfer')
+    await pool.query('DROP TABLE business.visit_transfer_event, business.visit_transfer_order, business.enterprise_visit, business.enterprise_transfer')
     const upgrade = () => fixture.psql(['-f', 'upgrade/pg/2026-12-enterprise-history/apply.sql'])
     upgrade()
     expect(columns()).toEqual(fresh)

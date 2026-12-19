@@ -125,6 +125,9 @@ const REST_AUTH_RULES: readonly RestRouteRule[] = [
 
   { methods: ['GET'], pattern: '/api/enterprise-history', requireSession: true, csrf: false },
 
+  { methods: ['GET'], pattern: '/api/visit-transfers', requireSession: true, csrf: false },
+  { methods: ['POST'], pattern: '/api/visit-transfers', requireSession: true, csrf: true },
+
   // economic-indicators
   { methods: ['GET'], pattern: '/api/economic-indicators/panorama', permission: 'business:read' },
   { methods: ['GET'], pattern: '/api/economic-indicators/panorama-export', permission: 'files:read' },
